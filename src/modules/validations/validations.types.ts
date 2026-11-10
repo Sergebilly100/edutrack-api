@@ -18,6 +18,12 @@ export const realHoursConfigBodySchema = z.object({
 });
 
 export type ValidationKind = 'gps_suspicious' | 'short_hours';
+/**
+ * Critères affichés en badge. `late_sync` (pointage reçu > 2 h après le cours)
+ * et `off_schedule` (date ≠ jour prévu à l'EDT) sont rangés dans l'onglet
+ * « Présences suspectes » (kind = gps_suspicious) - audit F-T2-01.
+ */
+export type ValidationCriterion = ValidationKind | 'late_sync' | 'off_schedule';
 
 export type PendingValidationItem = {
   attendanceId: string;
@@ -37,7 +43,9 @@ export type PendingValidationItem = {
   /** Onglet où l'item est affiché en priorité (action la plus contraignante). */
   kind: ValidationKind;
   /** Tous les critères déclenchés sur cet item (peut contenir plusieurs valeurs). */
-  kinds: ValidationKind[];
+  kinds: ValidationCriterion[];
+  /** Heure de réception du pointage par le serveur. */
+  syncedAt: string | null;
   slotLabel: string | null;
   roomName: string | null;
 };
@@ -137,7 +145,7 @@ export type ValidationHistoryItem = {
   validationReason: string | null;
   validatedAt: string | null;
   kind: ValidationKind;
-  kinds: ValidationKind[];
+  kinds: ValidationCriterion[];
   slotLabel: string | null;
   roomName: string | null;
   scheduleDurationMinutes: number;

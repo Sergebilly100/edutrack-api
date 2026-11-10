@@ -62,7 +62,7 @@ type TeacherDailyRow = {
   has_rollcall: boolean | null;
 };
 
-type SalaryRecordRow = {
+export type SalaryRecordRow = {
   id: string;
   teacher_id: string;
   // 'vacataire' | 'permanent' - champ canonique pour la logique métier
@@ -437,6 +437,27 @@ export class BillingRepository {
     `);
 
     return getRows(result);
+  }
+
+  /**
+   * Exécute `callback` dans une transaction avec un repository lié à celle-ci.
+   * Audit F-T2-03 : tout paiement de salaire passe par ici.
+   */
+  transaction<T>(callback: (repository: BillingRepository) => Promise<T>): Promise<T> {
+    return this.db.transaction(async (tx) => callback(new BillingRepository(tx as QueryExecutor)));
+  }
+
+  /**
+   * Verrouille la fiche de salaire jusqu'à la fin de la transaction. Doit être
+   * la PREMIÈRE requête de la transaction : en READ COMMITTED, chaque requête
+   * suivante prend un nouvel instantané et voit donc les paiements validés par
+   * la transaction concurrente qui détenait le verrou.
+   */
+  async lockSalaryRecord(recordId: string): Promise<boolean> {
+    const result = await this.db.execute<{ id: string }>(sql`
+      SELECT id::text FROM salary_records WHERE id = ${recordId} FOR UPDATE
+    `);
+    return getRows(result).length > 0;
   }
 
   async getSalaryRecordById(recordId: string): Promise<SalaryRecordRow | null> {

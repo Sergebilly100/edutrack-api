@@ -11,7 +11,8 @@ import {
   tenantTable,
 } from './setup.js';
 
-const LEGACY_CHECK_IN_DATE = '2000-01-03';
+// Date du jour : un pointage doit tomber dans la fenêtre de synchronisation (7 j, audit F-T2-01).
+const LEGACY_CHECK_IN_DATE = new Date().toISOString().slice(0, 10);
 
 describe('attendance integration (real db)', () => {
   it('POST /api/v1/attendance/check-in crée une attendance', async () => {

@@ -1,4 +1,4 @@
-import { BillingRepository, type SalaryRecordStatus } from './billing.repository.js';
+import { BillingRepository, type SalaryRecordRow, type SalaryRecordStatus } from './billing.repository.js';
 import { emit } from '../../shared/events/event-bus.js';
 
 export class BillingModuleError extends Error {
@@ -622,6 +622,105 @@ export class BillingService {
     };
   }
 
+  /**
+   * Paiement d'une fiche déjà verrouillée (appelé dans la transaction de
+   * `updateSalaryRecordStatus`). `existing` est relu APRÈS le verrou.
+   */
+  private async payLockedSalaryRecord(
+    input: { recordId: string; notes?: string; hoursToPay?: number; actor: { userId: string } },
+    existing: SalaryRecordRow
+  ): Promise<{ updated: SalaryRecordRow | null; recordedPayment: { amountFcfa: number; hoursPaid: number | null } }> {
+    let updated: SalaryRecordRow | null;
+    let recordedPayment: { amountFcfa: number; hoursPaid: number | null };
+    const paidSummary = await this.repository.getSalaryPaymentsSummary(input.recordId);
+    const paidAmountFromPayments = BillingRepository.toNumber(paidSummary.paid_amount);
+    // pour utilise la variable existing.teacher_type pour detecter les vacataires
+    const isVacataire = existing.teacher_type === 'vacataire';
+
+    if (!isVacataire) {
+      const paidAmount =
+        hasMeaningfulValue(paidAmountFromPayments) || !existing.paid_at
+          ? paidAmountFromPayments
+          : existing.total_fcfa;
+      if (paidAmount + HOURS_PRECISION_EPSILON >= existing.total_fcfa) {
+        throw new BillingModuleError(
+          'Salary already paid for this month',
+          409,
+          'SALARY_ALREADY_PAID_FOR_MONTH'
+        );
+      }
+
+      await this.repository.createSalaryPayment({
+        recordId: input.recordId,
+        hoursPaid: null,
+        amountFcfa: existing.total_fcfa,
+        paidBy: input.actor.userId,
+        notes: input.notes,
+      });
+      updated = await this.repository.updateSalaryRecordAfterPayment({
+        recordId: input.recordId,
+        status: 'paid',
+        notes: input.notes,
+        paidBy: input.actor.userId,
+      });
+      recordedPayment = { amountFcfa: existing.total_fcfa, hoursPaid: null };
+    } else {
+      // Validation préliminaire (avant transaction)
+      if (input.hoursToPay === undefined || !Number.isFinite(input.hoursToPay) || input.hoursToPay <= 0) {
+        throw new BillingModuleError(
+          'hoursToPay is required for vacataire payment',
+          400,
+          'HOURS_TO_PAY_REQUIRED'
+        );
+      }
+
+      const requestedHours = roundHours(input.hoursToPay);
+
+      // Utiliser la méthode atomique avec SELECT FOR UPDATE pour éviter les race conditions
+      try {
+        const result = await this.repository.createVacatairePartialPaymentAtomic({
+          recordId: input.recordId,
+          requestedHours,
+          hourlyRate: existing.hourly_rate,
+          paidBy: input.actor.userId,
+          notes: input.notes,
+        });
+
+        updated = result.record;
+        recordedPayment = {
+          amountFcfa: result.payment.amount_fcfa,
+          hoursPaid:
+            result.payment.hours_paid === null
+              ? null
+              : BillingRepository.toNumber(result.payment.hours_paid),
+        };
+      } catch (error) {
+        // La transaction a échoué : soit heures insuffisantes, soit record non trouvé
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+
+        if (errorMessage.includes('insufficient remaining hours')) {
+          throw new BillingModuleError(
+            'hoursToPay exceeds remaining unpaid hours',
+            400,
+            'HOURS_TO_PAY_EXCEEDS_REMAINING'
+          );
+        }
+
+        if (errorMessage.includes('record not found')) {
+          throw new BillingModuleError(
+            'Salary record not found',
+            404,
+            'SALARY_RECORD_NOT_FOUND'
+          );
+        }
+
+        // Autre erreur inattendue
+        throw error;
+      }
+    }
+    return { updated, recordedPayment };
+  }
+
   async updateSalaryRecordStatus(input: {
     recordId: string;
     status: 'paid' | 'disputed';
@@ -649,92 +748,18 @@ export class BillingService {
         notes: input.notes,
       });
     } else {
-      const paidSummary = await this.repository.getSalaryPaymentsSummary(input.recordId);
-      const paidAmountFromPayments = BillingRepository.toNumber(paidSummary.paid_amount);
-      // pour utilise la variable existing.teacher_type pour detecter les vacataires
-      const isVacataire = existing.teacher_type === 'vacataire';
-
-      if (!isVacataire) {
-        const paidAmount =
-          hasMeaningfulValue(paidAmountFromPayments) || !existing.paid_at
-            ? paidAmountFromPayments
-            : existing.total_fcfa;
-        if (paidAmount + HOURS_PRECISION_EPSILON >= existing.total_fcfa) {
-          throw new BillingModuleError(
-            'Salary already paid for this month',
-            409,
-            'SALARY_ALREADY_PAID_FOR_MONTH'
-          );
+      // Audit F-T2-03 : verrou sur la fiche AVANT toute lecture du cumul payé,
+      // dans une transaction (sinon double paiement sur clics simultanés).
+      ({ updated, recordedPayment } = await this.repository.transaction(async (txRepository) => {
+        if (!(await txRepository.lockSalaryRecord(input.recordId))) {
+          throw new BillingModuleError('Salary record not found', 404, 'SALARY_RECORD_NOT_FOUND');
         }
-
-        await this.repository.createSalaryPayment({
-          recordId: input.recordId,
-          hoursPaid: null,
-          amountFcfa: existing.total_fcfa,
-          paidBy: input.actor.userId,
-          notes: input.notes,
-        });
-        updated = await this.repository.updateSalaryRecordAfterPayment({
-          recordId: input.recordId,
-          status: 'paid',
-          notes: input.notes,
-          paidBy: input.actor.userId,
-        });
-        recordedPayment = { amountFcfa: existing.total_fcfa, hoursPaid: null };
-      } else {
-        // Validation préliminaire (avant transaction)
-        if (input.hoursToPay === undefined || !Number.isFinite(input.hoursToPay) || input.hoursToPay <= 0) {
-          throw new BillingModuleError(
-            'hoursToPay is required for vacataire payment',
-            400,
-            'HOURS_TO_PAY_REQUIRED'
-          );
+        const locked = await txRepository.getSalaryRecordById(input.recordId);
+        if (!locked) {
+          throw new BillingModuleError('Salary record not found', 404, 'SALARY_RECORD_NOT_FOUND');
         }
-
-        const requestedHours = roundHours(input.hoursToPay);
-
-        // Utiliser la méthode atomique avec SELECT FOR UPDATE pour éviter les race conditions
-        try {
-          const result = await this.repository.createVacatairePartialPaymentAtomic({
-            recordId: input.recordId,
-            requestedHours,
-            hourlyRate: existing.hourly_rate,
-            paidBy: input.actor.userId,
-            notes: input.notes,
-          });
-
-          updated = result.record;
-          recordedPayment = {
-            amountFcfa: result.payment.amount_fcfa,
-            hoursPaid:
-              result.payment.hours_paid === null
-                ? null
-                : BillingRepository.toNumber(result.payment.hours_paid),
-          };
-        } catch (error) {
-          // La transaction a échoué : soit heures insuffisantes, soit record non trouvé
-          const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-
-          if (errorMessage.includes('insufficient remaining hours')) {
-            throw new BillingModuleError(
-              'hoursToPay exceeds remaining unpaid hours',
-              400,
-              'HOURS_TO_PAY_EXCEEDS_REMAINING'
-            );
-          }
-
-          if (errorMessage.includes('record not found')) {
-            throw new BillingModuleError(
-              'Salary record not found',
-              404,
-              'SALARY_RECORD_NOT_FOUND'
-            );
-          }
-
-          // Autre erreur inattendue
-          throw error;
-        }
-      }
+        return new BillingService(txRepository).payLockedSalaryRecord(input, locked);
+      }));
     }
 
     if (!updated) {

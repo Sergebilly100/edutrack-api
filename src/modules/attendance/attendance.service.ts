@@ -102,6 +102,47 @@ const CLIENT_TIMESTAMP_MAX_FUTURE_MS = 5 * 60 * 1000; // 5 min
 //
 // Les rejets sont silencieux (fallback serveur) plutôt que des erreurs : la
 // présence du prof importe plus qu'un timestamp pixel-perfect.
+// ── Synchronisation tardive (audit F-T2-01) ──────────────────────────────────
+// L'heure du pointage est déclarée par le téléphone (mode hors ligne) : le
+// serveur ne peut pas la vérifier. Il accepte donc un rattrapage jusqu'à 7 jours
+// après la fin du cours, mais tout pointage reçu plus de 2 h après la fin du
+// cours, ou daté d'un autre jour que celui prévu à l'EDT, n'est jamais validé
+// automatiquement : il part en revue chez le directeur.
+const LATE_SYNC_REVIEW_AFTER_SLOT_END_MS = 2 * 60 * 60 * 1000;
+const MAX_SYNC_AFTER_SLOT_END_MS = 7 * 24 * 60 * 60 * 1000;
+
+const isoDayOfWeek = (date: string): number => {
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay();
+  return day === 0 ? 7 : day;
+};
+
+export const assessAttendanceSync = (
+  date: string,
+  schedule: { slotEndTime: string; dayOfWeek: number },
+  serverNow: Date = new Date()
+): { needsReview: boolean; syncedAt: string } => {
+  if (date > serverNow.toISOString().slice(0, 10)) {
+    throw new AttendanceModuleError(
+      'Impossible de pointer un cours à une date future',
+      400,
+      'ATTENDANCE_DATE_IN_FUTURE'
+    );
+  }
+  const sinceSlotEnd = serverNow.getTime() - toSlotDateTime(date, schedule.slotEndTime).getTime();
+  if (sinceSlotEnd > MAX_SYNC_AFTER_SLOT_END_MS) {
+    throw new AttendanceModuleError(
+      'Le délai de synchronisation de ce pointage (7 jours) est dépassé',
+      409,
+      'ATTENDANCE_SYNC_WINDOW_EXPIRED'
+    );
+  }
+  return {
+    needsReview: sinceSlotEnd > LATE_SYNC_REVIEW_AFTER_SLOT_END_MS
+      || isoDayOfWeek(date) !== schedule.dayOfWeek,
+    syncedAt: serverNow.toISOString(),
+  };
+};
+
 const resolveActualOccurredAt = (clientTimestamp: string | undefined): Date => {
   const serverNow = new Date();
   if (!clientTimestamp) {
@@ -170,6 +211,15 @@ export class AttendanceService {
     }
 
     const date = input.date ?? currentDateIso();
+    const existing = await this.repository.getTeacherAttendance({
+      teacherId: teacher.id,
+      scheduleId: schedule.scheduleId,
+      date,
+    });
+    const settled = this.resolveSettledCheckIn(existing);
+    if (settled) return settled;
+    const sync = assessAttendanceSync(date, schedule);
+
     // Si l'action vient d'une queue offline, `clientTimestamp` reflète l'heure
     // réelle du pointage et évite que le prof apparaisse en retard / absent
     // alors qu'il était présent à l'heure.
@@ -187,9 +237,9 @@ export class AttendanceService {
       roomLongitude: schedule.plannedRoomLongitude,
       roomRadius: schedule.plannedRoomGeoRadius,
     });
-    const validationStatus = geo.status === 'suspicious' ? 'pending' : 'not_required';
+    const validationStatus = geo.status === 'suspicious' || sync.needsReview ? 'pending' : 'not_required';
 
-    await this.repository.upsertCheckIn({
+    const written = await this.repository.upsertCheckIn({
       teacherId: teacher.id,
       scheduleId: schedule.scheduleId,
       date,
@@ -202,7 +252,19 @@ export class AttendanceService {
       checkinDistance: geo.distance,
       geoStatus: geo.status,
       validationStatus,
+      syncedAt: sync.syncedAt,
     });
+    if (!written) {
+      // Un autre check-in (ou une décision) est passé entre la lecture et l'écriture.
+      const current = await this.repository.getTeacherAttendance({
+        teacherId: teacher.id,
+        scheduleId: schedule.scheduleId,
+        date,
+      });
+      const concurrent = this.resolveSettledCheckIn(current);
+      if (concurrent) return concurrent;
+      throw new Error('Failed to persist check-in');
+    }
 
     if (status.status !== ATTENDANCE_STATUS.ABSENT) {
       try {
@@ -254,7 +316,36 @@ export class AttendanceService {
     };
   }
 
-  async checkOut(
+  /**
+   * Audit F-T2-02 : un pointage déjà enregistré est rejoué à l'identique
+   * (idempotence des rejeux offline) ; une présence déjà tranchée par la
+   * direction (validée, rejetée, excusée) ne peut plus être modifiée par le prof.
+   */
+  private resolveSettledCheckIn(
+    existing: Awaited<ReturnType<AttendanceRepository['getTeacherAttendance']>>
+  ): CheckInResult | null {
+    if (!existing) return null;
+    if (
+      existing.validation_status === 'approved'
+      || existing.validation_status === 'rejected'
+      || existing.status === 'excused'
+    ) {
+      throw new AttendanceModuleError(
+        'Cette présence a déjà été traitée par la direction',
+        409,
+        'ATTENDANCE_ALREADY_DECIDED'
+      );
+    }
+    if (!existing.checked_in_at) return null;
+    return {
+      status: existing.status === 'late' || existing.status === 'absent' ? existing.status : 'present',
+      lateMinutes: existing.late_minutes,
+      checkedInAt: new Date(existing.checked_in_at).toISOString(),
+      ...(existing.geo_status ? { geoStatus: existing.geo_status } : {}),
+    };
+  }
+
+    async checkOut(
     input: {
       scheduleId: string;
       date?: string;
@@ -572,6 +663,7 @@ export class AttendanceService {
       });
 
       if (!existing?.checked_in_at) {
+        const sync = assessAttendanceSync(date, schedule);
         const slotStart = toSlotDateTime(date, schedule.slotStartTime);
         const slotEnd = toSlotDateTime(date, schedule.slotEndTime);
         const tolerance = await this.repository.getTeacherLateToleranceMinutes();
@@ -584,6 +676,8 @@ export class AttendanceService {
           status: status.status,
           lateMinutes: status.lateMinutes,
           checkedInAt: toIso(scannedAt),
+          ...(sync.needsReview ? { validationStatus: 'pending' as const } : {}),
+          syncedAt: sync.syncedAt,
         });
       }
     } else {

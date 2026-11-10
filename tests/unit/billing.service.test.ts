@@ -129,6 +129,9 @@ const repository = {
   listPastUnpaidSalaryAlerts: vi.fn(),
   countPaidRecords: vi.fn(),
   findJobRecordExists: vi.fn(),
+  // Audit F-T2-03 : le paiement s'exécute dans une transaction verrouillée.
+  transaction: vi.fn(async (callback: (repo: unknown) => Promise<unknown>) => callback(repository)),
+  lockSalaryRecord: vi.fn(async () => true),
 };
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -542,6 +545,40 @@ describe('BillingService', () => {
       expect(repository.createSalaryPayment).toHaveBeenCalledWith(
         expect.objectContaining({ amountFcfa: 350000, hoursPaid: null })
       );
+    });
+  });
+
+  // ── Audit F-T2-03 : verrou avant lecture du cumul payé ───────────────────
+
+  describe('updateSalaryRecordStatus - verrou de paiement (F-T2-03)', () => {
+    const actor = { userId: 'director-1', role: 'director' as const, schemaName: 'school_test' };
+
+    it('verrouille la fiche dans une transaction AVANT de lire le cumul déjà payé', async () => {
+      repository.getSalaryRecordById.mockResolvedValue(
+        makeSalaryRecord({ teacher_type: 'permanent', total_fcfa: 350000 })
+      );
+      repository.getSalaryPaymentsSummary.mockResolvedValue(makePaymentSummary());
+      repository.createSalaryPayment.mockResolvedValue({});
+      repository.updateSalaryRecordAfterPayment.mockResolvedValue(
+        makeSalaryRecord({ teacher_type: 'permanent', status: 'paid' })
+      );
+
+      await service.updateSalaryRecordStatus({ recordId: 'record-1', status: 'paid', actor });
+
+      expect(repository.transaction).toHaveBeenCalledTimes(1);
+      const lockOrder = repository.lockSalaryRecord.mock.invocationCallOrder[0]!;
+      const summaryOrder = repository.getSalaryPaymentsSummary.mock.invocationCallOrder[0]!;
+      expect(lockOrder).toBeLessThan(summaryOrder);
+    });
+
+    it('404 si la fiche disparaît avant le verrou', async () => {
+      repository.getSalaryRecordById.mockResolvedValue(makeSalaryRecord({ teacher_type: 'permanent' }));
+      repository.lockSalaryRecord.mockResolvedValueOnce(false);
+
+      await expect(
+        service.updateSalaryRecordStatus({ recordId: 'record-1', status: 'paid', actor })
+      ).rejects.toMatchObject({ code: 'SALARY_RECORD_NOT_FOUND', statusCode: 404 });
+      expect(repository.createSalaryPayment).not.toHaveBeenCalled();
     });
   });
 

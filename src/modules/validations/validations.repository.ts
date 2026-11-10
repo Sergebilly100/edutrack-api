@@ -10,6 +10,7 @@ import type {
   PendingValidationItem,
   TeacherNotificationItem,
   ValidationHistoryPage,
+  ValidationCriterion,
   ValidationKind,
 } from './validations.types.js';
 
@@ -39,7 +40,8 @@ type PendingValidationRow = {
   hourly_rate: number | null;
   kind: ValidationKind;
   /** Tableau Postgres des critères déclenchés (peut contenir plusieurs valeurs). */
-  kinds: ValidationKind[] | null;
+  synced_at?: string | null;
+  kinds: ValidationCriterion[] | null;
   slot_label: string | null;
   room_name: string | null;
 };
@@ -88,6 +90,7 @@ const mapPendingRow = (row: PendingValidationRow): PendingValidationItem => ({
   hourlyRate: row.hourly_rate,
   kind: row.kind,
   kinds: row.kinds && row.kinds.length > 0 ? row.kinds : [row.kind],
+  syncedAt: row.synced_at ?? null,
   slotLabel: row.slot_label ?? null,
   roomName: row.room_name ?? null,
 });
@@ -163,12 +166,19 @@ export class ValidationsRepository {
           (EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 60.0)::numeric(8,2) AS schedule_duration_minutes,
           at.validation_reason,
           at.validation_status,
+          at.synced_at,
           (at.actual_minutes IS NULL) AS needs_derived_duration,
           (at.validated_hours IS NULL) AS lacks_validated_hours,
           t.hourly_rate,
           ts.label AS slot_label,
           r.name AS room_name,
           (at.geo_status = 'suspicious') AS is_gps_suspicious,
+          -- Audit F-T2-01 : pointage reçu plus de 2 h après la fin du cours.
+          (at.synced_at IS NOT NULL
+            AND at.synced_at > ((at.date::timestamp + ts.end_time) AT TIME ZONE 'Africa/Abidjan') + INTERVAL '2 hours'
+          ) AS is_late_sync,
+          -- Audit F-T2-01 : pointage daté d'un autre jour que celui prévu à l'EDT.
+          (EXTRACT(ISODOW FROM at.date)::int <> s.day_of_week) AS is_off_schedule,
           (
             COALESCE(
               at.actual_minutes,
@@ -236,18 +246,21 @@ export class ValidationsRepository {
         actual_minutes,
         schedule_duration_minutes,
         validation_reason,
+        to_char(synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS synced_at,
         hourly_rate,
         -- Onglet primaire : short_hours quand le motif "heures" est présent
         -- (le directeur doit saisir validated_hours), sinon gps_suspicious.
         CASE WHEN is_short_hours THEN 'short_hours' ELSE 'gps_suspicious' END AS kind,
         ARRAY_REMOVE(ARRAY[
           CASE WHEN is_short_hours THEN 'short_hours'::text END,
-          CASE WHEN is_gps_suspicious THEN 'gps_suspicious'::text END
+          CASE WHEN is_gps_suspicious THEN 'gps_suspicious'::text END,
+          CASE WHEN is_late_sync THEN 'late_sync'::text END,
+          CASE WHEN is_off_schedule THEN 'off_schedule'::text END
         ], NULL) AS kinds,
         slot_label,
         room_name
       FROM base
-      WHERE (validation_status = 'pending' AND (is_gps_suspicious OR is_short_hours))
+      WHERE (validation_status = 'pending' AND (is_gps_suspicious OR is_late_sync OR is_off_schedule OR is_short_hours))
         OR (
           validation_status <> 'pending'
           AND lacks_validated_hours
@@ -285,6 +298,12 @@ export class ValidationsRepository {
           (at.actual_minutes IS NULL) AS needs_derived_duration,
           (at.validated_hours IS NULL) AS lacks_validated_hours,
           (at.geo_status = 'suspicious') AS is_gps_suspicious,
+          -- Audit F-T2-01 : pointage reçu plus de 2 h après la fin du cours.
+          (at.synced_at IS NOT NULL
+            AND at.synced_at > ((at.date::timestamp + ts.end_time) AT TIME ZONE 'Africa/Abidjan') + INTERVAL '2 hours'
+          ) AS is_late_sync,
+          -- Audit F-T2-01 : pointage daté d'un autre jour que celui prévu à l'EDT.
+          (EXTRACT(ISODOW FROM at.date)::int <> s.day_of_week) AS is_off_schedule,
           (
             COALESCE(
               at.actual_minutes,
@@ -337,7 +356,7 @@ export class ValidationsRepository {
         CASE WHEN is_short_hours THEN 'short_hours' ELSE 'gps_suspicious' END AS kind,
         COUNT(*)::text AS cnt
       FROM pending_base
-      WHERE (validation_status = 'pending' AND (is_gps_suspicious OR is_short_hours))
+      WHERE (validation_status = 'pending' AND (is_gps_suspicious OR is_late_sync OR is_off_schedule OR is_short_hours))
         OR (
           validation_status <> 'pending'
           AND lacks_validated_hours
@@ -1263,7 +1282,7 @@ export class ValidationsRepository {
       validation_reason: string | null;
       validated_at: string | null;
       kind: ValidationKind;
-      kinds: ValidationKind[] | null;
+      kinds: ValidationCriterion[] | null;
       slot_label: string | null;
       room_name: string | null;
       schedule_duration_minutes: string | number;
@@ -1316,6 +1335,12 @@ export class ValidationsRepository {
           ) AS actual_minutes,
           t.hourly_rate,
           (at.geo_status = 'suspicious') AS is_gps_suspicious,
+          -- Audit F-T2-01 : pointage reçu plus de 2 h après la fin du cours.
+          (at.synced_at IS NOT NULL
+            AND at.synced_at > ((at.date::timestamp + ts.end_time) AT TIME ZONE 'Africa/Abidjan') + INTERVAL '2 hours'
+          ) AS is_late_sync,
+          -- Audit F-T2-01 : pointage daté d'un autre jour que celui prévu à l'EDT.
+          (EXTRACT(ISODOW FROM at.date)::int <> s.day_of_week) AS is_off_schedule,
           (
             COALESCE(
               at.actual_minutes,
@@ -1382,7 +1407,9 @@ export class ValidationsRepository {
         CASE WHEN is_short_hours THEN 'short_hours' ELSE 'gps_suspicious' END AS kind,
         ARRAY_REMOVE(ARRAY[
           CASE WHEN is_short_hours THEN 'short_hours'::text END,
-          CASE WHEN is_gps_suspicious THEN 'gps_suspicious'::text END
+          CASE WHEN is_gps_suspicious THEN 'gps_suspicious'::text END,
+          CASE WHEN is_late_sync THEN 'late_sync'::text END,
+          CASE WHEN is_off_schedule THEN 'off_schedule'::text END
         ], NULL) AS kinds,
         slot_label,
         room_name,
@@ -1391,8 +1418,8 @@ export class ValidationsRepository {
         hourly_rate,
         COUNT(*) OVER() AS total_count
       FROM base
-      WHERE (is_gps_suspicious OR is_short_hours)
-        ${params.kind === 'gps_suspicious' ? sql`AND is_gps_suspicious` : params.kind === 'short_hours' ? sql`AND is_short_hours` : sql``}
+      WHERE (is_gps_suspicious OR is_late_sync OR is_off_schedule OR is_short_hours)
+        ${params.kind === 'gps_suspicious' ? sql`AND (is_gps_suspicious OR is_late_sync OR is_off_schedule)` : params.kind === 'short_hours' ? sql`AND is_short_hours` : sql``}
         ${
           params.kind === 'short_hours' && params.approvalType === 'planned'
             ? sql`AND validation_status = 'approved' AND validated_hours >= (schedule_duration_minutes / 60.0) - 0.01`

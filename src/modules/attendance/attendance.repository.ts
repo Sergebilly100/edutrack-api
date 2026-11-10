@@ -31,6 +31,7 @@ type ScheduleContextRow = {
   slot_label: string;
   slot_start_time: string;
   slot_end_time: string;
+  day_of_week: number;
 };
 
 type RoomTokenRow = {
@@ -49,7 +50,8 @@ type AttendanceWriteRow = {
 
 type ExistingTeacherAttendanceRow = {
   id: string;
-  status: 'present' | 'absent' | 'late';
+  status: 'present' | 'absent' | 'late' | 'excused';
+  late_minutes: number | null;
   checked_in_at: string | null;
   checked_out_at: string | null;
   room_scan_end_at: string | null;
@@ -229,6 +231,7 @@ const mapScheduleContext = (row: ScheduleContextRow): AttendanceScheduleContext 
   slotLabel: row.slot_label,
   slotStartTime: row.slot_start_time,
   slotEndTime: row.slot_end_time,
+  dayOfWeek: Number(row.day_of_week),
 });
 
 const normalizeSubjectSql = (value: ReturnType<typeof sql>): ReturnType<typeof sql> => sql`
@@ -359,7 +362,8 @@ export class AttendanceRepository {
         s.time_slot_id,
         ts.label AS slot_label,
         ts.start_time::text AS slot_start_time,
-        ts.end_time::text AS slot_end_time
+        ts.end_time::text AS slot_end_time,
+        s.day_of_week
       FROM schedules s
       INNER JOIN teachers t ON t.id = s.teacher_id
       INNER JOIN users u ON u.id = t.user_id
@@ -397,6 +401,7 @@ export class AttendanceRepository {
       SELECT
         id::text AS id,
         status::text AS status,
+        late_minutes,
         checked_in_at::text AS checked_in_at,
         checked_out_at::text AS checked_out_at,
         room_scan_end_at::text AS room_scan_end_at,
@@ -438,7 +443,9 @@ export class AttendanceRepository {
     checkinDistance?: number | null;
     geoStatus?: 'verified' | 'suspicious' | 'unavailable' | 'not_checked';
     validationStatus?: 'not_required' | 'pending' | 'approved' | 'rejected';
-  }): Promise<AttendanceWriteRow> {
+    /** Heure de réception par le serveur (audit F-T2-01). */
+    syncedAt?: string;
+  }): Promise<AttendanceWriteRow | null> {
 
     const result = await this.db.execute<AttendanceWriteRow>(sql`
       INSERT INTO attendances_teacher (
@@ -454,6 +461,7 @@ export class AttendanceRepository {
         checkin_distance,
         geo_status,
         validation_status,
+        synced_at,
         room_mismatch,
         qr_alert_sent
       )
@@ -470,6 +478,7 @@ export class AttendanceRepository {
         ${params.checkinDistance ?? null}::numeric,
         ${params.geoStatus ?? 'not_checked'},
         ${params.validationStatus ?? 'not_required'}::attendance_validation_status,
+        COALESCE(${params.syncedAt ?? null}::timestamptz, NOW()),
         false,
         false
       )
@@ -487,16 +496,18 @@ export class AttendanceRepository {
             THEN attendances_teacher.geo_status
           ELSE EXCLUDED.geo_status
         END,
-        validation_status = EXCLUDED.validation_status
+        validation_status = EXCLUDED.validation_status,
+        synced_at = EXCLUDED.synced_at
+      -- Audit F-T2-02 : un pointage existant ou une décision (validée, rejetée,
+      -- excusée) n'est jamais réécrit par un nouveau check-in.
+      WHERE attendances_teacher.checked_in_at IS NULL
+        AND attendances_teacher.validation_status NOT IN ('approved', 'rejected')
+        AND attendances_teacher.status <> 'excused'
       RETURNING id, status, late_minutes, checked_in_at::text, checked_out_at::text
     `);
 
-    const [row] = getRows(result);
-    if (!row) {
-      throw new Error('Failed to persist check-in');
-    }
-
-    return row;
+    // null : la ligne existait déjà et n'a pas été modifiée (voir garde ci-dessus).
+    return getRows(result)[0] ?? null;
   }
 
   async ensureAttendanceRecord(params: {

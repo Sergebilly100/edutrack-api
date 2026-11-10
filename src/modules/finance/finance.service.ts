@@ -2,6 +2,7 @@ import ExcelJS from 'exceljs';
 import { invalidateSchoolDerivedStudent } from '../../shared/database/invalidate-school-derived-student.js';
 import type { TenantSqlExecutor } from '../../shared/database/sql-executor.js';
 import { allocateEnrollmentPayment, calculateEnrollmentMinimum } from '../../shared/utils/parent-alerts.js';
+import { formatFcfa } from '../../shared/pdf/format.js';
 
 import {
   calculateStudentTotalDue,
@@ -332,7 +333,29 @@ export class FinanceService {
     return this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
       const service = new FinanceService(repository);
+      // Sérialise les encaissements d'un même élève pour une même année : deux
+      // saisies simultanées (double clic, deux postes) ne peuvent pas lire le
+      // même reste dû. Le verrou est libéré à la fin de la transaction.
+      await repository.lockStudentYearPayments(input.studentId, input.schoolYearId);
       await service.getAmountDue(input.studentId, input.schoolYearId);
+      // Un encaissement doit correspondre à ce qui est attendu : jamais au-delà
+      // du reste dû (audit F-T2-04).
+      const { remainingDue } = await service.getFinancialStatus(input.studentId, input.schoolYearId);
+      const amount = Math.round(input.amount * 100) / 100;
+      if (remainingDue <= 0) {
+        throw new FinanceModuleError(
+          'Aucun montant n’est attendu : la scolarité de cet élève est déjà soldée.',
+          409,
+          'PAYMENT_NOTHING_DUE'
+        );
+      }
+      if (amount > remainingDue) {
+        throw new FinanceModuleError(
+          `Le montant dépasse le reste à payer (${formatFcfa(remainingDue)}).`,
+          400,
+          'PAYMENT_EXCEEDS_REMAINING_DUE'
+        );
+      }
       const payment = await repository.insertPayment({
         ...input,
         source: 'cashier_manual',

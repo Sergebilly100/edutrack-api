@@ -76,6 +76,8 @@ export type AttendanceScheduleContext = {
   slotLabel: string;
   slotStartTime: string;
   slotEndTime: string;
+  /** Jour ISO du créneau (1 = lundi … 7 = dimanche). */
+  dayOfWeek: number;
 };
 
 export type ActiveAttendanceItem = {
