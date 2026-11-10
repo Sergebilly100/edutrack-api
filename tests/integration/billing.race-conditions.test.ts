@@ -82,7 +82,9 @@ describe('Billing Race Conditions - Partial Payments', () => {
         amount_fcfa INTEGER NOT NULL,
         paid_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
         paid_by UUID NOT NULL,
-        notes TEXT
+        notes TEXT,
+        -- Migration 0104 (audit F-T5-04) : clé anti-doublon des paiements.
+        client_request_id UUID
       );
 
       CREATE TABLE "${testSchemaName}".admin_positions (

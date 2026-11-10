@@ -26,6 +26,8 @@ export const updateSalaryStatusBodySchema = z.object({
   status: z.enum(['paid', 'disputed']),
   notes: z.string().trim().max(2000).optional(),
   hoursToPay: z.number().positive().max(744).optional(),
+  /** Clé anti-doublon générée au clic (rejeu hors ligne) - audit F-T5-04. */
+  requestId: z.string().uuid().optional(),
 });
 
 export const salarySingleExportBodySchema = z.object({

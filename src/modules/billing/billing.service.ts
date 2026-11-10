@@ -627,9 +627,15 @@ export class BillingService {
    * `updateSalaryRecordStatus`). `existing` est relu APRÈS le verrou.
    */
   private async payLockedSalaryRecord(
-    input: { recordId: string; notes?: string; hoursToPay?: number; actor: { userId: string } },
+    input: { recordId: string; notes?: string; hoursToPay?: number; requestId?: string; actor: { userId: string } },
     existing: SalaryRecordRow
-  ): Promise<{ updated: SalaryRecordRow | null; recordedPayment: { amountFcfa: number; hoursPaid: number | null } }> {
+  ): Promise<{ updated: SalaryRecordRow | null; recordedPayment: { amountFcfa: number; hoursPaid: number | null } | null; replayed?: boolean }> {
+    // Audit F-T5-04 : même clé déjà payée (rejeu hors ligne, double envoi) →
+    // on renvoie l'état actuel sans créer de second paiement. Lu APRÈS le
+    // verrou de la fiche : deux envois simultanés de la même clé sont sérialisés.
+    if (input.requestId && (await this.repository.findSalaryPaymentByRequestId(input.recordId, input.requestId))) {
+      return { updated: existing, recordedPayment: null, replayed: true };
+    }
     let updated: SalaryRecordRow | null;
     let recordedPayment: { amountFcfa: number; hoursPaid: number | null };
     const paidSummary = await this.repository.getSalaryPaymentsSummary(input.recordId);
@@ -656,6 +662,7 @@ export class BillingService {
         amountFcfa: existing.total_fcfa,
         paidBy: input.actor.userId,
         notes: input.notes,
+        clientRequestId: input.requestId,
       });
       updated = await this.repository.updateSalaryRecordAfterPayment({
         recordId: input.recordId,
@@ -684,6 +691,7 @@ export class BillingService {
           hourlyRate: existing.hourly_rate,
           paidBy: input.actor.userId,
           notes: input.notes,
+          clientRequestId: input.requestId,
         });
 
         updated = result.record;
@@ -726,6 +734,8 @@ export class BillingService {
     status: 'paid' | 'disputed';
     notes?: string;
     hoursToPay?: number;
+    /** Clé anti-doublon générée au clic (audit F-T5-04). */
+    requestId?: string;
     actor: { userId: string; role: 'director' | 'staff' | 'teacher' | 'super_admin'; schemaName: string; tenantId?: string };
     /** True quand la mutation provient d'une synchronisation offline (PWA). */
     fromOfflineSync?: boolean;
@@ -741,6 +751,8 @@ export class BillingService {
     // Garde trace du paiement effectivement créé pour émettre l'event de recalcul
     // (null pour 'disputed', qui ne crée pas de paiement).
     let recordedPayment: { amountFcfa: number; hoursPaid: number | null } | null = null;
+    // Rejeu d'une demande déjà payée (même clé) : ni audit ni événement en double.
+    let replayed: boolean | undefined = false;
     if (input.status === 'disputed') {
       updated = await this.repository.updateSalaryStatus({
         recordId: input.recordId,
@@ -750,7 +762,7 @@ export class BillingService {
     } else {
       // Audit F-T2-03 : verrou sur la fiche AVANT toute lecture du cumul payé,
       // dans une transaction (sinon double paiement sur clics simultanés).
-      ({ updated, recordedPayment } = await this.repository.transaction(async (txRepository) => {
+      ({ updated, recordedPayment, replayed } = await this.repository.transaction(async (txRepository) => {
         if (!(await txRepository.lockSalaryRecord(input.recordId))) {
           throw new BillingModuleError('Salary record not found', 404, 'SALARY_RECORD_NOT_FOUND');
         }
@@ -766,7 +778,7 @@ export class BillingService {
       throw new BillingModuleError('Salary record not found', 404, 'SALARY_RECORD_NOT_FOUND');
     }
 
-    await this.repository.auditSalaryAction({
+    if (!replayed) await this.repository.auditSalaryAction({
       schemaName: input.actor.schemaName,
       actorId: input.actor.userId,
       actorRole: input.actor.role,

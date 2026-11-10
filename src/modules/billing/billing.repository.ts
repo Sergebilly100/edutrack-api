@@ -876,12 +876,23 @@ export class BillingRepository {
     );
   }
 
+  /** Paiement déjà enregistré pour cette clé anti-doublon (audit F-T5-04). */
+  async findSalaryPaymentByRequestId(recordId: string, requestId: string): Promise<boolean> {
+    const result = await this.db.execute<{ id: string }>(sql`
+      SELECT id::text FROM salary_payments
+      WHERE salary_record_id = ${recordId} AND client_request_id = ${requestId}::uuid
+      LIMIT 1
+    `);
+    return getRows(result).length > 0;
+  }
+
   async createSalaryPayment(input: {
     recordId: string;
     hoursPaid: number | null;
     amountFcfa: number;
     paidBy: string;
     notes?: string;
+    clientRequestId?: string;
   }): Promise<SalaryPaymentRow> {
     const result = await this.db.execute<SalaryPaymentRow>(sql`
       INSERT INTO salary_payments (
@@ -889,14 +900,16 @@ export class BillingRepository {
         hours_paid,
         amount_fcfa,
         notes,
-        paid_by
+        paid_by,
+        client_request_id
       )
       VALUES (
         ${input.recordId},
         ${input.hoursPaid}::numeric,
         ${input.amountFcfa},
         ${input.notes ?? null},
-        ${input.paidBy}
+        ${input.paidBy},
+        ${input.clientRequestId ?? null}::uuid
       )
       RETURNING
         id,
@@ -929,6 +942,7 @@ export class BillingRepository {
     hourlyRate: number;
     paidBy: string;
     notes?: string;
+    clientRequestId?: string;
   }): Promise<{
     record: SalaryRecordRow;
     payment: SalaryPaymentRow;
@@ -1003,14 +1017,16 @@ export class BillingRepository {
           hours_paid,
           amount_fcfa,
           notes,
-          paid_by
+          paid_by,
+          client_request_id
         )
         SELECT
           v.id,
           ${input.requestedHours}::numeric,
           ROUND(${input.requestedHours}::numeric * ${input.hourlyRate})::int,
           ${input.notes ?? null},
-          ${input.paidBy}
+          ${input.paidBy},
+          ${input.clientRequestId ?? null}::uuid
         FROM validation v
         WHERE v.remaining_hours >= ${input.requestedHours}::numeric
         RETURNING id, salary_record_id, hours_paid, amount_fcfa, paid_at, paid_by, notes

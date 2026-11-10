@@ -495,6 +495,7 @@ export default async function billingController(
             status: body.status,
             notes: body.notes,
             hoursToPay: body.hoursToPay,
+            requestId: body.requestId,
             actor: {
               userId: claims.sub,
               role: claims.role as 'director' | 'staff' | 'teacher' | 'super_admin',
