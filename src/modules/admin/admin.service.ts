@@ -37,6 +37,7 @@ import {
   type UpdateTenantBody,
 } from './admin.types.js';
 import { withTenantSchema, type TenantDb } from '../../shared/database/db.js';
+import { logger } from '../../shared/observability/logger.js';
 import { createTenantSchema } from '../../shared/database/tenant-init.js';
 import { signJwtRs256 } from '../../shared/auth/jwt.js';
 import { emit } from '../../shared/events/event-bus.js';
@@ -54,6 +55,7 @@ type TenantRow = {
   plan: TenantListItem['plan'];
   status: TenantListItem['status'];
   estimated_mrr_fcfa: number;
+  schema_exists?: boolean;
 };
 
 type TenantMetricsRow = {
@@ -61,6 +63,13 @@ type TenantMetricsRow = {
   active_teachers: number;
   attendance_rate_7d: number;
   last_attendance_at: Date | null;
+};
+
+const EMPTY_TENANT_METRICS: TenantMetricsRow = {
+  active_users_48h: 0,
+  active_teachers: 0,
+  attendance_rate_7d: 0,
+  last_attendance_at: null,
 };
 
 type TenantStatsHeadRow = {
@@ -519,7 +528,10 @@ export const listTenants = async (
       t.schema_name,
       t.plan,
       t.status,
-      COALESCE(s.estimated_mrr_fcfa, 0) AS estimated_mrr_fcfa
+      COALESCE(s.estimated_mrr_fcfa, 0) AS estimated_mrr_fcfa,
+      EXISTS (
+        SELECT 1 FROM information_schema.schemata sc WHERE sc.schema_name = t.schema_name
+      ) AS schema_exists
     FROM public.tenants t
     LEFT JOIN (
       SELECT tenant_id, SUM(mrr_fcfa)::int AS estimated_mrr_fcfa
@@ -536,7 +548,18 @@ export const listTenants = async (
     tenantRows,
     TENANT_METRICS_CONCURRENCY,
     async (tenant) => {
-      const metrics = await getTenantOverviewMetrics(publicDb, tenant.schema_name);
+      // Audit F-T4-04 : une école orpheline (schéma absent) ou une requête en
+      // échec ne doit plus faire tomber toute la liste.
+      const loadedMetrics = tenant.schema_exists === false
+        ? null
+        : await getTenantOverviewMetrics(publicDb, tenant.schema_name).catch((error: unknown) => {
+            logger.warn(
+              { schemaName: tenant.schema_name, err: error instanceof Error ? error.message : String(error) },
+              '[admin] tenant metrics unavailable'
+            );
+            return null;
+          });
+      const metrics: TenantMetricsRow = loadedMetrics ?? EMPTY_TENANT_METRICS;
       const lastAttendanceAt = formatDateTime(metrics.last_attendance_at);
 
       return {
@@ -554,6 +577,7 @@ export const listTenants = async (
         churnRisk:
           !metrics.last_attendance_at ||
           metrics.last_attendance_at.getTime() < Date.now() - 7 * 24 * 60 * 60 * 1000,
+        metricsUnavailable: loadedMetrics === null,
       } satisfies TenantListItem;
     }
   );

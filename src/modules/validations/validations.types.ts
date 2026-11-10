@@ -206,4 +206,9 @@ export type MissingEndScanTeacher = {
   warningCount: number;
   sanctionCount: number;
   sessions: MissingEndScanSession[];
+  /**
+   * Vue « tous les mois » : seules les séances les plus récentes sont
+   * renvoyées (audit F-T4-03) ; les compteurs restent complets.
+   */
+  sessionsTruncated: boolean;
 };

@@ -139,6 +139,17 @@ const handleError = (reply: FastifyReply, error: unknown, request?: FastifyReque
 
   const message = error instanceof Error ? error.message : 'Unexpected error';
 
+  // Audit F-T4-08 : une erreur SQL (Drizzle « Failed query: … » ou code
+  // PostgreSQL) ne doit jamais renvoyer la requête, les noms de schémas ou la
+  // structure au client. Le détail reste dans le log serveur ci-dessus.
+  if (pgCode || message.startsWith('Failed query')) {
+    return reply.code(500).send({
+      error: 'Internal error',
+      code: 'INTERNAL',
+      statusCode: 500,
+    });
+  }
+
   if (message === 'Tenant not found') {
     return reply.code(404).send({
       error: message,

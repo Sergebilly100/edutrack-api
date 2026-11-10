@@ -95,6 +95,9 @@ const mapPendingRow = (row: PendingValidationRow): PendingValidationItem => ({
   roomName: row.room_name ?? null,
 });
 
+/** Séances renvoyées par professeur quand aucun mois n'est choisi (audit F-T4-03). */
+export const MISSING_END_SCAN_SESSIONS_WITHOUT_MONTH = 20;
+
 export class ValidationsRepository {
   constructor(private readonly db: QueryExecutor) {}
 
@@ -799,7 +802,14 @@ export class ValidationsRepository {
       schedule_duration_minutes: number;
       estimated_duration_minutes: number | null;
       likely_short_hours: boolean;
+      missing_count: number;
+      warning_count: number;
+      sanction_count: number;
     };
+    // Audit F-T4-03 : sans mois, une école qui n'utilise pas le scan de fin
+    // accumule des milliers de séances (24 Mo mesurés pour un an). On renvoie
+    // les compteurs complets mais seulement les séances les plus récentes.
+    const sessionLimit = month ? null : MISSING_END_SCAN_SESSIONS_WITHOUT_MONTH;
 
     const result = await this.db.execute<MissingRow>(sql`
       WITH feature_flags AS (
@@ -811,6 +821,7 @@ export class ValidationsRepository {
         WHERE t.schema_name = current_schema()
         LIMIT 1
       )
+      , missing AS (
       SELECT
         t.id::text AS teacher_id,
         u.name AS teacher_name,
@@ -845,7 +856,13 @@ export class ValidationsRepository {
             (EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 60.0)
               - (SELECT checkout_tolerance_minutes FROM feature_flags)
           )
-        END AS likely_short_hours
+        END AS likely_short_hours,
+        COUNT(*) OVER (PARTITION BY t.id)::int AS missing_count,
+        COUNT(*) FILTER (WHERE at.end_scan_action = 'warned' AND at.end_scan_action_cancelled_at IS NULL)
+          OVER (PARTITION BY t.id)::int AS warning_count,
+        COUNT(*) FILTER (WHERE at.end_scan_action = 'sanctioned' AND at.end_scan_action_cancelled_at IS NULL)
+          OVER (PARTITION BY t.id)::int AS sanction_count,
+        ROW_NUMBER() OVER (PARTITION BY t.id ORDER BY at.date DESC, ts.start_time DESC) AS session_rank
       FROM attendances_teacher at
       INNER JOIN teachers t ON t.id = at.teacher_id
       INNER JOIN users u ON u.id = t.user_id
@@ -861,7 +878,10 @@ export class ValidationsRepository {
           WHERE se.schedule_id = s.id AND se.exception_date = at.date
         )
         AND (NOW() AT TIME ZONE 'Africa/Abidjan') >= (at.date::timestamp + ts.end_time + INTERVAL '30 minutes')
-      ORDER BY u.name ASC, at.date DESC
+      )
+      SELECT * FROM missing
+      WHERE ${sessionLimit}::int IS NULL OR session_rank <= ${sessionLimit}::int
+      ORDER BY teacher_name ASC, date DESC
     `);
 
     const rows = getRows(result);
@@ -874,16 +894,14 @@ export class ValidationsRepository {
           teacherId: row.teacher_id,
           teacherName: row.teacher_name,
           hourlyRate: row.hourly_rate,
-          missingEndScanCount: 0,
-          warningCount: 0,
-          sanctionCount: 0,
+          missingEndScanCount: Number(row.missing_count),
+          warningCount: Number(row.warning_count),
+          sanctionCount: Number(row.sanction_count),
           sessions: [],
+          sessionsTruncated: false,
         };
         grouped.set(row.teacher_id, entry);
       }
-      entry.missingEndScanCount++;
-      if (row.end_scan_action === 'warned' && !row.end_scan_action_cancelled_at) entry.warningCount++;
-      if (row.end_scan_action === 'sanctioned' && !row.end_scan_action_cancelled_at) entry.sanctionCount++;
       entry.sessions.push({
         date: row.date,
         scheduleId: row.schedule_id,
@@ -905,6 +923,9 @@ export class ValidationsRepository {
       });
     }
 
+    for (const entry of grouped.values()) {
+      entry.sessionsTruncated = entry.sessions.length < entry.missingEndScanCount;
+    }
     return Array.from(grouped.values());
   }
 

@@ -235,6 +235,11 @@ export type TenantListItem = {
   lastAttendanceAt: string | null;
   estimatedMrrFcfa: number;
   churnRisk: boolean;
+  /**
+   * Métriques indisponibles : schéma PostgreSQL absent (école orpheline) ou
+   * requête en échec. L'école reste listée pour pouvoir être nettoyée.
+   */
+  metricsUnavailable: boolean;
 };
 
 export type TenantListResult = {

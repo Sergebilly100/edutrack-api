@@ -408,6 +408,26 @@ export type StudentExportRow = {
   parent_phone_2: string | null;
 };
 
+/**
+ * Rattache un journal de SMS d'absence (`notifications_log n`) à un appel
+ * élève (`attendances_student ast`) - audit F-T4-02. L'envoi enregistre
+ * `related_id = schedule_id` (pas l'id de l'appel) ; l'élève et la date sont
+ * dans `metadata`. Pour les anciens journaux sans metadata, repli sur la date
+ * d'envoi (le SMS part le jour même, 20 min après la fin du cours).
+ */
+const absenceSmsLogMatch = (phoneCondition: SQL): SQL => sql`
+  n.related_id = ast.schedule_id
+  AND n.type = 'student_absent_parent'
+  AND ${phoneCondition}
+  AND (
+    (n.metadata->>'studentId' = ast.student_id::text AND n.metadata->>'date' = ast.date::text)
+    OR (
+      n.metadata->>'studentId' IS NULL
+      AND (n.created_at AT TIME ZONE 'Africa/Abidjan')::date BETWEEN ast.date AND ast.date + 1
+    )
+  )
+`;
+
 export class StudentsRepository {
   constructor(
     private readonly db: TransactionalQueryExecutor,
@@ -1496,9 +1516,7 @@ export class StudentsRepository {
             COUNT(*) FILTER (WHERE n.status IN ('sent', 'delivered'))::int AS sent_count,
             COUNT(*) FILTER (WHERE n.status = 'failed')::int AS failed_count
           FROM notifications_log n
-          WHERE n.related_id = ast.id
-            AND n.type = 'student_absent_parent'
-            AND n.recipient_phone IN (st.parent_phone, st.parent_phone_2)
+          WHERE ${absenceSmsLogMatch(sql`n.recipient_phone IN (st.parent_phone, st.parent_phone_2)`)}
         ) nl ON true
         WHERE ast.status IN ('absent', 'excused')
           AND ast.date BETWEEN ${query.from}::date AND ${query.to}::date
@@ -1607,18 +1625,14 @@ export class StudentsRepository {
       LEFT JOIN LATERAL (
         SELECT n.status, n.sent_at
         FROM notifications_log n
-        WHERE n.related_id = ast.id
-          AND n.type = 'student_absent_parent'
-          AND n.recipient_phone = st.parent_phone
+        WHERE ${absenceSmsLogMatch(sql`n.recipient_phone = st.parent_phone`)}
         ORDER BY COALESCE(n.sent_at, n.created_at) DESC, n.created_at DESC
         LIMIT 1
       ) nl1 ON true
       LEFT JOIN LATERAL (
         SELECT n.status, n.sent_at
         FROM notifications_log n
-        WHERE n.related_id = ast.id
-          AND n.type = 'student_absent_parent'
-          AND n.recipient_phone = st.parent_phone_2
+        WHERE ${absenceSmsLogMatch(sql`n.recipient_phone = st.parent_phone_2`)}
         ORDER BY COALESCE(n.sent_at, n.created_at) DESC, n.created_at DESC
         LIMIT 1
       ) nl2 ON true

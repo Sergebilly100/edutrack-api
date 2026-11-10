@@ -89,6 +89,8 @@ export type NotificationsRepository = {
         | 'skipped_duplicate';
       providerRef?: string;
       relatedId?: string;
+      /** Contexte de la notification (ex. absence : { studentId, date }) - audit F-T4-02. */
+      metadata?: Record<string, unknown>;
       sentAt?: Date;
     }
   ) => Promise<void>;
@@ -310,7 +312,8 @@ export const defaultRepository: NotificationsRepository = {
         status,
         provider_ref,
         related_id,
-        sent_at
+        sent_at,
+        metadata
       )
       VALUES (
         ${params.type},
@@ -321,7 +324,8 @@ export const defaultRepository: NotificationsRepository = {
         ${params.status},
         ${params.providerRef ?? null},
         ${params.relatedId ?? null},
-        ${params.sentAt ?? null}
+        ${params.sentAt ?? null},
+        ${params.metadata ? JSON.stringify(params.metadata) : null}::jsonb
       )
     `);
   },

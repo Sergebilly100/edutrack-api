@@ -1467,6 +1467,7 @@ export class NotificationsService {
                 ? 'skipped_subscription_expired'
                 : 'skipped_no_active_subscription',
         relatedId: payload.scheduleId,
+        metadata: { studentId: payload.studentId, date: payload.date },
       });
       return;
     }
@@ -1497,6 +1498,7 @@ export class NotificationsService {
       status: 'queued',
       providerRef: queueRef,
       relatedId: payload.scheduleId,
+      metadata: { studentId: payload.studentId, date: payload.date },
     });
 
     await this.deps.smsQueue.add(
@@ -1534,6 +1536,7 @@ export class NotificationsService {
         message: '',
         status: 'skipped_unknown',
         relatedId: payload.scheduleId,
+        metadata: { studentId: payload.studentId, date: payload.date },
       });
       return;
     }
@@ -1563,6 +1566,7 @@ export class NotificationsService {
               ? 'skipped_subscription_expired'
               : 'skipped_no_active_subscription',
         relatedId: payload.scheduleId,
+        metadata: { studentId: payload.studentId, date: payload.date },
       });
       return;
     }
@@ -1587,6 +1591,7 @@ export class NotificationsService {
       status: 'queued',
       providerRef: emailQueueRef,
       relatedId: payload.scheduleId,
+      metadata: { studentId: payload.studentId, date: payload.date },
     });
 
     await this.deps.smsQueue.add(
@@ -1695,6 +1700,7 @@ export class NotificationsService {
           message: '',
           status: skippedStatus,
           relatedId: payload.scheduleId,
+          metadata: { studentId: payload.studentId, date: payload.date },
         });
         if (contact.parent_email) {
           await this.deps.repository.insertNotificationLog(tenantDb, {
@@ -1705,6 +1711,7 @@ export class NotificationsService {
             message: '',
             status: skippedStatus,
             relatedId: payload.scheduleId,
+            metadata: { studentId: payload.studentId, date: payload.date },
           });
         }
       }
@@ -1718,6 +1725,7 @@ export class NotificationsService {
             message: '',
             status: 'skipped_feature_disabled',
             relatedId: payload.scheduleId,
+            metadata: { studentId: payload.studentId, date: payload.date },
           });
           await this.deps.repository.insertNotificationLog(tenantDb, {
             type: 'student_absent_parent',
@@ -1727,6 +1735,7 @@ export class NotificationsService {
             message: '',
             status: 'skipped_feature_disabled',
             relatedId: payload.scheduleId,
+            metadata: { studentId: payload.studentId, date: payload.date },
           });
         }
         for (const contact of duplicates) {
@@ -1737,6 +1746,7 @@ export class NotificationsService {
             message: '',
             status: 'skipped_duplicate',
             relatedId: payload.scheduleId,
+            metadata: { studentId: payload.studentId, date: payload.date },
           });
           if (contact.parent_email) {
             await this.deps.repository.insertNotificationLog(tenantDb, {
@@ -1747,6 +1757,7 @@ export class NotificationsService {
               message: '',
               status: 'skipped_duplicate',
               relatedId: payload.scheduleId,
+              metadata: { studentId: payload.studentId, date: payload.date },
             });
           }
         }
@@ -1758,6 +1769,7 @@ export class NotificationsService {
             message: '',
             status: 'skipped_unknown',
             relatedId: payload.scheduleId,
+            metadata: { studentId: payload.studentId, date: payload.date },
           });
         }
         return;
@@ -1799,6 +1811,7 @@ export class NotificationsService {
           message: '',
           status: 'skipped_duplicate',
           relatedId: payload.scheduleId,
+          metadata: { studentId: payload.studentId, date: payload.date },
         });
         if (contact.parent_email) {
           await this.deps.repository.insertNotificationLog(tenantDb, {
@@ -1809,6 +1822,7 @@ export class NotificationsService {
             message: '',
             status: 'skipped_duplicate',
             relatedId: payload.scheduleId,
+            metadata: { studentId: payload.studentId, date: payload.date },
           });
         }
       }
@@ -1821,6 +1835,7 @@ export class NotificationsService {
           message: '',
           status: 'skipped_unknown',
           relatedId: payload.scheduleId,
+          metadata: { studentId: payload.studentId, date: payload.date },
         });
       }
 
@@ -1835,6 +1850,7 @@ export class NotificationsService {
               message: '',
               status: 'skipped_cap_reached',
               relatedId: payload.scheduleId,
+              metadata: { studentId: payload.studentId, date: payload.date },
             });
             continue;
           }
@@ -1849,6 +1865,7 @@ export class NotificationsService {
           status: 'queued',
           providerRef: queueRef,
           relatedId: payload.scheduleId,
+          metadata: { studentId: payload.studentId, date: payload.date },
         });
 
         let smsQueued = false;
@@ -1896,6 +1913,7 @@ export class NotificationsService {
             message: '',
             status: 'skipped_unknown',
             relatedId: payload.scheduleId,
+            metadata: { studentId: payload.studentId, date: payload.date },
           });
           continue;
         }
@@ -1910,6 +1928,7 @@ export class NotificationsService {
           status: 'queued',
           providerRef: emailQueueRef,
           relatedId: payload.scheduleId,
+          metadata: { studentId: payload.studentId, date: payload.date },
         });
 
         await this.deps.smsQueue.add(
