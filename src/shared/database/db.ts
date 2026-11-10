@@ -43,6 +43,11 @@ export const getPoolStats = (): {
 });
 
 export const db = drizzle(pool);
+
+/** Ferme le pool PostgreSQL (arrêt propre du processus, audit F-T3-05). */
+export const closeDbPool = async (): Promise<void> => {
+  await pool.end();
+};
 export type TenantDb = NodePgDatabase<Record<string, unknown>>;
 
 // Tables cœur attendues dans tout schéma tenant correctement provisionné.

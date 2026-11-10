@@ -80,3 +80,57 @@ export const attachFailedHandler = <T = unknown>(
     }
   });
 };
+
+/** File cible d'un rejeu : seule la méthode `add` est nécessaire. */
+export type ReplayTargetQueue = Pick<Queue, 'add'>;
+
+/**
+ * Anciennes étiquettes de DLQ → nom réel de la file (la file PDF était
+ * étiquetée `billing-pdf` alors qu'elle s'appelle `pdf-exports`).
+ */
+const LEGACY_QUEUE_ALIASES: Readonly<Record<string, string>> = { 'billing-pdf': 'pdf-exports' };
+
+export class DeadLetterReplayError extends Error {
+  constructor(
+    message: string,
+    public readonly statusCode: number,
+    public readonly code: string
+  ) {
+    super(message);
+    this.name = 'DeadLetterReplayError';
+  }
+}
+
+/**
+ * Remet un job de la DLQ dans sa file d'origine puis le retire de la DLQ
+ * (audit F-T3-07 : l'ancienne « relance » se contentait de le supprimer).
+ */
+export const replayDeadLetterJob = async (
+  deadLetterQueue: Pick<Queue<DeadLetterPayload>, 'getJob'>,
+  jobId: string,
+  targets: Readonly<Record<string, ReplayTargetQueue>>
+): Promise<{ replayed: string; originalQueue: string; newJobId: string | undefined }> => {
+  const job = await deadLetterQueue.getJob(jobId);
+  if (!job) throw new DeadLetterReplayError('Job not found', 404, 'NOT_FOUND');
+
+  const label = job.data.originalQueue;
+  const queueName = LEGACY_QUEUE_ALIASES[label] ?? label;
+  const target = targets[queueName];
+  if (!target) {
+    throw new DeadLetterReplayError(`Unknown original queue: ${label}`, 409, 'DLQ_QUEUE_UNKNOWN');
+  }
+  const payload = job.data.data;
+  if (typeof payload === 'object' && payload !== null && (payload as { redacted?: unknown }).redacted === true) {
+    // Accès parent : identifiants masqués dans la DLQ, le job ne peut pas être reconstruit.
+    throw new DeadLetterReplayError('Payload redacted, cannot be replayed', 409, 'DLQ_PAYLOAD_REDACTED');
+  }
+
+  const replayed = await target.add(job.data.originalJobName ?? 'replay', payload, {
+    attempts: 3,
+    backoff: { type: 'exponential', delay: 5_000 },
+    removeOnComplete: 100,
+    removeOnFail: 500,
+  });
+  await job.remove();
+  return { replayed: jobId, originalQueue: queueName, newJobId: replayed.id };
+};

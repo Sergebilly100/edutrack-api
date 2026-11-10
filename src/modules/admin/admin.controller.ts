@@ -87,10 +87,17 @@ import {
 } from '../../shared/middleware/tenant.middleware.js';
 import { getPoolStats } from '../../shared/database/db.js';
 import type { Queue } from 'bullmq';
-import type { DeadLetterPayload } from '../../shared/queue/dead-letter-queue.js';
+import {
+  DeadLetterReplayError,
+  replayDeadLetterJob,
+  type DeadLetterPayload,
+  type ReplayTargetQueue,
+} from '../../shared/queue/dead-letter-queue.js';
 
 type AdminControllerOptions = {
   deadLetterQueue?: Queue<DeadLetterPayload>;
+  /** Files dans lesquelles un job de la DLQ peut être rejoué, par nom réel. */
+  replayQueues?: Readonly<Record<string, ReplayTargetQueue>>;
   midyearImportFactory?: MidyearImportFactory;
 };
 
@@ -172,7 +179,7 @@ export default async function adminController(
   app: FastifyInstance,
   options: AdminControllerOptions = {}
 ): Promise<void> {
-  const { deadLetterQueue } = options;
+  const { deadLetterQueue, replayQueues = {} } = options;
   const buildMidyearImportService: MidyearImportFactory = (db) => {
     if (!options.midyearImportFactory) throw new MidyearImportError('Service de reprise indisponible', 503, 'RECOVERY_UNAVAILABLE');
     return options.midyearImportFactory(db);
@@ -256,12 +263,15 @@ export default async function adminController(
         return reply.code(503).send({ error: 'DLQ unavailable', code: 'DLQ_UNAVAILABLE' });
       }
       const { jobId } = z.object({ jobId: z.string().min(1) }).parse(request.params);
-      const job = await deadLetterQueue.getJob(jobId);
-      if (!job) {
-        return reply.code(404).send({ error: 'Job not found', code: 'NOT_FOUND' });
+      try {
+        const result = await replayDeadLetterJob(deadLetterQueue, jobId, replayQueues);
+        return reply.send({ success: true, ...result });
+      } catch (error) {
+        if (error instanceof DeadLetterReplayError) {
+          return reply.code(error.statusCode).send({ error: error.message, code: error.code, statusCode: error.statusCode });
+        }
+        throw error;
       }
-      await job.remove();
-      return reply.send({ success: true, replayed: jobId, originalQueue: job.data?.originalQueue });
     }
   );
 

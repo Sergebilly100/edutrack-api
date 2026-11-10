@@ -53,7 +53,7 @@ import { geoAutoApproveWorker, scheduleGeoAutoApprove } from './modules/attendan
 import authController from './modules/auth/auth.controller.js';
 import billingController from './modules/billing/billing.controller.js'
 import dashboardController from './modules/dashboard/dashboard.controller.js';
-import { createBillingPdfQueue } from './modules/billing/billing.queue.js'
+import { BILLING_PDF_QUEUE_NAME, createBillingPdfQueue } from './modules/billing/billing.queue.js'
 import { createBillingPdfWorker } from './modules/billing/billing.queue.js';
 import documentsController from './modules/documents/documents.controller.js';
 import enrollmentsController from './modules/enrollments/enrollments.controller.js';
@@ -68,6 +68,7 @@ import { registerPushEventListeners } from './modules/push/push.listeners.js';
 import {
   createNotificationsQueue,
   createNotificationsWorker,
+  NOTIFICATIONS_QUEUE_NAME,
 } from './modules/notifications/notifications.queue.js';
 import { defaultRepository } from './modules/notifications/notifications.repository.js';
 import {
@@ -86,7 +87,7 @@ import studentsController from './modules/students/students.controller.js';
 import scheduleController from './modules/schedule/schedule.controller.js';
 import teachersController from './modules/teachers/teachers.controller.js';
 import validationsController from './modules/validations/validations.controller.js';
-import { db } from './shared/database/db.js';
+import { closeDbPool, db } from './shared/database/db.js';
 import { registerSalaryEventListeners } from './modules/salaries/salaries.service.js';
 import { qrAlertQueue, geoAutoApproveQueue } from './shared/queue/queue.js';
 import {
@@ -122,7 +123,7 @@ const notificationsWorker = createNotificationsWorker(sharedRedis, {
 });
 
 attachFailedHandler(notificationsWorker, 'notifications-sms', { deadLetterQueue, logger: app.log });
-attachFailedHandler(billingWorker, 'billing-pdf', { deadLetterQueue, logger: app.log });
+attachFailedHandler(billingWorker, BILLING_PDF_QUEUE_NAME, { deadLetterQueue, logger: app.log });
 attachFailedHandler(subscriptionsMaintenanceWorker, 'subscription-maintenance', { deadLetterQueue, logger: app.log });
 const qrAlertWorker = new Worker(
   'qr-alert',
@@ -327,7 +328,21 @@ app.addHook('onRequest', async (request, reply) => {
 });
 
 app.register(authController);
-app.register(adminController, { deadLetterQueue, midyearImportFactory: buildMidyearImportService });
+app.register(adminController, {
+  deadLetterQueue,
+  midyearImportFactory: buildMidyearImportService,
+  // Audit F-T3-07 : files cibles du rejeu DLQ, indexées par leur nom réel.
+  replayQueues: {
+    [NOTIFICATIONS_QUEUE_NAME]: notificationsQueue,
+    [BILLING_PDF_QUEUE_NAME]: billingPdfQueue,
+    'subscription-maintenance': subscriptionsMaintenanceQueue,
+    'qr-alert': qrAlertQueue,
+    'absence-marking': absenceMarkingQueue,
+    'geo-auto-approve': geoAutoApproveQueue,
+    [FINANCIAL_CACHE_QUEUE_NAME]: financialCacheQueue,
+    [FINANCIAL_ALERTS_QUEUE_NAME]: financialAlertsQueue,
+  },
+});
 app.register(academicController);
 app.register(classDecisionsController);
 app.register(conductController);
@@ -418,22 +433,65 @@ app.setErrorHandler((rawError, request, reply) => {
 });
 
 app.addHook('onClose', async () => {
+  // Audit F-T3-05 : on arrête d'abord TOUS les workers en parallèle (chacun
+  // attend la fin de ses jobs en cours), puis les files, Redis et PostgreSQL.
   notificationsService.stop();
-  await billingWorker.close();
-  await billingPdfQueue.close();
-  await notificationsWorker.close();
-  await notificationsQueue.close();
-  await subscriptionsMaintenanceWorker.close();
-  await subscriptionsMaintenanceQueue.close();
-  await qrAlertWorker.close();
-  await qrAlertQueue.close();
-  await absenceMarkingWorker.close();
-  await absenceMarkingQueue.close();
-  await geoAutoApproveWorker.close();
-  await geoAutoApproveQueue.close();
-  await deadLetterQueue.close();
-  await closeSharedRedis();
+  const closeAll = async (label: string, closers: Array<() => Promise<unknown>>): Promise<void> => {
+    const results = await Promise.allSettled(closers.map((close) => close()));
+    results.forEach((result) => {
+      if (result.status === 'rejected') {
+        app.log.error({ err: result.reason instanceof Error ? result.reason.message : String(result.reason) }, `[shutdown] ${label} close failed`);
+      }
+    });
+  };
+  await closeAll('workers', [
+    () => billingWorker.close(),
+    () => notificationsWorker.close(),
+    () => subscriptionsMaintenanceWorker.close(),
+    () => qrAlertWorker.close(),
+    () => absenceMarkingWorker.close(),
+    () => geoAutoApproveWorker.close(),
+    () => financialCacheWorker.close(),
+    () => financialAlertsWorker.close(),
+  ]);
+  await closeAll('queues', [
+    () => billingPdfQueue.close(),
+    () => notificationsQueue.close(),
+    () => subscriptionsMaintenanceQueue.close(),
+    () => qrAlertQueue.close(),
+    () => absenceMarkingQueue.close(),
+    () => geoAutoApproveQueue.close(),
+    () => financialCacheQueue.close(),
+    () => financialAlertsQueue.close(),
+    () => deadLetterQueue.close(),
+  ]);
+  await closeAll('connections', [() => closeSharedRedis(), () => closeDbPool()]);
 });
+
+// Audit F-T3-05 : un déploiement envoie SIGTERM. Sans gestionnaire, Node en
+// PID 1 l'ignore et finit tué par SIGKILL (requêtes coupées, jobs abandonnés).
+const SHUTDOWN_TIMEOUT_MS = Number(process.env.SHUTDOWN_TIMEOUT_MS ?? 25_000);
+let shuttingDown = false;
+const shutdown = async (signal: NodeJS.Signals): Promise<void> => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  app.log.info({ signal, timeoutMs: SHUTDOWN_TIMEOUT_MS }, '[shutdown] started');
+  const forceExit = setTimeout(() => {
+    app.log.error({ signal }, '[shutdown] timeout reached, forcing exit');
+    process.exit(1);
+  }, SHUTDOWN_TIMEOUT_MS);
+  forceExit.unref();
+  try {
+    await app.close();
+    app.log.info({ signal }, '[shutdown] completed');
+    process.exit(0);
+  } catch (error) {
+    app.log.error({ err: error instanceof Error ? error.message : String(error) }, '[shutdown] failed');
+    process.exit(1);
+  }
+};
+process.once('SIGTERM', (signal) => void shutdown(signal));
+process.once('SIGINT', (signal) => void shutdown(signal));
 
 const start = async (): Promise<void> => {
   try {
