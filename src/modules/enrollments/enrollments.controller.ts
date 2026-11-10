@@ -6,7 +6,12 @@ import type { Queue } from 'bullmq';
 import { withTenantSchema } from '../../shared/database/db.js';
 import { requirePermission } from '../../shared/middleware/auth.middleware.js';
 import { deleteFromR2, isR2Configured, presignDownload, uploadBuffer } from '../../shared/storage/r2.js';
-import { buildEnrollmentsService, EnrollmentsModuleError } from './enrollments.service.js';
+import {
+  buildEnrollmentsService,
+  buildStudentDocumentStorageKey,
+  EnrollmentsModuleError,
+  isStudentDocumentStorageKey,
+} from './enrollments.service.js';
 import type { PdfExportQueueHandle } from '../billing/billing.queue.js';
 import { FinanceModuleError } from '../finance/finance.service.js';
 import type { NotificationJobData } from '../notifications/notifications.queue.js';
@@ -28,6 +33,13 @@ import {
   upsertStudentDocumentBodySchema,
   uuidParamsSchema,
 } from './enrollments.types.js';
+
+const DOCUMENT_EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
+  'application/pdf': 'pdf',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
 
 const normalizeUploadMime = (value: string): string => {
   const mime = value.trim().toLowerCase();
@@ -263,6 +275,10 @@ export default async function enrollmentsController(
       const { id } = uuidParamsSchema.parse(request.params);
       const document = await withService(request, (service) => service.getStudentDocument(id));
       if (document.r2Key) {
+        if (!isStudentDocumentStorageKey(document.r2Key, request.claims!.schemaName, document.studentId)) {
+          request.log.warn({ documentId: id }, '[enrollments] foreign storage key refused on download');
+          throw new EnrollmentsModuleError('Document file not found', 404, 'DOCUMENT_FILE_NOT_FOUND');
+        }
         if (!isR2Configured()) throw new EnrollmentsModuleError('Document storage is unavailable', 503, 'DOCUMENT_STORAGE_UNAVAILABLE');
         return reply.send({ url: await presignDownload(document.r2Key, 300) });
       }
@@ -274,7 +290,14 @@ export default async function enrollmentsController(
     try {
       const { id } = uuidParamsSchema.parse(request.params);
       const document = await withService(request, (service) => service.getStudentDocument(id));
-      if (document.r2Key && isR2Configured()) await deleteFromR2(document.r2Key);
+      if (document.r2Key && isR2Configured()) {
+        // Une clé hors du préfixe de l'élève n'est jamais supprimée du bucket partagé.
+        if (isStudentDocumentStorageKey(document.r2Key, request.claims!.schemaName, document.studentId)) {
+          await deleteFromR2(document.r2Key);
+        } else {
+          request.log.warn({ documentId: id }, '[enrollments] foreign storage key not deleted');
+        }
+      }
       return reply.send(await withService(request, (service) => service.deleteStudentDocument(id)));
     }
     catch (error) { return handleError(request, reply, error); }
@@ -287,8 +310,7 @@ export default async function enrollmentsController(
       const file = await request.file();
       if (!file) throw new EnrollmentsModuleError('No file provided', 400, 'FILE_REQUIRED');
       const mimeType = normalizeUploadMime(file.mimetype);
-      const allowedMime = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
-      if (!allowedMime.has(mimeType)) throw new EnrollmentsModuleError('Unsupported document type', 400, 'INVALID_FILE_TYPE');
+      if (!Object.hasOwn(DOCUMENT_EXTENSION_BY_MIME, mimeType)) throw new EnrollmentsModuleError('Unsupported document type', 400, 'INVALID_FILE_TYPE');
       const field = file.fields.documentTypeId;
       const firstField = Array.isArray(field) ? field[0] : field;
       const documentTypeId = z.string().uuid().parse(
@@ -297,8 +319,9 @@ export default async function enrollmentsController(
       await withService(request, (service) => service.assertDocumentTypeAllowed(studentId, documentTypeId));
       const buffer = await file.toBuffer();
       if (buffer.length > 10 * 1024 * 1024) throw new EnrollmentsModuleError('File exceeds 10 MB', 400, 'FILE_TOO_LARGE');
-      const extension = file.filename.split('.').pop()?.toLowerCase() || 'bin';
-      const key = `student-documents/${request.claims!.schemaName}/${studentId}/${randomUUID()}.${extension}`;
+      // Extension dérivée du type accepté, jamais du nom de fichier client.
+      const extension = DOCUMENT_EXTENSION_BY_MIME[mimeType]!;
+      const key = buildStudentDocumentStorageKey(request.claims!.schemaName, studentId, `${randomUUID()}.${extension}`);
       await uploadBuffer(key, buffer, mimeType);
       const document = await withService(request, (service) => service.upsertStudentDocument({ studentId, documentTypeId, status: 'provided', r2Key: key }));
       return reply.code(201).send({ document });

@@ -5,6 +5,7 @@ import { z, ZodError } from 'zod';
 import { db, withTenantSchema } from '../../shared/database/db.js';
 import { getRowsUntyped as getRows } from '../../shared/utils/db-helpers.js';
 import { cached } from '../../shared/cache/redis-cache.js';
+import { getBlockingTenantStatus, tenantSuspendedPayload } from '../../shared/cache/tenant-status.js';
 import {
   extractHostname,
   resolveTenantFromHostname,
@@ -288,7 +289,16 @@ const clearRefreshCookie = (reply: FastifyReply): void => {
   reply.header('Set-Cookie', cookie);
 };
 
-const assertWritableSession = (request: FastifyRequest, claims: { readOnly?: boolean }): void => {
+// Vérifié APRÈS la validation des identifiants : un inconnu n'apprend rien
+// du statut de l'école, et aucun jeton n'est émis pour une école bloquée.
+const rejectIfTenantBlocked = async (reply: FastifyReply, schemaName: string): Promise<boolean> => {
+  const blockingStatus = await getBlockingTenantStatus(schemaName);
+  if (!blockingStatus) return false;
+  reply.code(403).send(tenantSuspendedPayload(blockingStatus));
+  return true;
+};
+
+const assertWritableSession =(request: FastifyRequest, claims: { readOnly?: boolean }): void => {
   if (claims.readOnly && request.method.toUpperCase() !== 'GET') {
     throw new Error('Session en lecture seule');
   }
@@ -436,6 +446,7 @@ export default async function authController(app: FastifyInstance): Promise<void
         }
 
         await clearFailedLogins(schemaName, body.identifier);
+        if (await rejectIfTenantBlocked(reply, schemaName)) return reply;
 
         const refreshToken = await signRefreshToken(result.user.id, schemaName);
         try {
@@ -602,6 +613,7 @@ export default async function authController(app: FastifyInstance): Promise<void
         }
 
         await clearFailedLogins(schemaName, body.phone);
+        if (await rejectIfTenantBlocked(reply, schemaName)) return reply;
 
         const claims = {
           sub: auth.parentId,
@@ -697,10 +709,21 @@ export default async function authController(app: FastifyInstance): Promise<void
         }
 
         const payload = await verifyRefreshToken(refreshToken);
+        // Le refresh ne porte pas le rôle : sur le schéma du super-admin, on ne
+        // peut trancher qu'après émission (voir plus bas). Ailleurs, on refuse
+        // avant toute rotation du refresh token.
+        const isAdminSchema = payload.schemaName === ADMIN_SCHEMA;
+        if (!isAdminSchema && (await rejectIfTenantBlocked(reply, payload.schemaName))) return reply;
         const context = getClientContext(request);
         const result = await withTenantSchema(payload.schemaName, (tenantDb) =>
           refreshAccessToken(tenantDb, refreshToken, context)
         );
+        if (isAdminSchema) {
+          const refreshedClaims = await verifyAccessToken(result.accessToken);
+          if (refreshedClaims.role !== 'super_admin' && (await rejectIfTenantBlocked(reply, payload.schemaName))) {
+            return reply;
+          }
+        }
         if ('refreshToken' in result && typeof result.refreshToken === 'string') {
           setRefreshCookie(reply, result.refreshToken);
         }

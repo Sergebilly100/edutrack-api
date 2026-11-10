@@ -10,6 +10,7 @@ import {
 import { resolveEffectivePermissions } from '../../modules/permissions/permissions.service.js';
 import { verifyAccessToken, type AccessTokenClaims } from '../../modules/auth/auth.service.js';
 import { getRevokeAt, TokenRevocationUnavailableError } from '../auth/token-version.js';
+import { getBlockingTenantStatus, tenantSuspendedPayload } from '../cache/tenant-status.js';
 
 const DIRECTOR_STAFF_ROLES = new Set(['director', 'staff']);
 const TEACHER_DIRECTOR_STAFF_ROLES = new Set(['teacher', 'director', 'staff']);
@@ -142,6 +143,17 @@ export const authenticateRequest = async (
   if (revokeAt > 0 && iat <= revokeAt) {
     unauthorized(reply, 'Session invalidée, veuillez vous reconnecter');
     return;
+  }
+
+  // Une école suspendue ou résiliée perd l'accès sur TOUTES les routes
+  // authentifiées, y compris avec un jeton émis avant la suspension.
+  // Le super-admin (rattaché à AUTH_ADMIN_SCHEMA) n'est jamais bloqué.
+  if (claims.role !== 'super_admin') {
+    const blockingStatus = await getBlockingTenantStatus(claims.schemaName);
+    if (blockingStatus) {
+      reply.code(403).send(tenantSuspendedPayload(blockingStatus));
+      return;
+    }
   }
 
   try {
@@ -354,6 +366,12 @@ export const requireParent = async (
 
   if (claims.role !== 'parent') {
     forbidden(reply, 'Forbidden');
+    return;
+  }
+
+  const blockingStatus = await getBlockingTenantStatus(claims.schemaName);
+  if (blockingStatus) {
+    reply.code(403).send(tenantSuspendedPayload(blockingStatus));
     return;
   }
 

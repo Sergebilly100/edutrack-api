@@ -21,6 +21,12 @@ const mocks = vi.hoisted(() => ({
   updateMe: vi.fn(),
 }));
 
+// Tests à base de mocks : aucune ligne public.tenants, l'école est donc active.
+vi.mock('../../src/shared/cache/tenant-status.js', async () => ({
+  ...(await vi.importActual<typeof import('../../src/shared/cache/tenant-status.js')>('../../src/shared/cache/tenant-status.js')),
+  getBlockingTenantStatus: vi.fn().mockResolvedValue(null),
+}));
+
 vi.mock('../../src/shared/database/db.js', () => ({
   withTenantSchema: mocks.withTenantSchema,
 }));

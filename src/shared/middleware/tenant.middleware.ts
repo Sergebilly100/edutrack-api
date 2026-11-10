@@ -1,26 +1,15 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { acquireTenantDb } from '../database/db.js';
-import { getTenantStatus } from '../cache/tenant-status.js';
+import { getBlockingTenantStatus, tenantSuspendedPayload } from '../cache/tenant-status.js';
 
 const SCHEMA_NAME_REGEX = /^[a-z][a-z0-9_]{2,63}$/;
-
-const BLOCKING_STATUSES = new Set(['suspended', 'cancelled']);
 
 const badRequest = (reply: FastifyReply): FastifyReply => {
   return reply.code(400).send({
     error: 'Invalid or missing x-tenant-schema header',
     code: 'BAD_REQUEST',
     statusCode: 400,
-  });
-};
-
-const tenantSuspended = (reply: FastifyReply, status: string): FastifyReply => {
-  return reply.code(403).send({
-    error: status === 'cancelled' ? 'Tenant cancelled' : 'Tenant suspended',
-    code: 'TENANT_SUSPENDED',
-    statusCode: 403,
-    redirect: '/maintenance',
   });
 };
 
@@ -37,9 +26,12 @@ const ensureTenantOperational = async (
   ) {
     return true;
   }
-  const status = await getTenantStatus(schemaName);
-  if (status && BLOCKING_STATUSES.has(status)) {
-    tenantSuspended(reply, status);
+  // Le super-admin est rattaché à un schéma d'école (AUTH_ADMIN_SCHEMA) : la
+  // suspension de cette école ne doit pas fermer la console plateforme.
+  if (request.claims?.role === 'super_admin') return true;
+  const status = await getBlockingTenantStatus(schemaName);
+  if (status) {
+    reply.code(403).send(tenantSuspendedPayload(status));
     return false;
   }
   return true;

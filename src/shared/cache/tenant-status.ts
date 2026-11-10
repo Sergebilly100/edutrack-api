@@ -28,3 +28,26 @@ export const getTenantStatus = async (
 export const invalidateTenantStatusCache = async (schemaName: string): Promise<void> => {
   await cacheDel(buildKey(schemaName));
 };
+
+export type BlockingTenantStatus = Extract<TenantLifecycleStatus, 'suspended' | 'cancelled'>;
+
+const BLOCKING_TENANT_STATUSES: ReadonlySet<TenantLifecycleStatus> = new Set(['suspended', 'cancelled']);
+
+/**
+ * Statut bloquant de l'école (suspendue / résiliée), ou null si l'école peut
+ * travailler. Lu via le cache Redis (60 s) : une suspension prend effet en
+ * moins d'une minute, immédiatement si le cache est invalidé.
+ */
+export const getBlockingTenantStatus = async (
+  schemaName: string
+): Promise<BlockingTenantStatus | null> => {
+  const status = await getTenantStatus(schemaName);
+  return status && BLOCKING_TENANT_STATUSES.has(status) ? (status as BlockingTenantStatus) : null;
+};
+
+export const tenantSuspendedPayload = (status: BlockingTenantStatus) => ({
+  error: status === 'cancelled' ? 'Tenant cancelled' : 'Tenant suspended',
+  code: 'TENANT_SUSPENDED' as const,
+  statusCode: 403 as const,
+  redirect: '/maintenance',
+});

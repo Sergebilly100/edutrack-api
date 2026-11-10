@@ -77,7 +77,29 @@ const mapDecisionLabel = (decision: StudentAcademicSummaryRow['final_decision'])
   return 'Non renseignée';
 };
 
-export const deduplicateRequiredDocuments = (documents: StudentDocumentRow[]): StudentDocumentRow[] => {
+// Le bucket R2 est partagé entre toutes les écoles : une clé de document élève
+// n'est valide que sous le préfixe de SON école et de SON élève. Les clés sont
+// générées uniquement par le serveur (route d'upload), jamais reçues du client.
+const studentDocumentStoragePrefix = (schemaName: string, studentId: string): string =>
+  `student-documents/${schemaName}/${studentId}/`;
+
+export const buildStudentDocumentStorageKey = (
+  schemaName: string,
+  studentId: string,
+  fileName: string
+): string => `${studentDocumentStoragePrefix(schemaName, studentId)}${fileName}`;
+
+export const isStudentDocumentStorageKey = (
+  key: string,
+  schemaName: string,
+  studentId: string
+): boolean => {
+  const prefix = studentDocumentStoragePrefix(schemaName, studentId);
+  const fileName = key.slice(prefix.length);
+  return key.startsWith(prefix) && fileName.length > 0 && !fileName.includes('/') && !fileName.includes('..');
+};
+
+export const deduplicateRequiredDocuments =(documents: StudentDocumentRow[]): StudentDocumentRow[] => {
   const byType = new Map<string, StudentDocumentRow>();
   for (const document of documents) byType.set(document.document_type_id, document);
   return [...byType.values()];

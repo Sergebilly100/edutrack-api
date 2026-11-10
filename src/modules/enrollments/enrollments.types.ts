@@ -101,26 +101,33 @@ export const updateRequiredDocumentTypeBodySchema = z
     message: 'At least one field must be provided',
   });
 
+// URL externe de document : HTTPS uniquement (le front l'ouvre via window.open).
+const externalDocumentUrlSchema = z
+  .string()
+  .url()
+  .max(2_000)
+  .refine((value) => value.toLowerCase().startsWith('https://'), { message: 'fileUrl must use https' });
+
+// `r2Key` n'est volontairement PAS accepté : une clé de stockage n'est créée que
+// par la route d'upload (bucket partagé entre écoles, cf. audit F-T1-02).
 export const upsertStudentDocumentBodySchema = z
   .object({
     documentTypeId: z.string().uuid(),
     status: studentDocumentStatusSchema,
-    r2Key: z.string().trim().min(1).max(500).nullable().optional(),
-    fileUrl: z.string().url().max(2_000).nullable().optional(),
+    fileUrl: externalDocumentUrlSchema.nullable().optional(),
     notes: z.string().trim().max(2_000).nullable().optional(),
   })
   .strict()
   .superRefine((value, context) => {
-    if (value.status === 'provided' && !value.r2Key && !value.fileUrl) {
-      context.addIssue({ code: 'custom', message: 'A provided document requires r2Key or fileUrl' });
+    if (value.status === 'provided' && !value.fileUrl) {
+      context.addIssue({ code: 'custom', message: 'A provided document requires an uploaded file or fileUrl' });
     }
   });
 
 export const updateStudentDocumentBodySchema = z
   .object({
     status: studentDocumentStatusSchema.optional(),
-    r2Key: z.string().trim().min(1).max(500).nullable().optional(),
-    fileUrl: z.string().url().max(2_000).nullable().optional(),
+    fileUrl: externalDocumentUrlSchema.nullable().optional(),
     notes: z.string().trim().max(2_000).nullable().optional(),
   })
   .strict()
