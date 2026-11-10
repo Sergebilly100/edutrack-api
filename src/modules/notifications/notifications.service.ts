@@ -32,6 +32,7 @@ import type {
   NotificationEmailJobData,
   NotificationJobData,
   NotificationSmsJobData,
+  SmsResult,
   SmsSender,
   EmailSender,
 } from './notifications.queue.js';
@@ -199,11 +200,22 @@ const resolveTenantStudentLabel = async (schemaName: string): Promise<string> =>
   }
 };
 
+// Audit F-T3-04 / F-T3-06 : un fournisseur qui ne répond pas ne doit pas bloquer
+// le worker jusqu'à l'expiration du verrou BullMQ (puis rejeu = SMS en double).
+const SMS_PROVIDER_TIMEOUT_MS = Number(process.env.SMS_PROVIDER_TIMEOUT_MS ?? 10_000);
+
+const smsProviderFetch = (url: string, init: RequestInit): Promise<Response> =>
+  fetch(url, { ...init, signal: AbortSignal.timeout(SMS_PROVIDER_TIMEOUT_MS) });
+
+/** 408, 429 et 5xx : panne passagère, le job sera retenté. */
+export const isRetryableSmsHttpStatus = (status: number): boolean =>
+  status === 408 || status === 429 || status >= 500;
+
 const sendInfobipSms = async (params: {
   to: string;
   message: string;
   config: SmsPlatformRuntimeConfig;
-}): Promise<{ status: 'sent' | 'failed'; providerRef?: string; errorMessage?: string }> => {
+}): Promise<SmsResult> => {
   const apiBaseUrl = params.config.apiBaseUrl?.trim();
   const apiKey = params.config.apiKey?.trim();
   if (!apiBaseUrl || !apiKey) {
@@ -211,7 +223,7 @@ const sendInfobipSms = async (params: {
   }
 
   const endpoint = `${apiBaseUrl.replace(/\/+$/, '')}/sms/2/text/advanced`;
-  const response = await fetch(endpoint, {
+  const response = await smsProviderFetch(endpoint, {
     method: 'POST',
     headers: {
       Authorization: `App ${apiKey}`,
@@ -231,7 +243,7 @@ const sendInfobipSms = async (params: {
 
   const payload = await response.json().catch(() => ({} as Record<string, unknown>));
   if (!response.ok) {
-    return { status: 'failed', errorMessage: `Infobip error (${response.status})` };
+    return { status: 'failed', retryable: isRetryableSmsHttpStatus(response.status), errorMessage: `Infobip error (${response.status})` };
   }
 
   const providerRef =
@@ -301,7 +313,7 @@ const sendAfricasTalkingSms = async (params: {
   to: string;
   message: string;
   config: SmsPlatformRuntimeConfig;
-}): Promise<{ status: 'sent' | 'failed'; providerRef?: string; errorMessage?: string }> => {
+}): Promise<SmsResult> => {
   const apiKey = params.config.apiKey?.trim() || process.env.AFRICASTALKING_API_KEY?.trim();
   const username = process.env.AFRICASTALKING_USERNAME?.trim();
   if (!apiKey || !username) {
@@ -342,7 +354,7 @@ const sendAfricasTalkingSms = async (params: {
     body = formBody;
   }
 
-  const response = await fetch(endpoint, {
+  const response = await smsProviderFetch(endpoint, {
     method: 'POST',
     headers,
     body,
@@ -360,7 +372,7 @@ const sendAfricasTalkingSms = async (params: {
     };
   };
   if (!response.ok) {
-    return { status: 'failed', errorMessage: `Africa's Talking error (${response.status})` };
+    return { status: 'failed', retryable: isRetryableSmsHttpStatus(response.status), errorMessage: `Africa's Talking error (${response.status})` };
   }
 
   const recipients = payload.SMSMessageData?.Recipients ?? [];
@@ -404,7 +416,7 @@ const sendSmsmodeSms = async (params: {
   to: string;
   message: string;
   config: SmsPlatformRuntimeConfig;
-}): Promise<{ status: 'sent' | 'failed'; providerRef?: string; errorMessage?: string }> => {
+}): Promise<SmsResult> => {
   const credentials = resolveSmsmodeCredentials(params.config);
   if (!credentials) {
     return { status: 'failed', errorMessage: 'Missing smsmode API key' };
@@ -417,7 +429,7 @@ const sendSmsmodeSms = async (params: {
 
   const endpoint = `${credentials.baseUrl.replace(/\/+$/, '')}/messages`;
   try {
-    const response = await fetch(endpoint, {
+    const response = await smsProviderFetch(endpoint, {
       method: 'POST',
       headers: {
         'X-Api-Key': credentials.apiKey,
@@ -448,6 +460,7 @@ const sendSmsmodeSms = async (params: {
     if (!response.ok) {
       return {
         status: 'failed',
+        retryable: isRetryableSmsHttpStatus(response.status),
         errorMessage: `smsmode error (${response.status})${payloadText ? `: ${payloadText}` : ''}`,
       };
     }
@@ -459,6 +472,7 @@ const sendSmsmodeSms = async (params: {
   } catch (error) {
     return {
       status: 'failed',
+      retryable: true,
       errorMessage: error instanceof Error ? error.message : 'smsmode error',
     };
   }
@@ -484,6 +498,23 @@ export const defaultSmsSender: SmsSender = async ({ to, message, type, schemaNam
     };
   }
 
+  try {
+    return await dispatchSmsToProvider(config, to, message);
+  } catch (error) {
+    // Délai dépassé (AbortSignal.timeout) ou erreur réseau : panne passagère.
+    return {
+      status: 'failed',
+      retryable: true,
+      errorMessage: error instanceof Error ? error.message : 'SMS provider unreachable',
+    };
+  }
+};
+
+const dispatchSmsToProvider = async (
+  config: SmsPlatformRuntimeConfig,
+  to: string,
+  message: string
+): Promise<SmsResult> => {
   if (config.provider === 'infobip') {
     return sendInfobipSms({
       to,

@@ -11,6 +11,14 @@ import Fastify from 'fastify';
 
 import { Queue, Worker } from 'bullmq';
 import { closeSharedRedis, getSharedRedis } from './shared/queue/shared-redis.js';
+import {
+  dispatchToOperationalTenants,
+  isTenantDispatchJob,
+  isTenantJobBlocked,
+  removeLegacyTenantSchedulers,
+  TENANT_DISPATCH_DATA,
+  type TenantDispatchJobData,
+} from './shared/queue/tenant-dispatch.js';
 
 import { assertRequiredSecrets } from './shared/utils/required-secrets.js';
 import { initSentry, captureException, isSentryEnabled } from './shared/observability/sentry.js';
@@ -134,7 +142,12 @@ const absenceMarkingQueue = new Queue('absence-marking', { connection: sharedRed
 const absenceMarkingWorker = new Worker(
   'absence-marking',
   async (job) => {
-    await runAbsenceMarkingForSchema({ schemaName: job.data.schemaName });
+    // Audit F-T3-01/02 : le répartiteur crée un job par école active à chaque exécution.
+    if (isTenantDispatchJob(job.data)) {
+      return dispatchToOperationalTenants(absenceMarkingQueue, 'mark-absences', String(job.id));
+    }
+    if (await isTenantJobBlocked(job.data.schemaName)) return { skipped: true };
+    return runAbsenceMarkingForSchema({ schemaName: job.data.schemaName });
   },
   {
     connection: sharedRedis,
@@ -147,6 +160,10 @@ const financialCacheQueue = new Queue(FINANCIAL_CACHE_QUEUE_NAME, { connection: 
 const financialCacheWorker = new Worker(
   FINANCIAL_CACHE_QUEUE_NAME,
   async (job) => {
+    if (isTenantDispatchJob(job.data)) {
+      return dispatchToOperationalTenants(financialCacheQueue, 'recalculate-financial-cache', String(job.id));
+    }
+    if (await isTenantJobBlocked(job.data.schemaName)) return { skipped: true };
     const result = await processFinancialCacheJob(job);
     // Tâche 7b : régénère les action items du dashboard directeur après le cache.
     const { runDashboardActionsForSchema } = await import(
@@ -163,10 +180,14 @@ const financialCacheWorker = new Worker(
 attachFailedHandler(financialCacheWorker, 'financial-cache', { deadLetterQueue, logger: app.log });
 // Relances de paiement : file distincte du cache pour qu'aucun worker ne
 // consomme silencieusement les jobs de l'autre traitement.
-const financialAlertsQueue = new Queue<FinancialAlertsJobData>(FINANCIAL_ALERTS_QUEUE_NAME, { connection: sharedRedis });
+const financialAlertsQueue = new Queue<FinancialAlertsJobData | TenantDispatchJobData>(FINANCIAL_ALERTS_QUEUE_NAME, { connection: sharedRedis });
 const financialAlertsWorker = new Worker(
   FINANCIAL_ALERTS_QUEUE_NAME,
   async (job) => {
+    if (isTenantDispatchJob(job.data)) {
+      return dispatchToOperationalTenants(financialAlertsQueue, 'daily-financial-alerts', String(job.id));
+    }
+    if (await isTenantJobBlocked(job.data.schemaName)) return { skipped: true };
     const { runFinancialAlertsForSchema } = await import(
       './modules/finance/financial-alerts.worker.js'
     );
@@ -422,48 +443,17 @@ const start = async (): Promise<void> => {
     // Schedule geo auto-approve job (daily at 3 AM)
     await scheduleGeoAutoApprove();
 
-    // On ne garde que les tenants dont le schéma PG existe réellement.
-    // public.tenants accumule des lignes orphelines (tests d'intégration qui
-    // suppriment le schéma sans nettoyer la ligne) ; enregistrer un scheduler
-    // pour ces schémas inexistants faisait planter le job mark-absences en
-    // boucle toutes les 15 min.
-    const activeTenantsResult = await db.execute<{ id: string; schema_name: string }>(sql`
-      SELECT t.id::text AS id, t.schema_name
-      FROM public.tenants t
-      WHERE t.status IN ('trial', 'active')
-        AND EXISTS (
-          SELECT 1
-          FROM information_schema.schemata s
-          WHERE s.schema_name = t.schema_name
-        )
-      ORDER BY t.created_at ASC
-    `);
-    const activeTenants = activeTenantsResult.rows ?? [];
-    if (activeTenants.length === 0) {
-      const fallbackSchema =
-        process.env.ABSENCE_MARKING_SCHEMA ?? process.env.SUBSCRIPTION_MAINTENANCE_SCHEMA ?? 'school_sainte_marie';
-      await absenceMarkingQueue.upsertJobScheduler(
-        `absence-marking-${fallbackSchema}`,
-        { pattern: '*/15 6-18 * * 1-6', tz: 'Africa/Abidjan' },
-        { name: 'mark-absences', data: { schemaName: fallbackSchema } }
-      );
-      app.log.warn(
-        { fallbackSchema },
-        '[absence-marking] no active/trial tenants found - registered fallback scheduler only'
-      );
-    } else {
-      for (const tenant of activeTenants) {
-        await absenceMarkingQueue.upsertJobScheduler(
-          `absence-marking-${tenant.id}`,
-          { pattern: '*/15 6-18 * * 1-6', tz: 'Africa/Abidjan' },
-          { name: 'mark-absences', data: { schemaName: tenant.schema_name } }
-        );
-      }
-      app.log.info(
-        { count: activeTenants.length },
-        `[absence-marking] registered schedulers for ${activeTenants.length} active tenants`
-      );
-    }
+    // Audit F-T3-01/02 : une planification globale par file. Son job
+    // « répartiteur » liste les écoles trial/active provisionnées à CHAQUE
+    // exécution : une école créée après le démarrage est couverte, une école
+    // suspendue n'est plus traitée. Les anciennes planifications par école
+    // (une par tenant, créées au démarrage) sont supprimées.
+    await absenceMarkingQueue.upsertJobScheduler(
+      'absence-marking-all',
+      { pattern: '*/15 6-18 * * 1-6', tz: 'Africa/Abidjan' },
+      { name: 'dispatch-absence-marking', data: TENANT_DISPATCH_DATA }
+    );
+    await removeLegacyTenantSchedulers(absenceMarkingQueue, ['absence-marking-all']);
 
     await subscriptionsMaintenanceQueue.upsertJobScheduler(
       'subscription-maintenance-daily',
@@ -499,31 +489,25 @@ const start = async (): Promise<void> => {
       }
     );
     // Relances financières : quotidiennes à 06:00 (faible activité).
-    for (const tenant of activeTenants) {
-      // Migration depuis l'ancienne file partagée : supprime le scheduler
-      // portant ce même identifiant avant de le recréer dans sa propre file.
-      await financialCacheQueue.removeJobScheduler(`financial-alerts-${tenant.id}`);
-      await financialAlertsQueue.upsertJobScheduler(
-        `financial-alerts-${tenant.id}`,
-        { pattern: '0 6 * * 1-6', tz: 'Africa/Abidjan' },
-        { name: 'daily-financial-alerts', data: { schemaName: tenant.schema_name } }
-      );
-    }
-    // Cache financier : recalcul par lot sur les heures d'activité scolaire.
-    for (const tenant of activeTenants) {
-      await financialCacheQueue.upsertJobScheduler(
-        `financial-cache-${tenant.id}`,
-        { pattern: '*/15 6-18 * * 1-6', tz: 'Africa/Abidjan' },
-        { name: 'recalculate-financial-cache', data: { schemaName: tenant.schema_name } }
-      );
-      // Le recalcul nocturne garantit aussi la bascule de situation à date,
-      // même hors plage scolaire ou sans action utilisateur.
-      await financialCacheQueue.upsertJobScheduler(
-        `financial-cache-daily-${tenant.id}`,
-        { pattern: '5 0 * * *', tz: 'Africa/Abidjan' },
-        { name: 'recalculate-financial-cache', data: { schemaName: tenant.schema_name } }
-      );
-    }
+    await financialAlertsQueue.upsertJobScheduler(
+      'financial-alerts-all',
+      { pattern: '0 6 * * 1-6', tz: 'Africa/Abidjan' },
+      { name: 'dispatch-financial-alerts', data: TENANT_DISPATCH_DATA }
+    );
+    await removeLegacyTenantSchedulers(financialAlertsQueue, ['financial-alerts-all']);
+    // Cache financier : recalcul sur les heures d'activité scolaire, plus un
+    // recalcul nocturne qui garantit la bascule de situation à date.
+    await financialCacheQueue.upsertJobScheduler(
+      'financial-cache-all',
+      { pattern: '*/15 6-18 * * 1-6', tz: 'Africa/Abidjan' },
+      { name: 'dispatch-financial-cache', data: TENANT_DISPATCH_DATA }
+    );
+    await financialCacheQueue.upsertJobScheduler(
+      'financial-cache-daily-all',
+      { pattern: '5 0 * * *', tz: 'Africa/Abidjan' },
+      { name: 'dispatch-financial-cache', data: TENANT_DISPATCH_DATA }
+    );
+    await removeLegacyTenantSchedulers(financialCacheQueue, ['financial-cache-all', 'financial-cache-daily-all']);
     await app.listen({ port, host: '0.0.0.0' });
     console.log(`Server listening on port ${port}`);
   } catch (error) {

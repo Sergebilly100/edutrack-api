@@ -7,6 +7,11 @@ import { db, withTenantSchema } from '../../shared/database/db.js';
 import type { NotificationJobData } from '../notifications/notifications.queue.js';
 import { SubscriptionsRepository } from './subscriptions.repository.js';
 import { SubscriptionsService } from './subscriptions.service.js';
+import { logger } from '../../shared/observability/logger.js';
+import { listOperationalTenantSchemas } from '../../shared/queue/tenant-dispatch.js';
+import { processInBatches } from '../../shared/utils/batch-process.js';
+
+const MAINTENANCE_TENANT_BATCH_SIZE = Number(process.env.SUBSCRIPTION_MAINTENANCE_BATCH_SIZE ?? 5);
 
 export const SUBSCRIPTION_MAINTENANCE_QUEUE = 'subscription-maintenance';
 
@@ -50,13 +55,11 @@ export const createSubscriptionMaintenanceWorker = (
         WHERE s.tenant_id = expired_trials.id
       `);
 
-      const tenants = await db.execute<{ schema_name: string }>(sql`
-        SELECT schema_name
-        FROM public.tenants
-        WHERE schema_name IS NOT NULL
-        ORDER BY schema_name
-      `);
-      for (const { schema_name: schemaName } of tenants.rows) {
+      // Audit F-T3-03 : seulement les écoles trial/active provisionnées, et une
+      // école en erreur n'empêche plus le traitement des suivantes.
+      const schemas = await listOperationalTenantSchemas();
+      const failures: Array<{ schemaName: string; error: string }> = [];
+      await processInBatches(schemas, MAINTENANCE_TENANT_BATCH_SIZE, async (schemaName) => {
         const maintenance = await withTenantSchema(schemaName, async (tenantDb) =>
           new SubscriptionsService(new SubscriptionsRepository(tenantDb)).runDailyMaintenance()
         );
@@ -76,6 +79,14 @@ export const createSubscriptionMaintenanceWorker = (
             removeOnFail: 100,
           });
         }
+      }, (schemaName, error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        failures.push({ schemaName, error: message });
+        logger.error({ schemaName, err: message }, '[subscription-maintenance] tenant failed');
+      });
+      if (failures.length > 0) {
+        // Toutes les écoles ont été traitées ; l'échec du job rend les erreurs visibles (DLQ, Sentry).
+        throw new Error(`Subscription maintenance failed for ${failures.length}/${schemas.length} tenant(s): ${failures.map((f) => f.schemaName).join(', ')}`);
       }
     },
     { connection }

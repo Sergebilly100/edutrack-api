@@ -20,6 +20,12 @@ export type SmsResult = {
   status: 'sent' | 'failed';
   providerRef?: string;
   errorMessage?: string;
+  /**
+   * Échec passager (HTTP 5xx/429/408, délai dépassé, réseau) : le job BullMQ
+   * doit être retenté. Absent/false : échec définitif (numéro invalide,
+   * configuration manquante, maintenance SMS…) - audit F-T3-04.
+   */
+  retryable?: boolean;
 };
 
 export type SmsSender = (params: {
@@ -52,6 +58,12 @@ export type NotificationSmsJobData = {
   relatedId?: string;
   recipientPhone: string;
   queueRef: string;
+  /**
+   * Posé sur le job dès que le fournisseur a accepté le SMS : un rejeu (échec
+   * de la mise à jour du journal, job « stalled » après un arrêt) ne renvoie
+   * jamais le SMS - audit F-T3-06.
+   */
+  sentProviderRef?: string;
   qrAlertSentUpdate?: {
     teacherId: string;
     scheduleId: string;
@@ -441,11 +453,24 @@ const processValidationDailySummaryJob = async (
   );
 };
 
+export type NotificationJobHooks = {
+  /** Mémorise sur le job que le SMS a été accepté par le fournisseur. */
+  recordSmsSent?: (providerRef: string) => Promise<void>;
+};
+
+export class TransientNotificationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'TransientNotificationError';
+  }
+}
+
 export const processNotificationJob = async (
   data: NotificationJobData,
   deps: NotificationsWorkerDeps,
   attempt = 1,
-  maxAttempts = 1
+  maxAttempts = 1,
+  hooks: NotificationJobHooks = {}
 ): Promise<void> => {
   if (data.type === 'teacher-daily-summary-all') {
     await processTeacherDailySummaryJob(data, deps);
@@ -528,16 +553,25 @@ export const processNotificationJob = async (
   await withTenantSchema(data.schemaName, async (tenantDb) => {
     try {
       if (data.type === 'send-sms') {
-        const smsResult = await deps.smsSender({
-          to: data.to,
-          message: data.message,
-          type: data.notificationType,
-          schemaName: data.schemaName,
-        });
+        const smsResult: SmsResult = data.sentProviderRef
+          ? { status: 'sent', providerRef: data.sentProviderRef }
+          : await deps.smsSender({
+              to: data.to,
+              message: data.message,
+              type: data.notificationType,
+              schemaName: data.schemaName,
+            });
 
         if (smsResult.status !== 'sent') {
           await deps.repository.updateNotificationLogStatus(tenantDb, { queueRef: data.queueRef, status: 'failed' });
+          if (smsResult.retryable && attempt < maxAttempts) {
+            // BullMQ réessaiera (backoff) ; le journal repassera à `sent` si l'essai suivant réussit.
+            throw new TransientNotificationError(smsResult.errorMessage ?? 'SMS provider transient failure');
+          }
           return;
+        }
+        if (!data.sentProviderRef && smsResult.providerRef) {
+          await hooks.recordSmsSent?.(smsResult.providerRef);
         }
 
         await deps.repository.updateNotificationLogStatus(tenantDb, {
@@ -594,7 +628,13 @@ export const createNotificationsWorker = (
   return new Worker<NotificationJobData>(
     NOTIFICATIONS_QUEUE_NAME,
     async (job: Job<NotificationJobData>) => {
-      await processNotificationJob(job.data, deps, job.attemptsMade + 1, job.opts.attempts ?? 1);
+      await processNotificationJob(job.data, deps, job.attemptsMade + 1, job.opts.attempts ?? 1, {
+        recordSmsSent: async (providerRef) => {
+          if (job.data.type === 'send-sms') {
+            await job.updateData({ ...job.data, sentProviderRef: providerRef });
+          }
+        },
+      });
     },
     {
       connection,
