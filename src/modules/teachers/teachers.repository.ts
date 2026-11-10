@@ -615,10 +615,23 @@ export class TeachersRepository {
 
       if (input.teaching_assignments !== undefined) {
         const teachingAssignments = input.teaching_assignments;
+        // On ne supprime que les associations retirées : supprimer puis réinsérer des
+        // associations inchangées déclenche protect_schedule_assignment (EDT actif) et
+        // empêche toute mise à jour de la fiche d'un professeur déjà planifié.
+        const keptAssignments = teachingAssignments.length
+          ? sql`AND NOT EXISTS (
+              SELECT 1 FROM (VALUES ${sql.join(teachingAssignments.map((assignment) => sql`(
+                ${assignment.subject_id}::uuid,
+                ${assignment.class_id}::uuid
+              )`), sql`, `)}) AS kept(subject_id, class_id)
+              WHERE kept.subject_id = a.subject_id AND kept.class_id = a.class_id
+            )`
+          : sql``;
         await tx.execute(sql`
           DELETE FROM teacher_subject_assignments a USING classes c, school_years sy
           WHERE a.teacher_id = ${teacherId}::uuid AND c.id = a.class_id
             AND sy.id = c.school_year_id AND sy.status = 'active'
+            ${keptAssignments}
         `);
         if (teachingAssignments.length) {
           await tx.execute(sql`
