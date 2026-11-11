@@ -5,6 +5,7 @@ import {
   type MappingFieldDefinition,
 } from '../../shared/import-mapping/engine.js';
 import { parseMappingWorkbook } from '../../shared/import-mapping/workbook.js';
+import { WorkbookLimitError } from '../../shared/import-mapping/workbook-limits.js';
 import { FinanceRepository, type FinanceDb } from './finance.repository.js';
 import { PaymentImportRepository } from './payment-import.repository.js';
 import { FinancialCacheRepository } from './financial-cache.repository.js';
@@ -197,6 +198,7 @@ export class PaymentImportService {
       return await parseMappingWorkbook(fileBuffer);
     } catch (error) {
       if (error instanceof PaymentImportError) throw error;
+      if (error instanceof WorkbookLimitError) throw new PaymentImportError(error.message, error.statusCode, error.code);
       const code = error instanceof Error ? error.message : 'IMPORT_FILE_INVALID';
       throw new PaymentImportError('Le fichier Excel est vide ou illisible', 400, code);
     }

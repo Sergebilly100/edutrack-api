@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { assertWorkbookRowCount, assertWorkbookUncompressedSize } from './workbook-limits.js';
 import { normalizeMappingLabel } from './engine.js';
 
 export type ParsedMappingWorkbook = {
@@ -24,12 +25,15 @@ export const parseMappingWorkbook = async (
   buffer: Buffer,
   options: { multiSheet?: boolean; ignoreSheets?: readonly string[] } = {},
 ): Promise<ParsedMappingWorkbook> => {
+  // Audit F-T6-01 : taille décompressée contrôlée avant le chargement complet (lève WorkbookLimitError).
+  assertWorkbookUncompressedSize(buffer);
   const workbook = new ExcelJS.Workbook();
   await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
   const ignored = new Set((options.ignoreSheets ?? []).map((name) => name.toLocaleLowerCase('fr')));
   const candidates = workbook.worksheets.filter((sheet) => sheet.actualRowCount > 0 && !ignored.has(sheet.name.toLocaleLowerCase('fr')));
   const sheets = options.multiSheet ? candidates : candidates.slice(0, 1);
   if (!sheets.length) throw new Error('IMPORT_WORKBOOK_EMPTY');
+  assertWorkbookRowCount(sheets.reduce((total, sheet) => total + Math.max(0, sheet.actualRowCount - 1), 0));
   const allHeaders = new Map<string, string>();
   const rows: ParsedMappingWorkbook['rows'] = [];
   for (const sheet of sheets) {

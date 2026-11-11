@@ -5,6 +5,7 @@ import {
   type MappingFieldDefinition,
 } from '../../shared/import-mapping/engine.js';
 import { parseMappingWorkbook, type ParsedMappingWorkbook } from '../../shared/import-mapping/workbook.js';
+import { WorkbookLimitError } from '../../shared/import-mapping/workbook-limits.js';
 import type { TenantDb } from '../../shared/database/db.js';
 import { isMatriculeUniqueViolation, matriculeKey } from '../../shared/utils/matricule.js';
 import { birthDateIssue } from '../../shared/utils/date-validation.js';
@@ -248,7 +249,10 @@ export class MidyearImportService {
   }
   private async parse(file: Buffer) {
     try { return await parseMappingWorkbook(file); }
-    catch { throw new MidyearImportError('Le fichier Excel est vide ou illisible, vérifiez ses en-têtes', 400, 'IMPORT_FILE_INVALID'); }
+    catch (error) {
+      if (error instanceof WorkbookLimitError) throw new MidyearImportError(error.message, error.statusCode, error.code);
+      throw new MidyearImportError('Le fichier Excel est vide ou illisible, vérifiez ses en-têtes', 400, 'IMPORT_FILE_INVALID');
+    }
   }
   async analyze(importType: string, file: Buffer, yearId: string) {
     const config = this.config(importType);

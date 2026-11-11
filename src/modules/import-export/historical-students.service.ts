@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { TenantDb } from '../../shared/database/db.js';
 import { normalizeMappingLabel, resolveMappingByHeaders, translateMappedValue, type MappingFieldDefinition } from '../../shared/import-mapping/engine.js';
 import { parseMappingWorkbook, type ParsedMappingWorkbook } from '../../shared/import-mapping/workbook.js';
+import { WorkbookLimitError } from '../../shared/import-mapping/workbook-limits.js';
 import { parseBirthPlaceCell, parseNationalityCell, parseSexCell } from '../../shared/utils/identity-parsing.js';
 import { ImportModuleError } from './import.service.js';
 import { HistoricalStudentsRepository } from './historical-students.repository.js';
@@ -147,7 +148,10 @@ export class HistoricalStudentsService {
   private async parse(file: Buffer) {
     if (file.length > 10 * 1024 * 1024) throw new ImportModuleError('Fichier limité à 10 Mo', 400, 'IMPORT_FILE_TOO_LARGE');
     try { return await parseMappingWorkbook(file, { multiSheet: true, ignoreSheets: IGNORED_SHEETS }); }
-    catch { throw new ImportModuleError('Fichier Excel invalide : vérifiez les feuilles et les en-têtes', 400, 'IMPORT_INVALID_FILE'); }
+    catch (error) {
+      if (error instanceof WorkbookLimitError) throw new ImportModuleError(error.message, error.statusCode, error.code);
+      throw new ImportModuleError('Fichier Excel invalide : vérifiez les feuilles et les en-têtes', 400, 'IMPORT_INVALID_FILE');
+    }
   }
 
   async analyze(file: Buffer, yearLabel: string) {

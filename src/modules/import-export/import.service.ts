@@ -1,6 +1,7 @@
 import argon2 from 'argon2';
 import { randomBytes } from 'node:crypto';
 import ExcelJS from 'exceljs';
+import { assertWorkbookRowCount, assertWorkbookUncompressedSize, WorkbookLimitError } from '../../shared/import-mapping/workbook-limits.js';
 
 import { weeklyPeriodSchema } from '../../shared/utils/schedule-period.js';
 import { birthDateIssue, isCivilDate } from '../../shared/utils/date-validation.js';
@@ -221,6 +222,15 @@ const parseWorkbook = async (
   }
 ): Promise<ParsedWorkbook> => {
   assertFileSizeWithinLimit(fileBuffer);
+  // Audit F-T6-01 : taille décompressée contrôlée AVANT le chargement complet.
+  try {
+    assertWorkbookUncompressedSize(fileBuffer);
+  } catch (error) {
+    if (error instanceof WorkbookLimitError) {
+      throw new ImportModuleError(error.message, error.statusCode, error.code);
+    }
+    throw error;
+  }
 
   const workbook = new ExcelJS.Workbook();
   try {
@@ -255,6 +265,20 @@ const parseWorkbook = async (
       400,
       'IMPORT_EMPTY_FILE'
     );
+  }
+
+  // Audit F-T6-01 : nombre de lignes plafonné avant le traitement ligne par ligne.
+  const declaredDataRows = selectedSheets.reduce(
+    (total, sheet) => total + Math.max(0, (sheet.actualRowCount > 0 ? sheet.actualRowCount : sheet.rowCount) - 1),
+    0
+  );
+  try {
+    assertWorkbookRowCount(declaredDataRows);
+  } catch (error) {
+    if (error instanceof WorkbookLimitError) {
+      throw new ImportModuleError(error.message, error.statusCode, error.code);
+    }
+    throw error;
   }
 
   const rows: ParsedWorkbookRow[] = [];
