@@ -67,6 +67,9 @@ const FOOTER_HEIGHT = 64;
  * avec numérotation et bloc signature, et fournit des primitives soignées
  * (cartes KPI, tables zébrées avec pastilles de statut).
  */
+const TABLE_ROWS_PER_TICK = 25;
+const yieldToEventLoop = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
+
 export class PdfBuilder {
   private pdf!: PDFDocument;
   private fonts!: PdfFonts;
@@ -143,8 +146,22 @@ export class PdfBuilder {
 
   // ── Mesure & rendu de texte ────────────────────────────────────────────
 
+  // Audit F-T6-02 : chaque mesure passe par la mise en page fontkit, coûteuse ;
+  // les mêmes textes reviennent sans cesse (classes, libellés, téléphones).
+  private readonly measureCache = new WeakMap<PDFFont, Map<string, number>>();
+
   private measure(text: string, font: PDFFont, size: number): number {
-    return font.widthOfTextAtSize(text, size);
+    let byFont = this.measureCache.get(font);
+    if (!byFont) {
+      byFont = new Map();
+      this.measureCache.set(font, byFont);
+    }
+    const key = `${size}|${text}`;
+    const cached = byFont.get(key);
+    if (cached !== undefined) return cached;
+    const width = font.widthOfTextAtSize(text, size);
+    byFont.set(key, width);
+    return width;
   }
 
   /** Tronque avec « … » pour tenir dans maxWidth. */
@@ -496,7 +513,13 @@ export class PdfBuilder {
    * Table professionnelle : en-tête de marque, lignes zébrées, pastilles de
    * statut, pagination automatique avec ré-affichage de l'en-tête de colonnes.
    */
-  table(options: TableOptions): void {
+  /**
+   * Dessine un tableau paginé. Asynchrone : rend la main à la boucle
+   * d'événements toutes les TABLE_ROWS_PER_TICK lignes - le rendu s'exécute
+   * dans le processus de l'API, un grand tableau la bloquait plusieurs
+   * secondes pour toutes les écoles (audit F-T6-02).
+   */
+  async table(options: TableOptions): Promise<void> {
     const { color, size } = this.theme;
     const rowHeight = options.rowHeight ?? 22;
     const headerHeight = 24;
@@ -533,7 +556,8 @@ export class PdfBuilder {
 
     drawColumnHeader();
 
-    options.rows.forEach((row, rowIndex) => {
+    for (const [rowIndex, row] of options.rows.entries()) {
+      if (rowIndex > 0 && rowIndex % TABLE_ROWS_PER_TICK === 0) await yieldToEventLoop();
       if (this.cursorY - rowHeight < this.contentBottom) {
         this.addPage();
         drawColumnHeader();
@@ -599,7 +623,7 @@ export class PdfBuilder {
         color: color.border,
       });
       this.cursorY = top - rowHeight;
-    });
+    }
   }
 
   /** Bandeau de total mis en avant (ex : « Net à payer »). */

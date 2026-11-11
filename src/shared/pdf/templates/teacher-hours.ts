@@ -101,7 +101,7 @@ export const renderTeacherHoursReport = async (
   if (payload.rows.length === 0) {
     builder.paragraph('Aucune séance enregistrée sur cette période.', { color: t.color.muted });
   } else {
-    builder.table({
+    await builder.table({
       title: 'Détail des séances',
       columns: [
         { header: 'Date', width: COLUMN_WIDTHS.date },

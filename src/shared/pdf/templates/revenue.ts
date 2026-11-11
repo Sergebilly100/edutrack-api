@@ -77,7 +77,7 @@ export const renderRevenueReport = async (
   if (rows.length === 0) {
     builder.paragraph('Aucun reversement sur cette période.', { color: t.color.muted });
   } else {
-    builder.table({
+    await builder.table({
       title: 'Détail mensuel',
       columns: [
         { header: 'Mois', width: COLUMN_WIDTHS.month },

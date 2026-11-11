@@ -86,7 +86,7 @@ export const renderTeacherSalaryBilan = async (
     subtitle: `${details.teacher.name} · ${formatMonthLabel(details.month)}`,
   });
 
-  drawTeacherSection(builder, details, { showHeaderMonth: false });
+  await drawTeacherSection(builder, details, { showHeaderMonth: false });
   builder.signatureBlock();
   return builder.save();
 };
@@ -124,21 +124,21 @@ export const renderTeacherMultiPeriodBilan = async (
   ]);
   builder.space(10);
 
-  monthly.forEach((details, idx) => {
+  for (const [idx, details] of monthly.entries()) {
     if (idx > 0) builder.space(8);
     builder.sectionTitle(formatMonthLabel(details.month));
-    drawTeacherSection(builder, details, { showHeaderMonth: true, compact: true });
-  });
+    await drawTeacherSection(builder, details, { showHeaderMonth: true, compact: true });
+  }
 
   builder.signatureBlock();
   return builder.save();
 };
 
-const drawTeacherSection = (
+const drawTeacherSection = async (
   builder: PdfBuilder,
   details: TeacherSalaryDetails,
   opts: { showHeaderMonth: boolean; compact?: boolean }
-): void => {
+): Promise<void> => {
   const t = builder.t;
   const { teacher, summary, payment } = details;
 
@@ -191,7 +191,7 @@ const drawTeacherSection = (
     return;
   }
 
-  builder.table({
+  await builder.table({
     title: 'Détail des séances',
     columns: [
       { header: 'Date', width: COLUMN_WIDTHS.date },
@@ -263,7 +263,7 @@ export const renderSchoolSalaryBilan = async (
   if (summary.items.length === 0) {
     builder.paragraph('Aucun professeur à rémunérer pour ce mois.', { color: t.color.muted });
   } else {
-    builder.table({
+    await builder.table({
       title: 'Récapitulatif par professeur',
       columns: [
         { header: 'Professeur', width: 150 },

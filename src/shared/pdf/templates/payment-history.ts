@@ -72,7 +72,7 @@ export const renderPaymentHistory = async (
   if (items.length === 0) {
     builder.paragraph('Aucun paiement enregistré sur cette période.', { color: t.color.muted });
   } else {
-    builder.table({
+    await builder.table({
       title: 'Détail des paiements',
       columns: [
         { header: 'Mois', width: 92 },

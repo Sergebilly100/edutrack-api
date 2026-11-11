@@ -102,7 +102,7 @@ export const renderStudentAbsencesReport = async (
   if (payload.rows.length === 0) {
     builder.paragraph('Aucune absence enregistrée sur cette période.', { color: t.color.muted });
   } else {
-    builder.table({
+    await builder.table({
       title: 'Détail par élève',
       columns: [
         { header: payload.studentLabel, width: COLUMN_WIDTHS.student },

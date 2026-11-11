@@ -3,6 +3,7 @@ import { invalidateSchoolDerivedStudent } from '../../shared/database/invalidate
 import type { TenantSqlExecutor } from '../../shared/database/sql-executor.js';
 import { allocateEnrollmentPayment, calculateEnrollmentMinimum } from '../../shared/utils/parent-alerts.js';
 import { formatFcfa } from '../../shared/pdf/format.js';
+import { sanitizeCell } from '../../shared/export/xlsx-safe.js';
 
 import {
   calculateStudentTotalDue,
@@ -499,19 +500,21 @@ export class FinanceService {
       { header: 'Annulé le', key: 'cancelledAt', width: 20 },
       { header: 'Motif', key: 'reason', width: 32 },
     ];
+    // Audit F-T6-04 : textes libres (référence, motif, noms) neutralisés contre
+    // l'injection de formules, comme les exports élèves/profs (xlsx-safe).
     for (const entry of journal.entries) {
       sheet.addRow({
-        date: entry.paymentDate,
-        matricule: entry.studentMatricule ?? '',
-        student: entry.studentName,
-        className: entry.className,
+        date: sanitizeCell(entry.paymentDate),
+        matricule: sanitizeCell(entry.studentMatricule),
+        student: sanitizeCell(entry.studentName),
+        className: sanitizeCell(entry.className),
         amount: entry.amount,
-        method: entry.method,
-        reference: entry.providerReference ?? entry.schoolReceiptReference ?? '',
+        method: sanitizeCell(entry.method),
+        reference: sanitizeCell(entry.providerReference ?? entry.schoolReceiptReference),
         status: entry.status === 'cancelled' ? 'Annulé' : 'Confirmé',
-        cancelledBy: entry.cancelledBy ?? '',
-        cancelledAt: entry.cancelledAt ?? '',
-        reason: entry.cancellationReason ?? '',
+        cancelledBy: sanitizeCell(entry.cancelledBy),
+        cancelledAt: sanitizeCell(entry.cancelledAt),
+        reason: sanitizeCell(entry.cancellationReason),
       });
     }
     const totalRow = sheet.addRow({ student: 'Total confirmé (annulés exclus)', amount: journal.totals.grandTotal });

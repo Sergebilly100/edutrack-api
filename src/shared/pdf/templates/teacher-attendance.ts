@@ -92,7 +92,7 @@ export const renderTeacherAttendanceReport = async (
   if (payload.rows.length === 0) {
     builder.paragraph('Aucune donnée de présence sur cette période.', { color: t.color.muted });
   } else {
-    builder.table({
+    await builder.table({
       title: 'Détail par professeur',
       columns: [
         { header: 'Professeur', width: COLUMN_WIDTHS.teacher },
