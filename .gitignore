@@ -59,5 +59,8 @@ scripts/
 tests/manual/
 tests/.env*
 
-# Template xls
-templates/
+# Template xls (dossier racine uniquement : src/shared/pdf/templates/ est du code versionné, audit F-T7-11)
+/templates/
+# Configuration Alloy de déploiement (utilisée par ansible/update-alloy.yml) : reste hors dépôt
+# tant que son versionnement n'est pas décidé (dépôt public).
+ansible/templates/
