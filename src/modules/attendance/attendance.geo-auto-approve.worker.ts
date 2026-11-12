@@ -2,6 +2,7 @@ import { Worker } from 'bullmq';
 
 import { logger } from '../../shared/observability/logger.js';
 import { runGeoAutoApproveForAllTenants } from './attendance.geo-auto-approve.js';
+import { workerRunOptions } from '../../shared/queue/process-role.js';
 
 const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
 
@@ -20,6 +21,7 @@ export const geoAutoApproveWorker = new Worker(
       maxRetriesPerRequest: null,
     },
     concurrency: Number(process.env.GEO_AUTO_APPROVE_WORKER_CONCURRENCY ?? 2),
+    ...workerRunOptions,
   }
 );
 

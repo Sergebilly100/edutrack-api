@@ -44,13 +44,10 @@ type ServiceContext = {
   userId: string;
 };
 
-const DEFAULT_SCHOOL_PHONE = (() => {
-  const phone = process.env.DEFAULT_SCHOOL_PHONE;
-  if (!phone && process.env.NODE_ENV === 'production') {
-    throw new Error('[attendance] DEFAULT_SCHOOL_PHONE env variable is required in production');
-  }
-  return phone ?? '0000000000';
-})();
+// Téléphone de repli de l'école dans les SMS d'absence. Exigé en production par
+// assertRequiredSecrets() au démarrage (audit F-T8-08 : un arrêt ici, à l'import du module,
+// plantait l'API avant le contrôle commun, avec un message isolé et non documenté).
+const DEFAULT_SCHOOL_PHONE = process.env.DEFAULT_SCHOOL_PHONE ?? '0000000000';
 
 const resolveGeo = (input: {
   enabled: boolean;

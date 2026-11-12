@@ -34,6 +34,7 @@ import {
   bulkMarkPaidBodySchema,
 } from './billing.types.js';
 import { SalariesModuleError, buildSalariesService } from '../salaries/salaries.service.js';
+import { describePdfJobFailure } from '../../shared/queue/pdf-job-failure.js';
 
 // const redisUrl = process.env.REDIS_URL ?? 'redis://localhost:6379';
 const EXPORT_SIGNING_WINDOW_MS = 15 * 60 * 1000;
@@ -750,7 +751,9 @@ export default async function billingController(
       }
 
       if (state === 'failed') {
-        response.failedReason = job.failedReason ?? 'Unknown failure';
+        // Audit F-T8-07 : le détail technique reste dans les journaux, l'utilisateur lit un message clair.
+        request.log.warn({ jobId: String(job.id), failedReason: job.failedReason }, '[pdf-exports] job failed');
+        response.failedReason = describePdfJobFailure(job.failedReason);
       }
 
       return reply.send(response);
@@ -791,7 +794,9 @@ export default async function billingController(
       }
 
       if (status === 'failed') {
-        response.failedReason = job.failedReason ?? 'Unknown failure';
+        // Audit F-T8-07 : le détail technique reste dans les journaux, l'utilisateur lit un message clair.
+        request.log.warn({ jobId: String(job.id), failedReason: job.failedReason }, '[pdf-exports] job failed');
+        response.failedReason = describePdfJobFailure(job.failedReason);
       }
 
       return reply.send(response);

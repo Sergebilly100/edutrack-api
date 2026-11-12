@@ -10,6 +10,7 @@ import { SubscriptionsService } from './subscriptions.service.js';
 import { logger } from '../../shared/observability/logger.js';
 import { listOperationalTenantSchemas } from '../../shared/queue/tenant-dispatch.js';
 import { processInBatches } from '../../shared/utils/batch-process.js';
+import { workerRunOptions } from '../../shared/queue/process-role.js';
 
 const MAINTENANCE_TENANT_BATCH_SIZE = Number(process.env.SUBSCRIPTION_MAINTENANCE_BATCH_SIZE ?? 5);
 
@@ -89,5 +90,5 @@ export const createSubscriptionMaintenanceWorker = (
         throw new Error(`Subscription maintenance failed for ${failures.length}/${schemas.length} tenant(s): ${failures.map((f) => f.schemaName).join(', ')}`);
       }
     },
-    { connection }
+    { connection, ...workerRunOptions }
   );

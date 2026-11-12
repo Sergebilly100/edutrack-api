@@ -35,6 +35,7 @@ import { buildFinanceService } from '../finance/finance.service.js';
 
 import { buildBillingService } from './billing.service.js';
 import { buildReportCardsService } from '../report-cards/report-cards.service.js';
+import { workerRunOptions } from '../../shared/queue/process-role.js';
 
 /** Journal des incidents d'images PDF : identifiants techniques uniquement, jamais de donnée personnelle. */
 const pdfLogger = { warn: (msg: string, meta?: Record<string, unknown>) => appLogger.warn({ ...meta }, msg) };
@@ -590,6 +591,7 @@ export const createBillingPdfWorker = (
     {
       connection,
       concurrency: Number(process.env.BILLING_WORKER_CONCURRENCY ?? 2),
+      ...workerRunOptions,
     }
   );
 

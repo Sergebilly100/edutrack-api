@@ -56,6 +56,8 @@ process.env.DATABASE_URL = DATABASE_URL_TEST;
 // Provide default values for env vars required by import flows in integration tests.
 process.env.IMPORT_TEACHER_DEFAULT_PASSWORD =
   process.env.IMPORT_TEACHER_DEFAULT_PASSWORD ?? 'TestTeacherPass!2026';
+// Audit F-T8-04 : en test, le tableau de bord est recalculé à chaque lecture (résultats déterministes).
+process.env.DASHBOARD_ACTIONS_REFRESH_TTL_MS = process.env.DASHBOARD_ACTIONS_REFRESH_TTL_MS ?? '0';
 
 const schemaSuffix = randomBytes(4).toString('hex');
 export const TEST_SCHEMA_NAME = process.env.QA_BROWSER_SCHEMA ?? `school_test_${schemaSuffix}`;

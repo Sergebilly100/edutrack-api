@@ -94,6 +94,7 @@ import {
   attachFailedHandler,
   createDeadLetterQueue,
 } from './shared/queue/dead-letter-queue.js';
+import { PROCESS_ROLE, RUNS_WORKERS, workerRunOptions } from './shared/queue/process-role.js';
 
 const app = Fastify({ logger: true, trustProxy: 1 });
 const port = Number(process.env.PORT || 3000);
@@ -136,6 +137,7 @@ const qrAlertWorker = new Worker(
   {
     connection: sharedRedis,
     concurrency: Number(process.env.QR_WORKER_CONCURRENCY ?? 5),
+    ...workerRunOptions,
   }
 );
 attachFailedHandler(qrAlertWorker, 'qr-alert', { deadLetterQueue, logger: app.log });
@@ -153,6 +155,7 @@ const absenceMarkingWorker = new Worker(
   {
     connection: sharedRedis,
     concurrency: Number(process.env.ABSENCE_MARKING_WORKER_CONCURRENCY ?? 5),
+    ...workerRunOptions,
   }
 );
 attachFailedHandler(absenceMarkingWorker, 'absence-marking', { deadLetterQueue, logger: app.log });
@@ -179,6 +182,7 @@ const financialCacheWorker = new Worker(
   {
     connection: sharedRedis,
     concurrency: Number(process.env.FINANCIAL_CACHE_WORKER_CONCURRENCY ?? 2),
+    ...workerRunOptions,
   }
 );
 attachFailedHandler(financialCacheWorker, 'financial-cache', { deadLetterQueue, logger: app.log });
@@ -203,6 +207,7 @@ const financialAlertsWorker = new Worker(
   {
     connection: sharedRedis,
     concurrency: 1,
+    ...workerRunOptions,
   }
 );
 attachFailedHandler(financialAlertsWorker, FINANCIAL_ALERTS_QUEUE_NAME, { deadLetterQueue, logger: app.log });
@@ -375,22 +380,46 @@ app.register(pushController);
 
 app.get('/health', async () => ({ status: 'ok' }));
 
+// Audit F-T8-02 / F-T8-03 : chaque contrôle est borné (une dépendance gelée ne doit pas
+// figer la sonde) et un processus qui exécute les workers vérifie qu'ils tournent.
+const READY_CHECK_TIMEOUT_MS = Number(process.env.READY_CHECK_TIMEOUT_MS ?? 1_000);
+const withinReadyTimeout = async (check: () => Promise<unknown>): Promise<boolean> => {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      check(),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), READY_CHECK_TIMEOUT_MS); }),
+    ]);
+    return true;
+  } catch (error) {
+    app.log.warn({ err: error instanceof Error ? error.message : 'unknown' }, '[ready] check failed');
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+};
+const readinessWorkers = (): Array<{ name: string; isRunning: () => boolean }> => [
+  { name: 'notifications-sms', isRunning: () => notificationsWorker.isRunning() },
+  { name: BILLING_PDF_QUEUE_NAME, isRunning: () => billingWorker.isRunning() },
+  { name: 'subscription-maintenance', isRunning: () => subscriptionsMaintenanceWorker.isRunning() },
+  { name: 'qr-alert', isRunning: () => qrAlertWorker.isRunning() },
+  { name: 'absence-marking', isRunning: () => absenceMarkingWorker.isRunning() },
+  { name: 'geo-auto-approve', isRunning: () => geoAutoApproveWorker.isRunning() },
+  { name: 'financial-cache', isRunning: () => financialCacheWorker.isRunning() },
+  { name: FINANCIAL_ALERTS_QUEUE_NAME, isRunning: () => financialAlertsWorker.isRunning() },
+];
+
 app.get('/ready', async (_request, reply) => {
-  const checks: { db: boolean; redis: boolean } = { db: false, redis: false };
-  try {
-    await db.execute(sql`SELECT 1`);
-    checks.db = true;
-  } catch (error) {
-    app.log.warn({ err: error instanceof Error ? error.message : 'unknown' }, '[ready] db check failed');
-  }
-  try {
-    await sharedRedis.ping();
-    checks.redis = true;
-  } catch (error) {
-    app.log.warn({ err: error instanceof Error ? error.message : 'unknown' }, '[ready] redis check failed');
-  }
-  if (!checks.db || !checks.redis) {
-    return reply.code(503).send({ status: 'not_ready', checks });
+  const [dbReady, redisReady] = await Promise.all([
+    withinReadyTimeout(() => db.execute(sql`SELECT 1`)),
+    withinReadyTimeout(() => sharedRedis.ping()),
+  ]);
+  const stoppedWorkers = RUNS_WORKERS
+    ? readinessWorkers().filter((worker) => !worker.isRunning()).map((worker) => worker.name)
+    : [];
+  const checks = { db: dbReady, redis: redisReady, workers: stoppedWorkers.length === 0, role: PROCESS_ROLE };
+  if (!dbReady || !redisReady || stoppedWorkers.length > 0) {
+    return reply.code(503).send({ status: 'not_ready', checks, stoppedWorkers });
   }
   return reply.send({ status: 'ready', checks });
 });
@@ -569,6 +598,8 @@ const start = async (): Promise<void> => {
       { name: 'dispatch-financial-cache', data: TENANT_DISPATCH_DATA }
     );
     await removeLegacyTenantSchedulers(financialCacheQueue, ['financial-cache-all', 'financial-cache-daily-all']);
+    // Audit F-T8-05 : rôle du processus (all | api | worker), visible dans les journaux.
+    app.log.info({ role: PROCESS_ROLE, runsWorkers: RUNS_WORKERS }, '[startup] process role');
     await app.listen({ port, host: '0.0.0.0' });
     console.log(`Server listening on port ${port}`);
   } catch (error) {

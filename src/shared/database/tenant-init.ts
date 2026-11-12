@@ -6,7 +6,7 @@ import { sql } from 'drizzle-orm';
 import { Pool } from 'pg';
 
 import { logger } from '../observability/logger.js';
-import { databaseUrl, db } from './db.js';
+import { attachClientErrorLogger, databaseUrl, db } from './db.js';
 import { findMatriculeCollisions } from './matricule-collisions.js';
 import { unresolvedScheduleSubjects } from './schedule-subject-migration-report.js';
 import { shouldApplyFinancialWaiverMigration } from './financial-waiver-migration.js';
@@ -46,6 +46,9 @@ const runTenantMigrations = async (
   injectedDatabaseUrl: string
 ): Promise<void> => {
   const migrationPool = new Pool({ connectionString: injectedDatabaseUrl });
+  // Audit F-T8-01 : une coupure PostgreSQL pendant les migrations ne doit pas arrêter le processus.
+  migrationPool.on('error', (err) => logger.error({ err: err.message, schemaName }, '[tenant-init] pool error'));
+  attachClientErrorLogger(migrationPool, 'tenant migration');
   const client = await migrationPool.connect();
 
   try {

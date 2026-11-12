@@ -1,12 +1,13 @@
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
 
-const REDIS_URL = process.env.REDIS_URL ?? 'redis://localhost:6379';
+import { createRequestPathRedis } from '../cache/request-redis.js';
+
 
 let _redis: Redis | null = null;
 
 const getRedis = (): Redis => {
   if (!_redis) {
-    _redis = new Redis(REDIS_URL, { maxRetriesPerRequest: null, lazyConnect: true });
+    _redis = createRequestPathRedis(); // audit F-T8-03 : échec rapide si Redis est indisponible
   }
   return _redis;
 };

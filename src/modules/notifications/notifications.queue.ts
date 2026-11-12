@@ -13,6 +13,7 @@ import {
   buildTeacherDailySummaryEmailText,
   buildTeacherDailySummarySms,
 } from './notifications.sms.js';
+import { workerRunOptions } from '../../shared/queue/process-role.js';
 
 export const NOTIFICATIONS_QUEUE_NAME = 'notifications-sms';
 
@@ -623,7 +624,11 @@ export const createNotificationsWorker = (
   deps: NotificationsWorkerDeps
 ): Worker<NotificationJobData> => {
   const concurrency = Number(process.env.NOTIF_WORKER_CONCURRENCY ?? 10);
-  const limiterMax = Number(process.env.NOTIF_WORKER_LIMITER_MAX ?? 10);
+  // Audit F-T8-02 : le limiteur BullMQ (10/s) ne délivrait en réalité que ~1,2 SMS/s pendant
+  // chaque vague de fin de cours (1 200 SMS en 4 min, contre 21 s sans limiteur). Il n'est
+  // plus actif par défaut : les refus du fournisseur (429) sont déjà retentés avec délai.
+  // À réactiver seulement si le contrat du fournisseur impose un débit (NOTIF_WORKER_LIMITER_MAX).
+  const limiterMax = Number(process.env.NOTIF_WORKER_LIMITER_MAX ?? 0);
   const limiterDuration = Number(process.env.NOTIF_WORKER_LIMITER_DURATION_MS ?? 1_000);
   return new Worker<NotificationJobData>(
     NOTIFICATIONS_QUEUE_NAME,
@@ -639,7 +644,8 @@ export const createNotificationsWorker = (
     {
       connection,
       concurrency,
-      limiter: { max: limiterMax, duration: limiterDuration },
+      ...(limiterMax > 0 ? { limiter: { max: limiterMax, duration: limiterDuration } } : {}),
+      ...workerRunOptions,
     }
   );
 };

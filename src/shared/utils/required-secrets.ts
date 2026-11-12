@@ -21,6 +21,8 @@ const REQUIRED_SECRETS_PRODUCTION: SecretRequirement[] = [
   { name: 'R2_ACCESS_KEY', description: 'Cloudflare R2 access key (file storage / PII)' },
   { name: 'R2_SECRET_KEY', description: 'Cloudflare R2 secret key (file storage / PII)' },
   { name: 'R2_BUCKET', description: 'Cloudflare R2 bucket name (file storage / PII)' },
+  // Audit F-T8-08 : téléphone de repli de l'école dans les SMS d'absence aux parents.
+  { name: 'DEFAULT_SCHOOL_PHONE', description: 'Téléphone de repli de l’école dans les SMS d’absence (ex. 2250700000000)' },
 ];
 
 // Secrets du provider SMS : exigés uniquement quand l'envoi réel est activé

@@ -104,14 +104,23 @@ export const runDashboardActionsForSchema = async (params: {
   });
 };
 
-// Rafraîchissement à la demande : les items sont recalculés à chaque lecture pour refléter une action
-// qui vient d'être effectuée. Les lectures simultanées d'une même école partagent un seul calcul.
+// Rafraîchissement à la lecture. Les lectures simultanées d'une même école partagent un seul calcul.
+// Audit F-T8-04 : le calcul complet coûte ≈ 116 requêtes SQL séquentielles ; il n'est plus refait
+// à chaque ouverture du tableau de bord mais au plus toutes les DASHBOARD_ACTIONS_REFRESH_TTL_MS
+// (60 s par défaut) par école et par processus. Le job planifié du cache financier, lui, recalcule
+// toujours. Une action close par le directeur disparaît immédiatement (simple mise à jour).
 const inFlight = new Map<string, Promise<unknown>>();
+const lastRefreshAt = new Map<string, number>();
+const refreshTtlMs = (): number => Number(process.env.DASHBOARD_ACTIONS_REFRESH_TTL_MS ?? 60_000);
 
 export const refreshDashboardActionsForSchema = async (schemaName: string): Promise<void> => {
   const running = inFlight.get(schemaName);
   if (running) { await running.catch(() => undefined); return; }
-  const job = runDashboardActionsForSchema({ schemaName }).finally(() => inFlight.delete(schemaName));
+  const last = lastRefreshAt.get(schemaName);
+  if (last !== undefined && Date.now() - last < refreshTtlMs()) return;
+  const job = runDashboardActionsForSchema({ schemaName })
+    .then(() => { lastRefreshAt.set(schemaName, Date.now()); })
+    .finally(() => inFlight.delete(schemaName));
   inFlight.set(schemaName, job);
   await job;
 };

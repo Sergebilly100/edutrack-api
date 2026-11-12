@@ -1,4 +1,6 @@
-import { Redis } from 'ioredis';
+import type { Redis } from 'ioredis';
+
+import { createRequestPathRedis } from './request-redis.js';
 
 /**
  * Fail-open Redis cache wrapper.
@@ -10,13 +12,12 @@ import { Redis } from 'ioredis';
  * `token-version.ts` which fails-closed by design.)
  */
 
-const REDIS_URL = process.env.REDIS_URL ?? 'redis://localhost:6379';
 
 let _redis: Redis | null = null;
 
 const getRedis = (): Redis => {
   if (!_redis) {
-    _redis = new Redis(REDIS_URL, { maxRetriesPerRequest: null, lazyConnect: true });
+    _redis = createRequestPathRedis(); // audit F-T8-03 : échec rapide si Redis est indisponible
   }
   return _redis;
 };

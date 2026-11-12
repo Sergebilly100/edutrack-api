@@ -32,6 +32,22 @@ pool.on('error', (err) => {
   logger.error({ err: err instanceof Error ? err.message : String(err) }, '[db] Unexpected PostgreSQL pool error');
 });
 
+/**
+ * Audit F-T8-01 : le gestionnaire du pool ne couvre que les connexions inactives.
+ * Une connexion empruntée (requête en cours, `acquireTenantDb`, transaction Drizzle)
+ * qui perd PostgreSQL (redémarrage, bascule, coupure réseau) émet `error` sur le client :
+ * sans écouteur, Node arrête tout le processus. Chaque client reçoit donc le sien dès sa
+ * création ; la requête en cours échoue normalement et le pool remplace la connexion.
+ */
+export const attachClientErrorLogger = (target: Pick<Pool, 'on'>, label: string): void => {
+  target.on('connect', (client) => {
+    client.on('error', (err) => {
+      logger.error({ err: err instanceof Error ? err.message : String(err) }, `[db] ${label} connection lost`);
+    });
+  });
+};
+attachClientErrorLogger(pool, 'PostgreSQL');
+
 export const getPoolStats = (): {
   totalCount: number;
   idleCount: number;
