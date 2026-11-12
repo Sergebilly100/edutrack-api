@@ -170,7 +170,10 @@ const financialCacheWorker = new Worker(
     const { runDashboardActionsForSchema } = await import(
       './modules/dashboard-actions/dashboard-actions.worker.js'
     );
-    await runDashboardActionsForSchema({ schemaName: job.data.schemaName });
+    // Audit F-T7-33 : le cache est déjà à jour ; une erreur du tableau de bord
+    // ne doit pas faire échouer (puis rejouer) le job financier.
+    await runDashboardActionsForSchema({ schemaName: job.data.schemaName }).catch((error) =>
+      app.log.warn({ err: error, schemaName: job.data.schemaName }, '[financial-cache] dashboard actions refresh failed'));
     return result;
   },
   {

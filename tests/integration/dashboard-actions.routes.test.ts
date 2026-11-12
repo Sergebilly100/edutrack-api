@@ -168,6 +168,12 @@ describe('dashboard action items integration (7b)', () => {
       [classes[0]!.id, `DA-1-${suffix}`, `DA-2-${suffix}`]
     );
     for (const studentId of students) {
+      // Inscription confirmée : la page « Élèves à suivre » (source réelle du compteur) ne compte qu'eux.
+      await queryTenant(
+        `INSERT INTO ${tenantTable('enrollments')} (student_id, class_id, school_year_id, type, status)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, 'new_registration', 'confirmed')`,
+        [studentId.id, classes[0]!.id, years[0]!.id]
+      );
       await queryTenant(
         `INSERT INTO ${tenantTable('student_risk_status')}
            (student_id, absences_signal, grades_signal, payment_signal, risk_score, level, computed_at)
@@ -207,13 +213,20 @@ describe('dashboard action items integration (7b)', () => {
     );
     expect(validationItemStates.filter((item) => item.is_open)).toHaveLength(1);
     expect(validationItemStates.filter((item) => !item.is_open)).toHaveLength(0);
+    const injected = await queryTenant<{ type: string; priority: string }>(
+      `SELECT type, priority::text FROM ${tenantTable('dashboard_action_items')}
+       WHERE resolved_at IS NULL AND type IN ('teacher_absences_high', 'validations_pending')`
+    );
+    expect(injected).toEqual(expect.arrayContaining([
+      { type: 'teacher_absences_high', priority: 'high' },
+      { type: 'validations_pending', priority: 'high' },
+    ]));
 
-    // Lecture direction : les items sont triés par priorité
+    // Lecture direction : recalcul sur les sources réelles du schéma (audit F-T7-33 : une source
+    // en erreur ne fige plus la liste ; les compteurs injectés ci-dessus sont donc remplacés).
     const list = await request().get('/api/v1/dashboard/action-items').set(headers);
     expect(list.status).toBe(200);
     const open = list.body.items as Array<{ id: string; type: string; priority: string; resolved_at?: string | null; resolvedAt?: string | null }>;
-    expect(open.some((item) => item.type === 'teacher_absences_high' && item.priority === 'high')).toBe(true);
-    expect(open.some((item) => item.type === 'validations_pending' && item.priority === 'high')).toBe(true);
     expect(open.some((item) => item.type === 'student_at_risk')).toBe(true);
 
     // Résolution persistée côté serveur

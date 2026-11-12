@@ -3,9 +3,10 @@ import { civilDateSchema, orderedDateRange } from '../../shared/utils/date-valid
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
 
+import { loadSchoolForExport, streamSchoolExport } from './admin.export.js';
 import {
+  AdminModuleError,
   createSchoolBodySchema,
-  createTenantBodySchema,
   listSchoolsQuerySchema,
   listTenantsQuerySchema,
   maintenanceConfigSchema,
@@ -25,17 +26,13 @@ import {
   updateSchoolConfigBodySchema,
   updateSchoolDirectorBodySchema,
   updateSchoolSubscriptionBodySchema,
-  updateTenantBodySchema,
-  updateTenantParamsSchema,
   updatePlanCatalogBodySchema,
 } from './admin.types.js';
 import {
   addManualPayment,
   clearAdminCache,
-  createImpersonationToken,
   deactivateSchoolSmsFeature,
   createSchool,
-  createTenant,
   deleteTenantSmsTemplate,
   getAdminMetrics,
   getMaintenanceConfig,
@@ -71,7 +68,6 @@ import {
   updateSchoolDirector,
   updateSchoolSubscription,
   updateSchoolSmsFeatureConfig,
-  updateTenant,
 } from './admin.service.js';
 import { MidyearImportError, type MidyearImportFactory } from '../../shared/import-mapping/midyear.types.js';
 import { getRecoveryTenantSchema } from './midyear-target.repository.js';
@@ -102,6 +98,9 @@ type AdminControllerOptions = {
 };
 
 const handleError = (reply: FastifyReply, error: unknown, request?: FastifyRequest): FastifyReply => {
+  if (error instanceof AdminModuleError) {
+    return reply.code(error.statusCode).send({ error: error.message, code: error.code, statusCode: error.statusCode });
+  }
   if (error instanceof ZodError) {
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
@@ -311,6 +310,26 @@ export default async function adminController(
       const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
       const result = await getSchoolDetails(ensurePublicDb(request), tenantId);
       return reply.send(result);
+    } catch (error) {
+      return handleError(reply, error, request);
+    }
+  });
+
+  // Audit F-T7-38 : export complet des données d'une école (ZIP de CSV, en flux).
+  app.get('/api/v1/admin/schools/:tenantId/export', { preHandler: preHandlers }, async (request, reply) => {
+    try {
+      const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
+      const { schemaName, subdomain, school } = await loadSchoolForExport(ensurePublicDb(request), tenantId);
+      const abort = new AbortController();
+      request.raw.on('close', () => {
+        if (!reply.raw.writableFinished) abort.abort();
+      });
+      const archive = streamSchoolExport(school, schemaName, abort.signal);
+      const day = new Date().toISOString().slice(0, 10);
+      return reply
+        .header('content-type', 'application/zip')
+        .header('content-disposition', `attachment; filename="ivoiredu-${subdomain}-${day}.zip"`)
+        .send(archive);
     } catch (error) {
       return handleError(reply, error, request);
     }
@@ -945,35 +964,6 @@ export default async function adminController(
     }
   });
 
-  app.post('/api/v1/admin/tenants', { preHandler: preHandlers }, async (request, reply) => {
-    try {
-      const payload = createTenantBodySchema.parse(request.body);
-      const result = await createTenant(ensurePublicDb(request), payload);
-      return reply.code(201).send(result);
-    } catch (error) {
-      return handleError(reply, error, request);
-    }
-  });
-
-  app.patch(
-    '/api/v1/admin/tenants/:id',
-    { preHandler: preHandlers },
-    async (request, reply) => {
-      try {
-        const { id } = updateTenantParamsSchema.parse(request.params);
-        const payload = updateTenantBodySchema.parse(request.body);
-
-        await updateTenant(ensurePublicDb(request), id, payload);
-
-        return reply.send({
-          success: true,
-        });
-      } catch (error) {
-        return handleError(reply, error, request);
-      }
-    }
-  );
-
   app.get(
     '/api/v1/admin/tenants/:id/stats',
     { preHandler: preHandlers },
@@ -981,24 +971,6 @@ export default async function adminController(
       try {
         const { id } = tenantParamsSchema.parse(request.params);
         const result = await getTenantStats(ensurePublicDb(request), id);
-        return reply.send(result);
-      } catch (error) {
-        return handleError(reply, error, request);
-      }
-    }
-  );
-
-  app.post(
-    '/api/v1/admin/tenants/:id/impersonate',
-    { preHandler: preHandlers },
-    async (request, reply) => {
-      try {
-        const { id } = tenantParamsSchema.parse(request.params);
-        const result = await createImpersonationToken(
-          ensurePublicDb(request),
-          id,
-          request.auth?.sub
-        );
         return reply.send(result);
       } catch (error) {
         return handleError(reply, error, request);

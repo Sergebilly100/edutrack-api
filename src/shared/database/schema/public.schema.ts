@@ -133,7 +133,8 @@ export const paymentEvents = pgTable('payment_events', {
 export const adminAccessLog = pgTable('admin_access_log', {
   id: uuid('id').defaultRandom().primaryKey(),
   adminId: uuid('admin_id').notNull(),
-  tenantId: uuid('tenant_id').notNull().references(() => tenants.id),
+  // Audit F-T7-38 (migration 0106) : journal conservé à la suppression d'une école.
+  tenantId: uuid('tenant_id').references(() => tenants.id, { onDelete: 'set null' }),
   action: varchar('action', { length: 100 }).notNull(),
   ipAddress: inet('ip_address'),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })

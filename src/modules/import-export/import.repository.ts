@@ -13,6 +13,7 @@ import type {
   StudentImportRow,
   TeacherImportRow,
 } from './import.types.js';
+import { lockTeacherQuota } from '../../shared/utils/users-limit.js';
 
 export type QueryExecutor = {
   execute: (query: ReturnType<typeof sql>) => Promise<unknown>;
@@ -174,6 +175,8 @@ export type ImportRepository = {
     row: TeacherImportRow,
     params: { displayName: string; passwordHash: string }
   ) => Promise<'inserted' | 'updated'>;
+  /** Quota de professeurs actifs sous verrou (audit F-T7-37). */
+  lockTeacherQuota: (db: QueryExecutor) => Promise<{ activeTeachers: number; maxUsers: number }>;
   upsertSchedule: (
     db: QueryExecutor,
     row: ScheduleImportRow,
@@ -713,6 +716,10 @@ export const defaultImportRepository: ImportRepository = {
       result: 'inserted',
       ...(parentProvisioning ? { parentProvisioning } : {}),
     };
+  },
+
+  lockTeacherQuota(db) {
+    return lockTeacherQuota(db);
   },
 
   async upsertTeacher(db, row, params) {

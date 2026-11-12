@@ -1766,6 +1766,18 @@ export class ImportService {
         deactivated = await this.repository.deactivateTeachersByIds(executor, toDeactivateUserIds);
       }
 
+      // Audit F-T7-37 : l'import respecte la limite du plan (professeurs actifs),
+      // contrôlée sous verrou après création, réactivation et désactivation.
+      const quota = await this.repository.lockTeacherQuota(executor);
+      if (quota.activeTeachers > quota.maxUsers) {
+        throw new ImportModuleError(
+          `Limite du plan atteinte : cet import porterait l'école à ${quota.activeTeachers} professeurs actifs pour ${quota.maxUsers} autorisés. `
+            + 'Retirez des lignes du fichier ou contactez IvoirEdu pour augmenter le quota.',
+          403,
+          'PLAN_LIMIT_REACHED'
+        );
+      }
+
       await this.repository.createImportHistory(executor, {
         importType: 'teachers',
         importedCount: imported,

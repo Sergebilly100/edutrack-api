@@ -381,23 +381,16 @@ export class PermissionsService {
     },
     context: { schemaName: string }
   ) {
-    const [schoolConfig, planLimits, currentUsersCount, currentAdminCount] = await Promise.all([
+    // Audit F-T7-37 (Q-T7h-2) : `max_users` est le quota de professeurs ; les
+    // comptes administratifs sont bornés par `max_admin_positions` seulement.
+    const [schoolConfig, planLimits, currentAdminCount] = await Promise.all([
       this.repository.getSchoolConfigBySchemaName(context.schemaName),
       getPlanLimitsBySchemaName(context.schemaName),
-      this.repository.countActiveUsers(),
       this.repository.countActiveAdministrativeUsers(),
     ]);
 
     if (!schoolConfig) {
       throw new PermissionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
-    }
-
-    if (currentUsersCount >= planLimits.max_users) {
-      throw new PermissionsModuleError(
-        'Limite du plan atteinte',
-        403,
-        'PLAN_LIMIT_REACHED'
-      );
     }
 
     if (currentAdminCount >= planLimits.max_admin_positions) {

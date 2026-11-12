@@ -154,25 +154,37 @@ describe('permissions.service createAdministrativeUser', () => {
     });
   });
 
-  it('bloque la création quand la limite max_users du plan est atteinte', async () => {
+  // Audit F-T7-37 (Q-T7h-2) : max_users = quota de professeurs ; un compte
+  // administratif n'est borné que par max_admin_positions.
+  it('ne bloque pas un administratif quand max_users (quota professeurs) est atteint', async () => {
     mocks.getPlanLimitsBySchemaName.mockResolvedValue({ max_users: 5, max_admin_positions: 10 });
     repository.countActiveUsers.mockResolvedValue(5);
     repository.countActiveAdministrativeUsers.mockResolvedValue(0);
+    repository.createAdministrativeUser.mockResolvedValue({ id: 'u-admin' });
 
     const service = new PermissionsService(repository as never);
 
     await expect(
       service.createAdministrativeUser(
-        {
-          name: 'Staff Test',
-          email: 'staff@test.ci',
-          phone: '2250700000001',
-          password: 'Password123',
-        },
+        { name: 'Staff Test', email: 'staff@test.ci', phone: '2250700000001', password: 'Password123' },
+        { schemaName: 'school_sainte_marie' }
+      )
+    ).resolves.toEqual({ user: { id: 'u-admin' } });
+  });
+
+  it('bloque la création quand la limite de postes administratifs est atteinte', async () => {
+    mocks.getPlanLimitsBySchemaName.mockResolvedValue({ max_users: 50, max_admin_positions: 2 });
+    repository.countActiveAdministrativeUsers.mockResolvedValue(2);
+
+    const service = new PermissionsService(repository as never);
+
+    await expect(
+      service.createAdministrativeUser(
+        { name: 'Staff Test', email: 'staff@test.ci', phone: '2250700000001', password: 'Password123' },
         { schemaName: 'school_sainte_marie' }
       )
     ).rejects.toMatchObject<Partial<PermissionsModuleError>>({
-      code: 'PLAN_LIMIT_REACHED',
+      code: 'ADMIN_USERS_LIMIT_REACHED',
       statusCode: 403,
     });
   });

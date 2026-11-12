@@ -22,19 +22,6 @@ export const listTenantsQuerySchema = z.object({
     .optional(),
 });
 
-export const createTenantBodySchema = z.object({
-  name: z.string().min(2).max(255),
-  subdomain: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  plan: z.enum(TENANT_PLAN_VALUES).default('essential'),
-  directorName: z.string().min(2).max(255),
-  directorPhone: z.string().min(8).max(20),
-  directorEmail: z.string().email().max(255).optional(),
-});
-
 export const createSchoolBodySchema = z.object({
   name: z.string().trim().min(2).max(255),
   subdomain: z
@@ -59,19 +46,6 @@ export const createSchoolBodySchema = z.object({
   monetizeParentAlerts: z.boolean().default(false),
   midYearOnboarding: z.boolean().default(false),
 });
-
-export const updateTenantParamsSchema = z.object({
-  id: z.string().uuid(),
-});
-
-export const updateTenantBodySchema = z
-  .object({
-    plan: z.enum(TENANT_PLAN_VALUES).optional(),
-    status: z.enum(TENANT_STATUS_VALUES).optional(),
-  })
-  .refine((value) => value.plan || value.status, {
-    message: 'At least one field must be provided',
-  });
 
 export const tenantParamsSchema = z.object({
   id: z.string().uuid(),
@@ -215,8 +189,6 @@ export const updateSchoolSubscriptionBodySchema = z.object({
 });
 export type UpdateSchoolSubscriptionBody = z.infer<typeof updateSchoolSubscriptionBodySchema>;
 
-export type CreateTenantBody = z.infer<typeof createTenantBodySchema>;
-export type UpdateTenantBody = z.infer<typeof updateTenantBodySchema>;
 export type CreateSchoolBody = z.infer<typeof createSchoolBodySchema>;
 export type ListSchoolsQuery = z.infer<typeof listSchoolsQuerySchema>;
 export type UpdateSchoolConfigBody = z.infer<typeof updateSchoolConfigBodySchema>;
@@ -615,3 +587,11 @@ export type OpenedSchoolYear = {
   status: 'active';
   closedPreviousLabel: string | null;
 };
+
+/** Erreur métier du module admin, renvoyée telle quelle (statut et code) au client. */
+export class AdminModuleError extends Error {
+  constructor(message: string, readonly statusCode: number, readonly code: string) {
+    super(message);
+    this.name = 'AdminModuleError';
+  }
+}

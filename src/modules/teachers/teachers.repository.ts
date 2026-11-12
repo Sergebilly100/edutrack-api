@@ -235,6 +235,11 @@ export type TeacherExportRow = {
 export class TeachersRepository {
   constructor(private readonly db: QueryExecutor) {}
 
+  /** Exécuteur courant (transaction comprise), pour les contrôles partagés (quota du plan). */
+  get executor(): SqlExecutor {
+    return this.db;
+  }
+
   async countActiveUsers(): Promise<number> {
     const result = await this.db.execute(sql`
       SELECT COUNT(*) AS count

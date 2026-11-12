@@ -192,10 +192,17 @@ const runTenantMigrations = async (
  * Crée le schéma tenant s'il n'existe pas, joue les migrations,
  * puis seed les salles et créneaux horaires de référence.
  */
-export const createTenantSchema = async (schemaName: string): Promise<void> => {
+export const createTenantSchema = async (
+  schemaName: string,
+  options: { mustNotExist?: boolean } = {}
+): Promise<void> => {
   assertValidSchemaName(schemaName);
 
-  await db.execute(sql.raw(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`));
+  // mustNotExist (création d'une école, audit F-T7-35) : CREATE SCHEMA échoue
+  // (42P06) si le schéma existe déjà, sans jamais toucher à une école en service.
+  await db.execute(sql.raw(options.mustNotExist
+    ? `CREATE SCHEMA "${schemaName}"`
+    : `CREATE SCHEMA IF NOT EXISTS "${schemaName}"`));
 
   await runTenantMigrations(schemaName, databaseUrl);
 

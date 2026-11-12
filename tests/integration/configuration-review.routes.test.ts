@@ -161,8 +161,17 @@ describe('configuration: adresse et contrats API', () => {
       const details = await request().get(`/api/v1/admin/schools/${response.body.tenantId}`).set(headers);
       expect(details.status).toBe(200);
       expect(details.body.metadata.address).toBe('Rue des écoles, Cocody');
-      const login = await request().post('/api/v1/auth/login/teacher').set('x-tenant-schema', schemaName)
+      const firstLogin = await request().post('/api/v1/auth/login/teacher').set('x-tenant-schema', schemaName)
         .send({ identifier: '2250709998888', password: response.body.directorCredentials.password });
+      expect(firstLogin.status, JSON.stringify(firstLogin.body)).toBe(200);
+      // Audit F-T7-36 : le mot de passe initial communiqué par la plateforme doit être changé d'abord.
+      const firstSession = { authorization: `Bearer ${firstLogin.body.accessToken}`, 'x-tenant-schema': schemaName };
+      expect((await request().get('/api/v1/school/info').set(firstSession)).body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+      expect((await request().post('/api/v1/auth/change-password').set(firstSession).send({
+        currentPassword: response.body.directorCredentials.password, newPassword: 'DirectionRevue!2026',
+      })).status).toBe(200);
+      const login = await request().post('/api/v1/auth/login/teacher').set('x-tenant-schema', schemaName)
+        .send({ identifier: '2250709998888', password: 'DirectionRevue!2026' });
       expect(login.status, JSON.stringify(login.body)).toBe(200);
       const schoolInfo = await request().get('/api/v1/school/info').set({
         authorization: `Bearer ${login.body.accessToken}`, 'x-tenant-schema': schemaName,

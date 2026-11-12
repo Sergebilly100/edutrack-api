@@ -74,7 +74,9 @@ export default async function dashboardActionsController(app: FastifyInstance): 
         const claims = request.claims!;
         const params = resolveParamsSchema.parse(request.params ?? {});
         const resolved = await withTenantSchema(claims.schemaName, async (tenantDb) =>
-          buildDashboardActionsService(tenantDb).resolve(params.id, request.user!.userId)
+          buildDashboardActionsService(tenantDb).resolve(params.id, request.user!.userId, {
+            isDirector: claims.role === 'director',
+          })
         );
         return reply.send({ resolved });
       } catch (error) {

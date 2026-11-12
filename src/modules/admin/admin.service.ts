@@ -6,7 +6,6 @@ import { sql } from 'drizzle-orm';
 import {
   type AdminMetricsResult,
   type CreateSchoolBody,
-  type CreateTenantBody,
   type ListTenantsQuery,
   type OpenSchoolYearBody,
   type OpenedSchoolYear,
@@ -34,12 +33,11 @@ import {
   type UpdateSmsPlatformConfigBody,
   type UpdateSmsTemplateBody,
   type UpdateSchoolConfigBody,
-  type UpdateTenantBody,
+  AdminModuleError,
 } from './admin.types.js';
 import { withTenantSchema, type TenantDb } from '../../shared/database/db.js';
 import { logger } from '../../shared/observability/logger.js';
 import { createTenantSchema } from '../../shared/database/tenant-init.js';
-import { signJwtRs256 } from '../../shared/auth/jwt.js';
 import { emit } from '../../shared/events/event-bus.js';
 import { SubscriptionsRepository } from '../subscriptions/subscriptions.repository.js';
 import { invalidateTenantCache } from '../../shared/cache/tenant-cache.js';
@@ -184,10 +182,6 @@ type RevenueSchoolRow = {
   payment_mode: string | null;
 };
 
-type TenantUserLookupRow = {
-  id: string;
-};
-
 type SmsTemplateRow = {
   id: string;
   tenant_id: string | null;
@@ -273,64 +267,10 @@ type SchoolDirectorUpdateRow = {
 
 type DirectorInsertRow = { id: string };
 
-type SubscriptionInsertRow = { id: string };
-type TenantUpdateRow = { id: string };
-
-type CreateTenantResult = {
-  tenant: {
-    id: string;
-    name: string;
-    subdomain: string;
-    schemaName: string;
-    plan: TenantListItem['plan'];
-    status: TenantListItem['status'];
-  };
-  director: {
-    userId: string;
-    name: string;
-    phone: string;
-    email: string | null;
-    temporaryPassword: string;
-  };
-  subscription: {
-    id: string;
-    status: 'active';
-    currentPeriodStart: string;
-    currentPeriodEnd: string;
-  };
-};
-
-type ImpersonationResult = {
-  token: string;
-  tokenType: 'Bearer';
-  expiresIn: '1h';
-  tenantId: string;
-  schemaName: string;
-  readOnly: true;
-};
-
-const DEFAULT_TRIAL_DAYS = 14;
 const EDUTRACK_COMMISSION_PCT = 15;
 const SCHEMA_NAME_REGEX = /^[a-z][a-z0-9_]{2,63}$/;
 const TENANT_METRICS_CONCURRENCY = 10;
-const MAX_USERS_BY_PLAN: Record<TenantListItem['plan'], number> = {
-  essential: 5,
-  pro: 20,
-  establishment: 50,
-};
-
 export { ensureAdminPublicInfrastructure };
-
-const normalizePem = (value: string): string => {
-  const trimmed = value.trim();
-  const unquoted =
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-      ? trimmed.slice(1, -1)
-      : trimmed;
-
-  return unquoted.replace(/\\n/g, '\n').replace(/\r\n/g, '\n');
-};
 
 const getRows = <T>(result: unknown): T[] => {
   if (typeof result !== 'object' || result === null || !('rows' in result)) {
@@ -358,20 +298,6 @@ const toSchemaName = (subdomain: string): string => {
   }
 
   return schemaName;
-};
-
-const getPrivateKey = async () => {
-  const privateKey = process.env.JWT_PRIVATE_KEY;
-  if (!privateKey) {
-    throw new Error('[admin] JWT_PRIVATE_KEY environment variable is required');
-  }
-
-  return normalizePem(privateKey);
-};
-
-const generateTemporaryPassword = (): string => {
-  const random = randomBytes(9).toString('base64url');
-  return `Tmp-${random}A1!`;
 };
 
 const generateDirectorInitialPassword = (): string => randomBytes(8).toString('hex');
@@ -621,195 +547,6 @@ export const listTenants = async (
       totalPages: total === 0 ? 0 : Math.ceil(total / limit),
     },
   };
-};
-
-export const createTenant = async (
-  publicDb: TenantDb,
-  payload: CreateTenantBody
-): Promise<CreateTenantResult> => {
-  const schemaName = toSchemaName(payload.subdomain);
-  const temporaryPassword = generateTemporaryPassword();
-  const passwordHash = await argon2.hash(temporaryPassword);
-
-  await createTenantSchema(schemaName);
-
-  const now = new Date();
-  const trialEndsAt = new Date(now);
-  trialEndsAt.setUTCDate(trialEndsAt.getUTCDate() + DEFAULT_TRIAL_DAYS);
-
-  const tenantResult = await publicDb.execute<TenantLookupRow>(sql`
-    INSERT INTO public.tenants (
-      name,
-      subdomain,
-      schema_name,
-      plan,
-      status,
-      max_users,
-      trial_ends_at
-    )
-    VALUES (
-      ${payload.name},
-      ${payload.subdomain},
-      ${schemaName},
-      ${payload.plan},
-      'trial',
-      ${MAX_USERS_BY_PLAN[payload.plan]},
-      ${trialEndsAt}
-    )
-    RETURNING id, schema_name
-  `);
-
-  const tenant = getRows<TenantLookupRow>(tenantResult)[0];
-  if (!tenant) {
-    throw new Error('Unable to create tenant');
-  }
-
-  let directorResult: DirectorInsertRow;
-  let subscription: SubscriptionInsertRow;
-
-  try {
-    directorResult = await withTenantSchema(schemaName, async (tenantDb) => {
-      const directorInsert = await tenantDb.execute<DirectorInsertRow>(sql`
-        INSERT INTO users (role, name, phone, email, password_hash, is_active)
-        VALUES (
-          'director',
-          ${payload.directorName},
-          ${payload.directorPhone},
-          ${payload.directorEmail ?? null},
-          ${passwordHash},
-          true
-        )
-        RETURNING id
-      `);
-
-      const director = getRows<DirectorInsertRow>(directorInsert)[0];
-      if (!director) {
-        throw new Error('Unable to create tenant director');
-      }
-
-      return director;
-    });
-
-    const subscriptionResult = await publicDb.execute<SubscriptionInsertRow>(sql`
-      INSERT INTO public.subscriptions (
-        tenant_id,
-        status,
-        mrr_fcfa,
-        billing_cycle,
-        current_period_start,
-        current_period_end
-      )
-      VALUES (
-        ${tenant.id},
-        'active',
-        0,
-        'monthly',
-        ${now},
-        ${trialEndsAt}
-      )
-      RETURNING id
-    `);
-
-    const insertedSubscription = getRows<SubscriptionInsertRow>(subscriptionResult)[0];
-    if (!insertedSubscription) {
-      throw new Error('Unable to create tenant subscription');
-    }
-    subscription = insertedSubscription;
-  } catch (error) {
-    await publicDb.execute(sql`
-      DELETE FROM public.tenants
-      WHERE id = ${tenant.id}
-    `);
-    throw error;
-  }
-
-  await invalidateTenantCache({ subdomain: payload.subdomain, schemaName });
-
-  return {
-    tenant: {
-      id: tenant.id,
-      name: payload.name,
-      subdomain: payload.subdomain,
-      schemaName,
-      plan: payload.plan,
-      status: 'trial',
-    },
-    director: {
-      userId: directorResult.id,
-      name: payload.directorName,
-      phone: payload.directorPhone,
-      email: payload.directorEmail ?? null,
-      temporaryPassword,
-    },
-    subscription: {
-      id: subscription.id,
-      status: 'active',
-      currentPeriodStart: now.toISOString(),
-      currentPeriodEnd: trialEndsAt.toISOString(),
-    },
-  };
-};
-
-export const updateTenant = async (
-  publicDb: TenantDb,
-  tenantId: string,
-  payload: UpdateTenantBody
-): Promise<void> => {
-  const plan = payload.plan;
-  const status = payload.status;
-
-  if (plan && status) {
-    const result = await publicDb.execute<TenantUpdateRow>(sql`
-      UPDATE public.tenants
-      SET
-        plan = ${plan},
-        status = ${status},
-        updated_at = NOW()
-      WHERE id = ${tenantId}
-      RETURNING id
-    `);
-    if (!getRows<TenantUpdateRow>(result)[0]) {
-      throw new Error('Tenant not found');
-    }
-    return;
-  }
-
-  if (plan) {
-    const result = await publicDb.execute<TenantUpdateRow>(sql`
-      UPDATE public.tenants
-      SET
-        plan = ${plan},
-        updated_at = NOW()
-      WHERE id = ${tenantId}
-      RETURNING id
-    `);
-    if (!getRows<TenantUpdateRow>(result)[0]) {
-      throw new Error('Tenant not found');
-    }
-    return;
-  }
-
-  if (status) {
-    const result = await publicDb.execute<TenantUpdateRow>(sql`
-      UPDATE public.tenants
-      SET
-        status = ${status},
-        updated_at = NOW()
-      WHERE id = ${tenantId}
-      RETURNING id
-    `);
-    if (!getRows<TenantUpdateRow>(result)[0]) {
-      throw new Error('Tenant not found');
-    }
-  }
-
-  if (status) {
-    const tenantRow = await publicDb.execute<{ schema_name: string }>(sql`
-      SELECT schema_name FROM public.tenants WHERE id = ${tenantId} LIMIT 1
-    `);
-    const schemaName = tenantRow.rows[0]?.schema_name;
-    if (schemaName) await invalidateTenantStatusCache(schemaName);
-  }
 };
 
 const getTenantById = async (publicDb: TenantDb, tenantId: string): Promise<TenantLookupRow> => {
@@ -1153,6 +890,15 @@ const getSchoolSubscriptionSnapshot = async (
 // SECTION - SCHOOLS (CRUD, users, config)
 // ────────────────────────────────────────────────────────────────────────
 
+/** Supprime un schéma d'école créé par l'appel en cours (échec de création, audit F-T7-35). */
+const dropCreatedSchema = async (publicDb: TenantDb, schemaName: string): Promise<void> => {
+  try {
+    await publicDb.execute(sql.raw(`DROP SCHEMA IF EXISTS ${quoteIdentifier(schemaName)} CASCADE`));
+  } catch (error) {
+    logger.error({ err: error, schemaName }, '[admin] schéma de l\'école non supprimé après échec de création');
+  }
+};
+
 export const createSchool = async (
   publicDb: TenantDb,
   payload: CreateSchoolBody
@@ -1178,7 +924,29 @@ export const createSchool = async (
   const directorPassword = generateDirectorInitialPassword();
   const passwordHash = await argon2.hash(directorPassword);
 
-  await createTenantSchema(schemaName);
+  // Audit F-T7-35 : un sous-domaine déjà pris est refusé AVANT toute écriture,
+  // et le schéma est créé de façon exclusive (jamais de migrations ni de salles
+  // par défaut rejouées sur une école existante).
+  const subdomainTaken = () => new AdminModuleError(
+    `Le sous-domaine « ${payload.subdomain} » est déjà utilisé par une autre école.`, 409, 'SUBDOMAIN_TAKEN'
+  );
+  const existing = await publicDb.execute<{ taken: boolean }>(sql`
+    SELECT (
+      EXISTS (SELECT 1 FROM public.tenants WHERE subdomain = ${payload.subdomain} OR schema_name = ${schemaName})
+      OR EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = ${schemaName})
+    ) AS taken
+  `);
+  if (getRows<{ taken: boolean }>(existing)[0]?.taken) throw subdomainTaken();
+
+  try {
+    await createTenantSchema(schemaName, { mustNotExist: true });
+  } catch (error) {
+    const pgError = error as { code?: string; cause?: { code?: string } };
+    if ((pgError.code ?? pgError.cause?.code) === '42P06') throw subdomainTaken();
+    // Schéma créé par cet appel mais migrations en échec : on ne laisse pas d'orphelin.
+    await dropCreatedSchema(publicDb, schemaName);
+    throw error;
+  }
 
   const now = new Date();
   const trialEndsAt = payload.trial_days > 0 ? addDays(now, payload.trial_days) : null;
@@ -1197,57 +965,59 @@ export const createSchool = async (
     max_admin_positions: 5,
   };
 
-  const tenantResult = await publicDb.execute<TenantLookupRow>(sql`
-    INSERT INTO public.tenants (
-      name,
-      subdomain,
-      schema_name,
-      plan,
-      status,
-      city,
-      address,
-      teaching_type,
-      max_admin_positions,
-      max_users,
-      active_school_year,
-      mid_year_onboarding,
-      trial_ends_at
-    )
-    VALUES (
-      ${payload.name},
-      ${payload.subdomain},
-      ${schemaName},
-      ${payload.plan},
-      ${tenantStatus}::tenant_status,
-      ${payload.city},
-      ${payload.address},
-      ${payload.teaching_type},
-      ${planConfig.max_admin_positions},
-      ${planConfig.max_users},
-      ${payload.active_school_year},
-      ${payload.midYearOnboarding},
-      ${trialEndsAt}
-    )
-    RETURNING id, schema_name
-  `);
-
-  const tenant = getRows<TenantLookupRow>(tenantResult)[0];
-  if (!tenant) {
-    throw new Error('Unable to create tenant');
-  }
-
-  let directorResult: DirectorInsertRow;
-
+  let tenantId: string | null = null;
   try {
-    directorResult = await withTenantSchema(schemaName, async (tenantDb) => {
+    const tenantResult = await publicDb.execute<TenantLookupRow>(sql`
+      INSERT INTO public.tenants (
+        name,
+        subdomain,
+        schema_name,
+        plan,
+        status,
+        city,
+        address,
+        teaching_type,
+        max_admin_positions,
+        max_users,
+        active_school_year,
+        mid_year_onboarding,
+        trial_ends_at
+      )
+      VALUES (
+        ${payload.name},
+        ${payload.subdomain},
+        ${schemaName},
+        ${payload.plan},
+        ${tenantStatus}::tenant_status,
+        ${payload.city},
+        ${payload.address},
+        ${payload.teaching_type},
+        ${planConfig.max_admin_positions},
+        ${planConfig.max_users},
+        ${payload.active_school_year},
+        ${payload.midYearOnboarding},
+        ${trialEndsAt}
+      )
+      RETURNING id, schema_name
+    `);
+
+    const tenant = getRows<TenantLookupRow>(tenantResult)[0];
+    if (!tenant) {
+      throw new Error('Unable to create tenant');
+    }
+    tenantId = tenant.id;
+
+    const directorResult = await withTenantSchema(schemaName, async (tenantDb) => {
       const directorInsert = await tenantDb.execute<DirectorInsertRow>(sql`
-        INSERT INTO users (role, name, phone, email, password_hash, is_active)
+        INSERT INTO users (role, name, phone, email, password_hash, is_active, must_change_password)
         VALUES (
           'director',
           ${payload.director_name},
           ${payload.director_phone},
           ${payload.director_email ?? null},
           ${passwordHash},
+          true,
+          -- Audit F-T7-36 : mot de passe initial communiqué par la plateforme.
           true
         )
         RETURNING id
@@ -1303,27 +1073,35 @@ export const createSchool = async (
         monetize_parent_alerts = EXCLUDED.monetize_parent_alerts,
         updated_at = NOW()
     `);
+
+    await invalidateTenantCache({ subdomain: payload.subdomain, schemaName });
+
+    return {
+      tenantId: tenant.id,
+      schoolSchemaName: schemaName,
+      directorCredentials: {
+        userId: directorResult.id,
+        name: payload.director_name,
+        phone: payload.director_phone,
+        email: payload.director_email ?? null,
+        password: directorPassword,
+      },
+    };
   } catch (error) {
-    await publicDb.execute(sql`
-      DELETE FROM public.tenants
-      WHERE id = ${tenant.id}
-    `);
+    // Audit F-T7-35 : aucune école à moitié créée (ligne publique ni schéma orphelin).
+    if (tenantId) {
+      await publicDb.execute(sql`DELETE FROM public.school_sms_features WHERE tenant_id = ${tenantId}::uuid`);
+      await publicDb.execute(sql`DELETE FROM public.subscriptions WHERE tenant_id = ${tenantId}::uuid`);
+      await publicDb.execute(sql`DELETE FROM public.admin_access_log WHERE tenant_id = ${tenantId}::uuid`);
+      await publicDb.execute(sql`DELETE FROM public.tenants WHERE id = ${tenantId}::uuid`);
+    }
+    await dropCreatedSchema(publicDb, schemaName);
+    const pgError = error as { code?: string; cause?: { code?: string; constraint?: string } };
+    if ((pgError.code ?? pgError.cause?.code) === '23505' && !pgError.cause?.constraint?.startsWith('users_')) {
+      throw subdomainTaken();
+    }
     throw error;
   }
-
-  await invalidateTenantCache({ subdomain: payload.subdomain, schemaName });
-
-  return {
-    tenantId: tenant.id,
-    schoolSchemaName: schemaName,
-    directorCredentials: {
-      userId: directorResult.id,
-      name: payload.director_name,
-      phone: payload.director_phone,
-      email: payload.director_email ?? null,
-      password: directorPassword,
-    },
-  };
 };
 
 export const listSchools = async (
@@ -1866,12 +1644,20 @@ export const updateSchoolConfig = async (
       director_title = CASE WHEN ${payload.director_title !== undefined}
         THEN ${payload.director_title ?? null}
         ELSE director_title END,
+      -- Audit F-T7-37 : un changement de plan applique les limites du catalogue,
+      -- sauf valeur saisie explicitement dans la même requête.
       max_users = CASE WHEN ${payload.max_users !== undefined}
         THEN ${payload.max_users ?? null}::integer
+        WHEN ${payload.plan !== undefined} THEN COALESCE(
+          (SELECT pc.max_users FROM public.plan_catalog pc WHERE pc.plan::text = ${payload.plan ?? null}::text LIMIT 1),
+          max_users)
         ELSE max_users END,
       max_admin_positions = CASE
         WHEN ${payload.max_admin_positions !== undefined}
           THEN ${payload.max_admin_positions ?? null}::integer
+        WHEN ${payload.plan !== undefined} THEN COALESCE(
+          (SELECT pc.max_admin_positions FROM public.plan_catalog pc WHERE pc.plan::text = ${payload.plan ?? null}::text LIMIT 1),
+          max_admin_positions)
         ELSE max_admin_positions
       END,
       max_sms_per_month = CASE WHEN ${payload.max_sms_per_month !== undefined}
@@ -3804,63 +3590,6 @@ export {
 // ────────────────────────────────────────────────────────────────────────
 // SECTION - IMPERSONATION
 // ────────────────────────────────────────────────────────────────────────
-
-export const createImpersonationToken = async (
-  publicDb: TenantDb,
-  tenantId: string,
-  adminId: string | undefined
-): Promise<ImpersonationResult> => {
-  if (!adminId) {
-    throw new Error('Unauthorized');
-  }
-
-  const tenant = await getTenantById(publicDb, tenantId);
-  const targetUser = await withTenantSchema(tenant.schema_name, async (tenantDb) => {
-    const userResult = await tenantDb.execute<TenantUserLookupRow>(sql`
-      SELECT id
-      FROM users
-      WHERE is_active = true
-        AND role IN ('director', 'staff')
-      ORDER BY CASE
-        WHEN role = 'director' THEN 0
-        WHEN role = 'staff' THEN 1
-        ELSE 2
-      END, created_at ASC
-      LIMIT 1
-    `);
-
-    return getRows<TenantUserLookupRow>(userResult)[0] ?? null;
-  });
-
-  if (!targetUser) {
-    throw new Error('Tenant has no active staff user to impersonate');
-  }
-
-  const privateKey = await getPrivateKey();
-
-  const token = signJwtRs256({
-    payload: {
-      sub: targetUser.id,
-      role: 'director',
-      schemaName: tenant.schema_name,
-      tenantId: tenant.id,
-      readOnly: true,
-      impersonation: true,
-      impersonatedBy: adminId,
-    },
-    privateKeyPem: privateKey,
-    expiresIn: '1h',
-  });
-
-  return {
-    token,
-    tokenType: 'Bearer',
-    expiresIn: '1h',
-    tenantId: tenant.id,
-    schemaName: tenant.schema_name,
-    readOnly: true,
-  };
-};
 
 export const setMidYearFlag = async (
   publicDb: TenantDb,

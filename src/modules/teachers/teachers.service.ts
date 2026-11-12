@@ -9,7 +9,7 @@ import type {
 import { TeachersRepository } from './teachers.repository.js';
 import { buildExportWorkbook, exportFileName, type ExportColumn } from '../../shared/export/xlsx-safe.js';
 import { getCountryName } from '../../shared/utils/nationality.js';
-import { getMaxUsersBySchemaName } from '../../shared/utils/users-limit.js';
+import { getMaxUsersBySchemaName, lockTeacherQuota } from '../../shared/utils/users-limit.js';
 import { canonicalizeSubject, canonicalizeSubjectList } from '../../shared/utils/subject-normalization.js';
 import { defaultEmailSender } from '../notifications/notifications.service.js';
 import { logger } from '../../shared/observability/logger.js';
@@ -261,7 +261,14 @@ export class TeachersService {
         ...input,
         matricule: trimMatricule(input.matricule),
         subjects: canonicalizeSubjectList(input.subjects, subjectCatalog),
-      }, (repository) => this.assertTeachingAssignments(input.teaching_assignments, repository));
+      }, async (repository) => {
+        // Audit F-T7-37 : contrôle définitif sous verrou, dans la transaction de création.
+        const quota = await lockTeacherQuota(repository.executor);
+        if (quota.activeTeachers >= quota.maxUsers) {
+          throw new TeachersModuleError('Limite du plan atteinte', 403, 'PLAN_LIMIT_REACHED');
+        }
+        await this.assertTeachingAssignments(input.teaching_assignments, repository);
+      });
       return { ...toDTO(created), classes_without_homeroom_teacher: input.teaching_assignments === undefined ? [] : await this.getHomeroomReminder() };
     } catch (error) {
       if (isMatriculeUniqueViolation(error)) {

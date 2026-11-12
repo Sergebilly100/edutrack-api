@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 
 import { db } from '../database/db.js';
+import type { SQL } from 'drizzle-orm';
 
 type TenantLimitRow = {
   max_users: number;
@@ -39,4 +40,27 @@ export const getPlanLimitsBySchemaName = async (schemaName: string): Promise<Ten
 export const getMaxUsersBySchemaName = async (schemaName: string): Promise<number> => {
   const limits = await getPlanLimitsBySchemaName(schemaName);
   return limits.max_users;
+};
+
+/**
+ * Quota de professeurs actifs (`public.tenants.max_users`), contrôlé sous verrou
+ * consultatif propre à l'école, dans la transaction qui crée ou réactive les
+ * comptes (audit F-T7-37). Utilisé par la création unitaire et par l'import :
+ * deux écritures simultanées ne peuvent plus dépasser la limite.
+ * Rend le nombre de professeurs actifs et la limite (lus après le verrou).
+ */
+export const lockTeacherQuota = async (
+  executor: { execute: (query: SQL) => Promise<unknown> }
+): Promise<{ activeTeachers: number; maxUsers: number }> => {
+  await executor.execute(sql`SELECT pg_advisory_xact_lock(hashtext('teacher-quota:' || current_schema()))`);
+  const result = await executor.execute(sql`
+    SELECT
+      (SELECT COUNT(*)::int FROM users WHERE role = 'teacher' AND is_active = true) AS active_teachers,
+      (SELECT max_users FROM public.tenants WHERE schema_name = current_schema() LIMIT 1) AS max_users
+  `);
+  const row = getRows<{ active_teachers: number; max_users: number | null }>(result)[0];
+  if (row?.max_users === null || row?.max_users === undefined) {
+    throw new Error('Tenant not found');
+  }
+  return { activeTeachers: Number(row.active_teachers), maxUsers: Number(row.max_users) };
 };

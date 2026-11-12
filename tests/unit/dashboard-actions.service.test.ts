@@ -136,3 +136,28 @@ describe('notes spontanées importantes', () => {
     });
   });
 });
+
+// Audit F-T7-33 : une source en erreur ne fige plus toute la liste.
+describe('recalcul isolé par source', () => {
+  it('une source en échec (null) garde ses actions, les autres types sont recalculés', async () => {
+    const { service, replaceType } = build({});
+    const result = await service.generateAll({ pendingValidations: null, config: null, conductPendingStudents: null, salaryPendingCount: 2 });
+    const types = replaceType.mock.calls.map(([type]) => type);
+    expect(types).not.toContain('validations_pending');
+    expect(types).not.toContain('config_levels');
+    expect(types).not.toContain('conduct_decision_pending');
+    expect(types).toEqual(expect.arrayContaining(['salary_pending', 'payment_reminder_needed', 'spontaneous_grade_high']));
+    expect(result.failed).toEqual(expect.arrayContaining(['validations_pending', 'config_levels', 'conduct_decision_pending']));
+  });
+
+  it('une requête interne en erreur n\'empêche pas les types suivants', async () => {
+    const { service, replaceType } = build({});
+    const repository = (service as unknown as { repository: { listBlockedClasses: ReturnType<typeof vi.fn> } }).repository;
+    repository.listBlockedClasses.mockRejectedValue(new Error('relation does not exist'));
+    const result = await service.generateAll({});
+    const types = replaceType.mock.calls.map(([type]) => type);
+    expect(types).not.toContain('report_cards_blocked');
+    expect(types).toEqual(expect.arrayContaining(['spontaneous_grade_high', 'payment_reminder_needed', 'dossier_incomplete']));
+    expect(result.failed).toEqual(['report_cards_blocked']);
+  });
+});

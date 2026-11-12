@@ -181,11 +181,18 @@ export class DashboardActionsRepository {
     }
   }
 
-  async resolve(id: string, userId: string): Promise<boolean> {
+  /**
+   * Clôture d'une action. `excludedTypes` : types que l'utilisateur ne voit pas
+   * (réservés au directeur), qu'il ne peut donc pas clore (audit F-T7-39).
+   */
+  async resolve(id: string, userId: string, excludedTypes: readonly string[] = []): Promise<boolean> {
+    const typeAllowed = excludedTypes.length > 0
+      ? sql`type NOT IN (${sql.join(excludedTypes.map((type) => sql`${type}`), sql`, `)})`
+      : sql`TRUE`;
     const result = await this.db.execute(sql`
       UPDATE dashboard_action_items
       SET resolved_at = NOW(), resolved_by_user_id = ${userId}::uuid
-      WHERE id = ${id}::uuid AND resolved_at IS NULL
+      WHERE id = ${id}::uuid AND resolved_at IS NULL AND ${typeAllowed}
       RETURNING id::text
     `);
     return getRows(result).length > 0;

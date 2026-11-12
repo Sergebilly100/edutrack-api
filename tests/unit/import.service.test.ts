@@ -21,6 +21,7 @@ const repository = {
   deactivateTeachersByIds: vi.fn(),
   upsertStudent: vi.fn(),
   upsertTeacher: vi.fn(),
+  lockTeacherQuota: vi.fn().mockResolvedValue({ activeTeachers: 0, maxUsers: 1000 }),
   upsertSchedule: vi.fn(),
   deactivateSchedulesByPeriodExcluding: vi.fn(),
   createImportHistory: vi.fn(),
@@ -582,6 +583,24 @@ describe('import.service - teachers confirm', () => {
       expect.anything(),
       ['user-old']
     );
+  });
+
+  // Audit F-T7-37 : l'import ne dépasse pas le quota de professeurs du plan.
+  it('quota dépassé → PLAN_LIMIT_REACHED (transaction annulée, aucun historique)', async () => {
+    repository.listExistingTeachers.mockResolvedValue([]);
+    repository.listTeacherDirectory.mockResolvedValue([]);
+    repository.upsertTeacher.mockResolvedValue('inserted');
+    repository.lockTeacherQuota.mockResolvedValueOnce({ activeTeachers: 6, maxUsers: 5 });
+
+    const service = new ImportService(repository);
+    const rows = [
+      { 'Nom*': 'Diallo', 'Prénom*': 'Ibrahim', 'Type*': 'vacataire', 'Matières*': 'Mathématiques', 'Taux horaire FCFA': '5000', 'Téléphone': '2250700000001' },
+    ];
+
+    await expect(service.confirm('teachers', await toWorkbookBuffer(rows), db)).rejects.toMatchObject({
+      code: 'PLAN_LIMIT_REACHED', statusCode: 403,
+    });
+    expect(repository.createImportHistory).not.toHaveBeenCalled();
   });
 
   it('invalide → IMPORT_VALIDATION_FAILED, aucun write DB', async () => {

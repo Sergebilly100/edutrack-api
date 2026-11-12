@@ -1,7 +1,8 @@
+import { logger } from '../../shared/observability/logger.js';
 import { DashboardActionsRepository } from './dashboard-actions.repository.js';
 import type { ActionItemPriority, SpontaneousGradeAlert } from './dashboard-actions.repository.js';
 
-/** Résultats des 4 sources migrées, injectés depuis le point de composition. */
+/** Résultats des sources, injectés depuis le point de composition. */
 export type MigratedSources = {
   weeklyAbsenceCount: number;
   salaryPendingCount: number;
@@ -13,6 +14,14 @@ export type MigratedSources = {
   conductPendingStudents: number;
   conductPendingClasses: number;
   config: ConfigSources;
+};
+
+/**
+ * Sources fournies à `generateAll` : absente = valeur par défaut (0 / calcul interne),
+ * `null` = la source a échoué, son type d'action est laissé tel quel (audit F-T7-33).
+ */
+export type SourceInputs = {
+  [K in keyof MigratedSources]?: MigratedSources[K] | null;
 };
 
 /** Prérequis de configuration : vrai = configuré. Rassemblés par le point de composition. */
@@ -95,90 +104,104 @@ export const spontaneousGradeHref = (grade: SpontaneousGradeAlert): string => {
 export class DashboardActionsService {
   constructor(private readonly repository: DashboardActionsRepository) {}
 
-  async generateAll(sources: Partial<MigratedSources> = {}): Promise<{ generated: number }> {
-    const weeklyAbsenceCount = sources.weeklyAbsenceCount ?? 0;
-    const salaryPending = sources.salaryPendingCount ?? 0;
-    const pendingValidations = sources.pendingValidations ?? 0;
-    const commissionOverdue = sources.commissionOverdueCount ?? 0;
+  /**
+   * Recalcule chaque type d'action isolément (audit F-T7-33) :
+   * - une source passée à `null` a échoué au point de composition : son type n'est pas réécrit
+   *   (ses actions précédentes restent affichées) ;
+   * - une source interne (risques, bulletins, notes spontanées) en erreur est journalisée et
+   *   n'empêche pas les autres types d'être recalculés.
+   */
+  async generateAll(sources: SourceInputs = {}): Promise<{ generated: number; failed: string[] }> {
+    let generated = 0;
+    const failed: string[] = [];
+    const sync = async (
+      type: string,
+      build: () => Promise<Array<{ referenceId: string | null; priority: ActionItemPriority; message?: string }> | null>
+    ): Promise<void> => {
+      try {
+        const items = await build();
+        if (items === null) { failed.push(type); return; }
+        await this.repository.replaceType(type, items);
+        generated += items.length;
+      } catch (error) {
+        failed.push(type);
+        logger.warn({ err: error, type }, '[dashboard-actions] source en erreur, actions précédentes conservées');
+      }
+    };
+    const single = (condition: boolean, priority: ActionItemPriority, message: string) =>
+      condition ? [{ referenceId: null, priority, message }] : [];
+    const fromSource = <T>(value: T | null | undefined, fallback: T): T | null =>
+      value === null ? null : value ?? fallback;
 
-    // Migration des 4 cartes "Priorités du jour" (logique source conservée)
-    await this.repository.replaceType('teacher_absences_high',
-      weeklyAbsenceCount > WEEKLY_ABSENCE_THRESHOLD
-        ? [{ referenceId: null, priority: 'high', message: `${weeklyAbsenceCount} absences de professeurs sur les 7 derniers jours` }]
-        : []);
+    // Les 4 cartes « Priorités du jour » (logique source conservée)
+    await sync('teacher_absences_high', async () => {
+      const count = fromSource(sources.weeklyAbsenceCount, 0);
+      return count === null ? null : single(count > WEEKLY_ABSENCE_THRESHOLD, 'high',
+        `${count} absences de professeurs sur les 7 derniers jours`);
+    });
+    await sync('salary_pending', async () => {
+      const count = fromSource(sources.salaryPendingCount, 0);
+      return count === null ? null : single(count > 0, 'medium', `${plural(count, 'fiche de salaire')} à terminer`);
+    });
+    await sync('validations_pending', async () => {
+      const count = fromSource(sources.pendingValidations, 0);
+      return count === null ? null : single(count > 0, 'high', `${plural(count, 'décision')} à prendre sur les pointages`);
+    });
+    await sync('commission_overdue', async () => {
+      const count = fromSource(sources.commissionOverdueCount, 0);
+      return count === null ? null : single(count > 0, 'medium', `${plural(count, 'reversement')} de commission en retard`);
+    });
 
-    await this.repository.replaceType('salary_pending',
-      salaryPending > 0
-        ? [{ referenceId: null, priority: 'medium', message: `${plural(salaryPending, 'fiche de salaire')} à terminer` }]
-        : []);
-
-    await this.repository.replaceType('validations_pending',
-      pendingValidations > 0
-        ? [{ referenceId: null, priority: 'high', message: `${plural(pendingValidations, 'décision')} à prendre sur les pointages` }]
-        : []);
-
-    await this.repository.replaceType('commission_overdue',
-      commissionOverdue > 0
-        ? [{ referenceId: null, priority: 'medium', message: `${plural(commissionOverdue, 'reversement')} de commission en retard` }]
-        : []);
-
-    // Nouveaux types V2 : lus depuis les tables de risque / complétude / cache
-    const riskCounts = await this.repository.countRiskByLevel();
-    const atRisk = sources.studentsAtRiskCount ?? ((riskCounts['warning'] ?? 0) + (riskCounts['critical'] ?? 0));
-    await this.repository.replaceType('student_at_risk',
-      atRisk > 0
-        ? [{ referenceId: null, priority: atRisk >= STUDENT_RISK_PRIORITY_THRESHOLD ? 'high' : 'medium', message: `${plural(atRisk, 'élève')} à suivre` }]
-        : []);
-
-    const teachersAtRisk = sources.teachersAtRiskCount ?? await this.repository.countTeachersAtRisk();
-    await this.repository.replaceType('teacher_at_risk', teachersAtRisk > 0
-      ? [{ referenceId: null, priority: 'high', message: `${plural(teachersAtRisk, 'professeur')} à suivre pour leur assiduité` }]
-      : []);
-
-    const blocked = await this.repository.listBlockedClasses(10);
-    await this.repository.replaceType('report_cards_blocked',
-      blocked.map((row) => ({
-        referenceId: row.classId,
-        priority: 'medium' as ActionItemPriority,
-        message: `En ${row.className} (${row.periodLabel}), les moyennes de ${plural(row.incomplete, 'matière')} ne sont pas validées : les bulletins ne peuvent pas être générés. Les professeurs doivent clôturer ces matières.`,
-      })));
+    // Types V2 : lus depuis les tables de risque / complétude / cache
+    await sync('student_at_risk', async () => {
+      if (sources.studentsAtRiskCount === null) return null;
+      const atRisk = sources.studentsAtRiskCount ?? await (async () => {
+        const riskCounts = await this.repository.countRiskByLevel();
+        return (riskCounts['warning'] ?? 0) + (riskCounts['critical'] ?? 0);
+      })();
+      return single(atRisk > 0, atRisk >= STUDENT_RISK_PRIORITY_THRESHOLD ? 'high' : 'medium', `${plural(atRisk, 'élève')} à suivre`);
+    });
+    await sync('teacher_at_risk', async () => {
+      if (sources.teachersAtRiskCount === null) return null;
+      const teachersAtRisk = sources.teachersAtRiskCount ?? await this.repository.countTeachersAtRisk();
+      return single(teachersAtRisk > 0, 'high', `${plural(teachersAtRisk, 'professeur')} à suivre pour leur assiduité`);
+    });
+    await sync('report_cards_blocked', async () => (await this.repository.listBlockedClasses(10)).map((row) => ({
+      referenceId: row.classId,
+      priority: 'medium' as ActionItemPriority,
+      message: `En ${row.className} (${row.periodLabel}), les moyennes de ${plural(row.incomplete, 'matière')} ne sont pas validées : les bulletins ne peuvent pas être générés. Les professeurs doivent clôturer ces matières.`,
+    })));
 
     if (sources.config) {
+      const config = sources.config;
       for (const rule of CONFIG_RULES) {
-        await this.repository.replaceType(rule.type, rule.missing(sources.config)
-          ? [{ referenceId: null, priority: rule.priority, message: rule.message(sources.config) }] : []);
+        await sync(rule.type, async () => single(rule.missing(config), rule.priority, rule.message(config)));
       }
+    } else if (sources.config === null) {
+      failed.push(...CONFIG_RULES.map((rule) => rule.type));
     }
-    if (sources.conductPendingStudents !== undefined) {
+    if (sources.conductPendingStudents === null) {
+      failed.push('conduct_decision_pending');
+    } else if (sources.conductPendingStudents !== undefined) {
       const students = sources.conductPendingStudents;
       const classes = sources.conductPendingClasses ?? 0;
-      await this.repository.replaceType('conduct_decision_pending', students > 0
-        ? [{ referenceId: null, priority: 'medium',
-            message: `${plural(students, 'élève attend', 'élèves attendent')} une décision de conduite (${plural(classes, 'classe')}).` }]
-        : []);
+      await sync('conduct_decision_pending', async () => single(students > 0, 'medium',
+        `${plural(students, 'élève attend', 'élèves attendent')} une décision de conduite (${plural(classes, 'classe')}).`));
     }
 
     // Audit F-T7-30 : points spontanés supérieurs à ±10 signalés à la direction
     // (un élément par note, « vu » quand le directeur le clôt).
-    const highSpontaneous = await this.repository.listHighSpontaneousGrades(SPONTANEOUS_GRADE_ALERT_THRESHOLD);
-    await this.repository.replaceType('spontaneous_grade_high', highSpontaneous.map((grade) => ({
-      referenceId: grade.evaluationId,
-      priority: 'medium' as ActionItemPriority,
-      message: describeSpontaneousGrade(grade),
-    })));
+    await sync('spontaneous_grade_high', async () =>
+      (await this.repository.listHighSpontaneousGrades(SPONTANEOUS_GRADE_ALERT_THRESHOLD)).map((grade) => ({
+        referenceId: grade.evaluationId,
+        priority: 'medium' as ActionItemPriority,
+        message: describeSpontaneousGrade(grade),
+      })));
 
-    await this.repository.replaceType('payment_reminder_needed', []);
-    await this.repository.replaceType('dossier_incomplete', []);
+    await sync('payment_reminder_needed', async () => []);
+    await sync('dossier_incomplete', async () => []);
 
-    return { generated:
-      (weeklyAbsenceCount > WEEKLY_ABSENCE_THRESHOLD ? 1 : 0) +
-      (salaryPending > 0 ? 1 : 0) +
-      (pendingValidations > 0 ? 1 : 0) +
-      (commissionOverdue > 0 ? 1 : 0) +
-      (atRisk > 0 ? 1 : 0) +
-      (teachersAtRisk > 0 ? 1 : 0) +
-      blocked.length,
-    };
+    return { generated, failed };
   }
 
   /** Éléments ouverts ; une note spontanée porte le lien vers son évaluation. */
@@ -197,8 +220,9 @@ export class DashboardActionsService {
     });
   }
 
-  resolve(id: string, userId: string) {
-    return this.repository.resolve(id, userId);
+  /** Seul le directeur clôt les actions qui lui sont réservées (audit F-T7-39). */
+  resolve(id: string, userId: string, options: { isDirector: boolean } = { isDirector: false }) {
+    return this.repository.resolve(id, userId, options.isDirector ? [] : DIRECTOR_ONLY_ACTION_TYPES);
   }
 }
 

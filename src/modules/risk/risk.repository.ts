@@ -159,7 +159,8 @@ export class RiskRepository {
     }>(sql`
       WITH ${gradeRiskCtes},
       window_bounds AS (
-        SELECT CURRENT_DATE - (${absenceWindow})::int AS window_start
+        -- Audit F-T7-40 : fenêtre de N jours exacts, aujourd'hui compris (comme les retards).
+        SELECT CURRENT_DATE - (${absenceWindow - 1})::int AS window_start
       ),
       absence_counts AS (
         SELECT ast.student_id, COUNT(*)::int AS cnt
@@ -223,7 +224,8 @@ export class RiskRepository {
       SELECT at.teacher_id::text, COUNT(*)::int AS cnt
       FROM attendances_teacher at
       WHERE at.status = 'absent'
-        AND at.date >= CURRENT_DATE - (${periodDays})::int
+        -- Audit F-T7-40 : N jours exacts, aujourd'hui compris.
+        AND at.date BETWEEN CURRENT_DATE - (${periodDays - 1})::int AND CURRENT_DATE
       GROUP BY at.teacher_id
     `);
     const map = new Map<string, number>();
@@ -430,7 +432,7 @@ export class RiskRepository {
     const startDate = input.month ? `${input.month}-01` : null;
     const dateRange = input.month
       ? sql`at.date >= ${startDate}::date AND at.date < (${startDate}::date + INTERVAL '1 month')`
-      : sql`at.date >= CURRENT_DATE - (${ruleConfig.periodDays})::int`;
+      : sql`at.date BETWEEN CURRENT_DATE - (${ruleConfig.periodDays - 1})::int AND CURRENT_DATE`;
     const latenessRange = input.month ? dateRange
       : sql`at.date BETWEEN CURRENT_DATE - (${TEACHER_LATENESS_PERIOD_DAYS - 1})::int AND CURRENT_DATE`;
     const latenessCounts = sql`

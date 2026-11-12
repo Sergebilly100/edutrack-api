@@ -6,6 +6,7 @@ import { ImportService } from '../../src/modules/import-export/import.service.js
 const repository = {
   listClasses: vi.fn(), listTeacherDirectory: vi.fn(), listExistingStudents: vi.fn(), listExistingTeachers: vi.fn(),
   deactivateStudentsByIds: vi.fn(), deactivateTeachersByIds: vi.fn(), upsertStudent: vi.fn(), upsertTeacher: vi.fn(),
+  lockTeacherQuota: vi.fn().mockResolvedValue({ activeTeachers: 0, maxUsers: 1000 }),
   createImportHistory: vi.fn(), listImportHistory: vi.fn(),
 };
 const db = { execute: vi.fn(), transaction: vi.fn(<T>(fn: (tx: typeof db) => Promise<T>) => fn(db)) };
