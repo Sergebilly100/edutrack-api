@@ -285,6 +285,15 @@ export class StudentsService {
   }
 
   async softDeleteStudent(studentId: string): Promise<StudentRecord> {
+    // Audit F-T7-28 / Q-T7f-1 : la suppression est réservée aux fiches créées
+    // par erreur ; un élève inscrit ou ayant payé garde son historique.
+    if (await this.repository.hasConfirmedHistory(studentId)) {
+      throw new StudentsModuleError(
+        'Cet élève a une inscription confirmée ou des paiements : sa fiche ne peut pas être supprimée.',
+        409,
+        'STUDENT_HAS_HISTORY'
+      );
+    }
     const student = await this.repository.softDeleteStudent(studentId);
     if (!student) throw new StudentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
     return student;

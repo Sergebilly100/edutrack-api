@@ -25,6 +25,7 @@ const repository = {
   updateStudent: vi.fn(),
   classIsInOpenSchoolYear: vi.fn(),
   softDeleteStudent: vi.fn(),
+  hasConfirmedHistory: vi.fn(async () => false),
   findScheduleById: vi.fn(),
   findStudentsForAbsence: vi.fn(),
   upsertStudentAbsences: vi.fn(),

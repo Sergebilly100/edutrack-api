@@ -41,6 +41,8 @@ export type PaymentRow = {
 
 export type CashJournalRow = PaymentRow & {
   cancelled_by_name?: string | null;
+  /** Audit F-T7-27 : le paiement reste au journal même si l'élève a été supprimé. */
+  student_active?: boolean | null;
   cancelled_by_active?: boolean | null;
   student_matricule: string | null;
   student_name: string;
@@ -543,13 +545,14 @@ export class FinanceRepository {
              cu.name AS cancelled_by_name, cu.is_active AS cancelled_by_active,
              s.matricule AS student_matricule,
              format_person_name(s.first_name, s.last_name) AS student_name,
+             s.is_active AS student_active,
              c.id::text AS class_id,
              c.name AS class_name
       FROM payments p
-      INNER JOIN students s ON s.id = p.student_id AND s.is_active = true
+      INNER JOIN students s ON s.id = p.student_id
       INNER JOIN enrollments e
         ON e.student_id = s.id AND e.school_year_id = p.school_year_id AND e.status = 'confirmed'
-      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id AND c.is_active = true
+      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id
       LEFT JOIN users cu ON cu.id = p.cancelled_by_user_id
       ${this.cashJournalWhere(input, true)}
       ORDER BY p.payment_date DESC, p.created_at DESC, p.id DESC
@@ -565,13 +568,14 @@ export class FinanceRepository {
              cu.name AS cancelled_by_name, cu.is_active AS cancelled_by_active,
              s.matricule AS student_matricule,
              format_person_name(s.first_name, s.last_name) AS student_name,
+             s.is_active AS student_active,
              c.id::text AS class_id,
              c.name AS class_name
       FROM payments p
-      INNER JOIN students s ON s.id = p.student_id AND s.is_active = true
+      INNER JOIN students s ON s.id = p.student_id
       INNER JOIN enrollments e
         ON e.student_id = s.id AND e.school_year_id = p.school_year_id AND e.status = 'confirmed'
-      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id AND c.is_active = true
+      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id
       LEFT JOIN users cu ON cu.id = p.cancelled_by_user_id
       ${this.cashJournalWhere(input, true)}
       ORDER BY p.payment_date DESC, p.created_at DESC, p.id DESC
@@ -592,10 +596,10 @@ export class FinanceRepository {
         COALESCE(SUM(CASE WHEN p.status = 'confirmed' AND p.method = 'bank_transfer' THEN p.amount ELSE 0 END), 0) AS bank_transfer_total,
         COALESCE(SUM(CASE WHEN p.status = 'confirmed' THEN p.amount ELSE 0 END), 0) AS grand_total
       FROM payments p
-      INNER JOIN students s ON s.id = p.student_id AND s.is_active = true
+      INNER JOIN students s ON s.id = p.student_id
       INNER JOIN enrollments e
         ON e.student_id = s.id AND e.school_year_id = p.school_year_id AND e.status = 'confirmed'
-      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id AND c.is_active = true
+      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id
       ${this.cashJournalWhere(input, false)}
     `);
     return rows<CashJournalSummary>(result)[0] ?? {
@@ -629,9 +633,9 @@ export class FinanceRepository {
              l.id::text AS level_id, l.name AS level_name,
              sfs.status::text AS financial_status
       FROM payments p
-      INNER JOIN students s ON s.id = p.student_id AND s.is_active = true
+      INNER JOIN students s ON s.id = p.student_id
       INNER JOIN enrollments e ON e.student_id = s.id AND e.school_year_id = p.school_year_id AND e.status = 'confirmed'
-      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id AND c.is_active = true
+      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id
       INNER JOIN levels l ON l.id = c.level_id
       LEFT JOIN student_financial_status sfs
         ON sfs.student_id = p.student_id AND sfs.school_year_id = p.school_year_id
@@ -659,9 +663,9 @@ export class FinanceRepository {
     const result = await this.db.execute<{ total: string | number }>(sql`
       SELECT COUNT(*)::int AS total
       FROM payments p
-      INNER JOIN students s ON s.id = p.student_id AND s.is_active = true
+      INNER JOIN students s ON s.id = p.student_id
       INNER JOIN enrollments e ON e.student_id = s.id AND e.school_year_id = p.school_year_id AND e.status = 'confirmed'
-      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id AND c.is_active = true
+      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id
       INNER JOIN levels l ON l.id = c.level_id
       LEFT JOIN student_financial_status sfs
         ON sfs.student_id = p.student_id AND sfs.school_year_id = p.school_year_id
@@ -1116,10 +1120,10 @@ export class FinanceRepository {
              allocation.parent_alerts_amount AS enrollment_parent_alerts_amount,
              allocation.show_parent_alerts_on_receipt
       FROM payments p
-      INNER JOIN students s ON s.id = p.student_id AND s.is_active = true
+      INNER JOIN students s ON s.id = p.student_id
       INNER JOIN school_years sy ON sy.id = p.school_year_id
       INNER JOIN enrollments e ON e.student_id = p.student_id AND e.school_year_id = p.school_year_id AND e.status = 'confirmed'
-      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id AND c.is_active = true
+      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = p.school_year_id
       LEFT JOIN tuition_plans tp
         ON tp.level_id = c.level_id
        AND tp.school_year_id = p.school_year_id

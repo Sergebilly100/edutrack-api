@@ -90,6 +90,8 @@ const mapJournalEntry = (row: CashJournalRow) => ({
   ...mapPayment(row),
   studentMatricule: row.student_matricule,
   studentName: row.student_name,
+  // Audit F-T7-27 : un paiement reste au journal même si l'élève a été supprimé.
+  studentDeleted: row.student_active === false,
   classId: row.class_id,
   className: row.class_name,
   cancelledBy: row.status === 'cancelled'
@@ -511,7 +513,7 @@ export class FinanceService {
       sheet.addRow({
         date: sanitizeCell(entry.paymentDate),
         matricule: sanitizeCell(entry.studentMatricule),
-        student: sanitizeCell(entry.studentName),
+        student: sanitizeCell(entry.studentDeleted ? `${entry.studentName} (élève supprimé)` : entry.studentName),
         className: sanitizeCell(entry.className),
         amount: entry.amount,
         method: sanitizeCell(entry.method),

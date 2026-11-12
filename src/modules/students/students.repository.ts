@@ -901,12 +901,28 @@ export class StudentsRepository {
     });
   }
 
+  /**
+   * Audit F-T7-28 : un élève qui a une inscription confirmée ou un paiement
+   * confirmé a un historique scolaire et financier ; il ne se « supprime » pas.
+   */
+  async hasConfirmedHistory(studentId: string): Promise<boolean> {
+    const result = await this.db.execute(sql`
+      SELECT (
+        EXISTS (SELECT 1 FROM enrollments WHERE student_id = ${studentId}::uuid AND status = 'confirmed')
+        OR EXISTS (SELECT 1 FROM payments WHERE student_id = ${studentId}::uuid AND status = 'confirmed')
+      ) AS has_history
+    `);
+    return getRows<{ has_history: boolean }>(result)[0]?.has_history === true;
+  }
+
   async softDeleteStudent(studentId: string): Promise<StudentRecord | null> {
     const result = await this.db.execute(sql`
       UPDATE students s
       SET is_active = false
       WHERE s.id = ${studentId}
         AND s.is_active = true
+        AND NOT EXISTS (SELECT 1 FROM enrollments e WHERE e.student_id = s.id AND e.status = 'confirmed')
+        AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.student_id = s.id AND p.status = 'confirmed')
       RETURNING
         s.id,
         (SELECT class_id FROM students_with_class WHERE id = s.id) AS class_id,
