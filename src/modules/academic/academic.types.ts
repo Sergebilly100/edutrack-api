@@ -40,7 +40,7 @@ export const getSchoolYearConsistencyIssue = (
     input.endOfYearReviewStartDate !== undefined &&
     (!isValidIsoDate(input.endOfYearReviewStartDate) || input.endOfYearReviewStartDate >= input.endDate)
   ) {
-    return 'Le début de revue doit se situer avant la fin de l’année scolaire.';
+    return 'Le début de revue (arrêt des notes) doit se situer avant la fin de l’année scolaire.';
   }
 
   const expectedLabel = `${input.startDate.slice(5, 7)}/${input.startDate.slice(0, 4)} - ${input.endDate.slice(5, 7)}/${input.endDate.slice(0, 4)}`;

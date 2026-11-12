@@ -65,7 +65,7 @@ export const dateValidationProblem = (error: z.ZodError): { error: string; code:
   const issue = error.issues.find((item) => item.message.startsWith('Date de naissance')
     || item.message.startsWith('La date de naissance'));
   if (issue) return { error: issue.message, code: 'INVALID_BIRTH_DATE', statusCode: 400 };
-  const range = error.issues.find((item) => item.message.startsWith('La date de fin') || item.message.startsWith('Le début de revue'));
+  const range = error.issues.find((item) => item.message.startsWith('La date de fin') || item.message.startsWith('Le début de revue (arrêt des notes)'));
   if (range) return { error: range.message, code: 'INVALID_DATE_RANGE', statusCode: 400 };
   const civil = error.issues.find((item) => item.message.startsWith('Date invalide') || item.message.startsWith('Mois invalide') || item.message.startsWith('Semaine invalide'));
   if (civil) return { error: civil.message, code: 'INVALID_CIVIL_DATE', statusCode: 400 };

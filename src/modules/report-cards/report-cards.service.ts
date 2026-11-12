@@ -212,7 +212,7 @@ export class ReportCardsService {
     const reviewOpen = await this.repository.isBulletinGenerationAvailable(klass.schoolYearId, gradingPeriodId);
     if (!reviewOpen) {
       throw new ReportCardsModuleError(
-        'Les bulletins peuvent être générés dès le début de revue de cette période',
+        'Les bulletins peuvent être générés dès l\'arrêt des notes de cette période',
         409,
         'BULLETIN_REVIEW_NOT_OPEN'
       );

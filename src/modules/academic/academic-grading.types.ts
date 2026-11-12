@@ -99,7 +99,7 @@ export const createGradingPeriodBodySchema = z
     message: 'La date de fin doit être postérieure ou égale à la date de début.',
     path: ['startDate'],
   }).refine((input) => input.startDate <= input.reviewStartDate && input.reviewStartDate <= input.endDate, {
-    message: 'Le début de revue doit se situer entre le début et la fin de la période.', path: ['reviewStartDate'],
+    message: 'Le début de revue (arrêt des notes) doit se situer entre le début et la fin de la période.', path: ['reviewStartDate'],
   });
 
 export const updateGradingPeriodBodySchema = z

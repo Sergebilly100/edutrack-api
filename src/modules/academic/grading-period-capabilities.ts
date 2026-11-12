@@ -30,7 +30,7 @@ export const validatePeriodSequence = (periods: Array<PeriodDates & { orderIndex
   const ordered = [...periods].sort((a, b) => a.orderIndex - b.orderIndex);
   for (const [index, period] of ordered.entries()) {
     if (period.startDate > period.reviewStartDate || period.reviewStartDate > period.endDate) {
-      return 'Le début de revue doit se situer entre le début et la fin de la période';
+      return 'Le début de revue (arrêt des notes) doit se situer entre le début et la fin de la période';
     }
     const previous = ordered[index - 1];
     if (previous && (period.startDate <= previous.startDate || period.startDate > previous.reviewStartDate || period.reviewStartDate <= previous.reviewStartDate)) {
