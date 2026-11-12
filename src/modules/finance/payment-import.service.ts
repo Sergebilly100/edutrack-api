@@ -7,6 +7,7 @@ import {
 import { parseMappingWorkbook } from '../../shared/import-mapping/workbook.js';
 import { WorkbookLimitError } from '../../shared/import-mapping/workbook-limits.js';
 import { FinanceRepository, type FinanceDb } from './finance.repository.js';
+import { FinanceModuleError, FinanceService } from './finance.service.js';
 import { PaymentImportRepository } from './payment-import.repository.js';
 import { FinancialCacheRepository } from './financial-cache.repository.js';
 import { FinancialCacheService } from './financial-cache.service.js';
@@ -66,6 +67,61 @@ const assertProfileFields = (fields: MappingFieldDefinition[]): MappingFieldDefi
   return fields.map((field) => ({ ...field, isRequired: true }));
 };
 
+const normalizeReference = (reference: string): string => reference.trim().toLowerCase();
+
+const formatFcfa = (amount: number): string => `${Math.round(amount).toLocaleString('fr-FR')} FCFA`;
+
+/**
+ * Reste dû d'un élève, ou motif de refus quand aucun montant n'est attendu
+ * (pas de tarif pour son niveau, inscription non confirmée).
+ */
+const remainingDueOrReason = async (
+  finance: FinanceRepository,
+  studentId: string,
+  schoolYearId: string
+): Promise<{ remainingDue: number } | { reason: string }> => {
+  try {
+    const { remainingDue } = await new FinanceService(finance).getFinancialStatus(studentId, schoolYearId);
+    return { remainingDue };
+  } catch (error) {
+    if (error instanceof FinanceModuleError && error.code === 'TUITION_PLAN_REQUIRED') {
+      return { reason: 'aucun tarif de scolarité pour le niveau de l’élève' };
+    }
+    if (error instanceof FinanceModuleError && error.code === 'CONFIRMED_ENROLLMENT_REQUIRED') {
+      return { reason: 'inscription confirmée requise' };
+    }
+    throw error;
+  }
+};
+
+/**
+ * Audit F-T7-17 / F-T7-18 : une ligne d'import est refusée si sa référence
+ * existe déjà (paiement confirmé) ou se répète dans le fichier, ou si son
+ * montant - cumulé avec les lignes précédentes du même élève - dépasse le
+ * reste dû. `pendingByStudent` porte les montants déjà retenus dans le fichier.
+ */
+const importRowRefusal = async (input: {
+  finance: FinanceRepository;
+  schoolYearId: string;
+  studentId: string;
+  amount: number;
+  reference: string;
+  seenReferences: Set<string>;
+  pendingByStudent: Map<string, number>;
+}): Promise<string | null> => {
+  const reference = normalizeReference(input.reference);
+  if (input.seenReferences.has(reference)) return `référence en double dans le fichier : ${input.reference}`;
+  if (await input.finance.hasConfirmedPaymentReference(input.reference)) {
+    return `référence déjà importée : ${input.reference}`;
+  }
+  const due = await remainingDueOrReason(input.finance, input.studentId, input.schoolYearId);
+  if ('reason' in due) return due.reason;
+  const available = Math.round((due.remainingDue - (input.pendingByStudent.get(input.studentId) ?? 0)) * 100) / 100;
+  if (available <= 0) return 'scolarité déjà soldée';
+  if (input.amount > available) return `montant supérieur au reste à payer (${formatFcfa(available)})`;
+  return null;
+};
+
 export class PaymentImportService {
   constructor(private readonly repository: PaymentImportRepository) {}
 
@@ -123,6 +179,9 @@ export class PaymentImportService {
       amount: number; paymentDate: string; reference: string; method: PaymentMethod;
     }> = [];
     const errors: Array<{ rowNumber: number; reason: string }> = [];
+    const finance = new FinanceRepository(this.repository.db as FinanceDb);
+    const seenReferences = new Set<string>();
+    const pendingByStudent = new Map<string, number>();
 
     for (const row of workbook.rows) {
       const valueFor = (target: PaymentTarget) => row.values[fieldByTarget.get(target)!.sourceColumnLabel];
@@ -147,6 +206,16 @@ export class PaymentImportService {
         errors.push({ rowNumber: row.rowNumber, reason: reasons.join(' ; ') });
         continue;
       }
+      const refusal = await importRowRefusal({
+        finance, schoolYearId: activeYear.id, studentId: student.id, amount, reference,
+        seenReferences, pendingByStudent,
+      });
+      if (refusal) {
+        errors.push({ rowNumber: row.rowNumber, reason: refusal });
+        continue;
+      }
+      seenReferences.add(normalizeReference(reference));
+      pendingByStudent.set(student.id, (pendingByStudent.get(student.id) ?? 0) + amount);
       validRows.push({
         rowNumber: row.rowNumber,
         studentId: student.id,
@@ -164,12 +233,29 @@ export class PaymentImportService {
 
   async confirm(fileBuffer: Buffer, actorUserId: string) {
     const preview = await this.preview(fileBuffer);
-    const touchedStudents = new Set<string>();
+    const errors = [...preview.errors];
+    let createdCount = 0;
     await this.repository.db.transaction(async (tx) => {
       const finance = new FinanceRepository(tx as FinanceDb);
+      const touchedStudents = new Set<string>();
+      // Les paiements insérés sont visibles dans la transaction : le reste dû et
+      // les références déjà utilisées sont relus en base à chaque ligne.
       for (const row of preview.validRows) {
         if (!(await finance.hasConfirmedEnrollment(row.studentId, preview.schoolYearId))) {
           throw new PaymentImportError('Inscription confirmée requise pour chaque paiement', 409, 'CONFIRMED_ENROLLMENT_REQUIRED');
+        }
+        // Audit F-T7-18 : même verrou que la caisse, puis nouveau contrôle - la
+        // prévisualisation a pu être faite avant un autre encaissement ou import.
+        if (!touchedStudents.has(row.studentId)) {
+          await finance.lockStudentYearPayments(row.studentId, preview.schoolYearId);
+        }
+        const refusal = await importRowRefusal({
+          finance, schoolYearId: preview.schoolYearId, studentId: row.studentId, amount: row.amount,
+          reference: row.reference, seenReferences: new Set(), pendingByStudent: new Map(),
+        });
+        if (refusal) {
+          errors.push({ rowNumber: row.rowNumber, reason: refusal });
+          continue;
         }
         await finance.insertPayment({
           studentId: row.studentId,
@@ -183,6 +269,7 @@ export class PaymentImportService {
           paymentDate: row.paymentDate,
         });
         touchedStudents.add(row.studentId);
+        createdCount += 1;
       }
       // Recalcul ciblé du cache financier pour chaque élève importé.
       const cache = new FinancialCacheService(new FinancialCacheRepository(tx as FinanceDb));
@@ -190,7 +277,8 @@ export class PaymentImportService {
         await cache.recalcStudent(studentId, preview.schoolYearId);
       }
     });
-    return { createdCount: preview.validRows.length, errors: preview.errors, totalRows: preview.totalRows };
+    errors.sort((left, right) => left.rowNumber - right.rowNumber);
+    return { createdCount, errors, totalRows: preview.totalRows };
   }
 
   private async parse(fileBuffer: Buffer) {

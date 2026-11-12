@@ -689,6 +689,70 @@ export class FinanceRepository {
     return rows<PaymentRow>(result)[0] ?? null;
   }
 
+  /** Part « alertes parents » d'un paiement d'inscription mixte (Q-T7d-3), sinon null. */
+  async findParentAlertsAmountForPayment(paymentId: string): Promise<number | null> {
+    const result = await this.db.execute<{ parent_alerts_amount: string }>(sql`
+      SELECT parent_alerts_amount::text
+      FROM enrollment_payment_allocations
+      WHERE payment_id = ${paymentId}::uuid AND parent_alerts_amount > 0
+      LIMIT 1
+    `);
+    const row = rows<{ parent_alerts_amount: string }>(result)[0];
+    return row ? Number(row.parent_alerts_amount) : null;
+  }
+
+  /**
+   * Audit F-T7-20 : élèves du niveau qui auraient payé plus que leur dû si le
+   * tarif annuel devenait `newTotalAmount` (ajustement individuel actif pris en compte).
+   */
+  async listOverpaidStudentsForPlanTotal(input: {
+    levelId: string; schoolYearId: string; newTotalAmount: number;
+  }): Promise<Array<{ student_id: string; student_name: string; total_paid: number; total_due: number }>> {
+    const result = await this.db.execute<{ student_id: string; student_name: string; total_paid: string; total_due: string }>(sql`
+      SELECT s.id::text AS student_id,
+             format_person_name(s.first_name, s.last_name) AS student_name,
+             paid.total_paid::text AS total_paid,
+             GREATEST(COALESCE(sto.override_total_amount, ${input.newTotalAmount} - COALESCE(sto.discount_amount, 0)), 0)::text AS total_due
+      FROM enrollments e
+      INNER JOIN students s ON s.id = e.student_id
+      INNER JOIN classes c ON c.id = e.class_id
+        AND c.school_year_id = ${input.schoolYearId}::uuid
+        AND c.level_id = ${input.levelId}::uuid
+      LEFT JOIN student_tuition_overrides sto
+        ON sto.student_id = s.id AND sto.school_year_id = ${input.schoolYearId}::uuid AND sto.status = 'active'
+      INNER JOIN LATERAL (
+        SELECT COALESCE(SUM(p.amount), 0) AS total_paid
+        FROM payments p
+        WHERE p.student_id = s.id AND p.school_year_id = ${input.schoolYearId}::uuid AND p.status = 'confirmed'
+      ) paid ON true
+      WHERE e.school_year_id = ${input.schoolYearId}::uuid
+        AND e.status = 'confirmed'
+        AND paid.total_paid > GREATEST(COALESCE(sto.override_total_amount, ${input.newTotalAmount} - COALESCE(sto.discount_amount, 0)), 0)
+      ORDER BY student_name
+    `);
+    return rows<{ student_id: string; student_name: string; total_paid: string; total_due: string }>(result).map((row) => ({
+      student_id: row.student_id,
+      student_name: row.student_name,
+      total_paid: Number(row.total_paid),
+      total_due: Number(row.total_due),
+    }));
+  }
+
+  /**
+   * Audit F-T7-17 : une référence de transaction (Mobile Money, virement,
+   * caisse externe) ne peut correspondre qu'à un seul paiement confirmé.
+   */
+  async hasConfirmedPaymentReference(reference: string): Promise<boolean> {
+    const result = await this.db.execute<{ exists: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1 FROM payments
+        WHERE status = 'confirmed'
+          AND lower(btrim(provider_reference)) = lower(btrim(${reference}))
+      ) AS exists
+    `);
+    return rows<{ exists: boolean }>(result)[0]?.exists === true;
+  }
+
   /** Verrou transactionnel (relâché au COMMIT/ROLLBACK) sur les encaissements d'un élève pour une année. */
   async lockStudentYearPayments(studentId: string, schoolYearId: string): Promise<void> {
     await this.db.execute(sql`

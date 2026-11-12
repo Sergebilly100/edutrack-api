@@ -35,9 +35,14 @@ import type {
   UpsertTuitionPlanInput,
 } from './finance.types.js';
 
+/** Élèves qui auraient un trop-perçu avec le tarif demandé (audit F-T7-20). */
+export type TuitionPlanOverpaymentContext = {
+  students: Array<{ studentId: string; studentName: string; totalPaid: number; totalDue: number }>;
+};
+
 export class FinanceModuleError extends Error {
   constructor(message: string, public readonly statusCode: number, public readonly code: string,
-    public readonly context?: TuitionPlanRequiredContext) {
+    public readonly context?: TuitionPlanRequiredContext | TuitionPlanOverpaymentContext) {
     super(message);
     this.name = 'FinanceModuleError';
   }
@@ -575,6 +580,9 @@ export class FinanceService {
           'PAYMENT_CONFIRMATION_BLOCKED'
         );
       }
+      // Audit F-T7-21 : même verrou que la caisse et l'import, sinon un
+      // encaissement simultané pour le même élève lirait le même reste dû.
+      await repository.lockStudentYearPayments(enrollment.student_id, enrollment.school_year_id);
       const due = await this.amountDueWith(repository, enrollment.student_id, enrollment.school_year_id, true);
       const alreadyPaid = await repository.getConfirmedPaid(enrollment.student_id, enrollment.school_year_id);
       const remainingDue = Math.max(0, Math.round((due.totalDue - alreadyPaid) * 100) / 100);
@@ -685,9 +693,13 @@ export class FinanceService {
       await new FinancialCacheService(
         new FinancialCacheRepository(tx as FinanceDb)
       ).recalcStudent(payment.student_id, payment.school_year_id);
+      // Q-T7d-3 : seule la part scolarité est annulée ; l'abonnement aux alertes
+      // parents réglé avec ce versement reste actif et l'écran le signale.
+      const parentAlertsAmount = await repository.findParentAlertsAmountForPayment(id);
       return {
         payment: mapPayment(payment),
         financialStatus,
+        parentAlertsSubscriptionKept: parentAlertsAmount !== null ? { amount: parentAlertsAmount } : null,
       };
     });
   }
@@ -713,6 +725,15 @@ export class FinanceService {
         const adjustedTuitionAmount = input.overrideTotalAmount ?? Math.max(
           0, context.planTotalAmount - (input.discountAmount ?? 0)
         );
+        // Audit F-T7-19 : même garde que le remplacement et le retrait.
+        const confirmedPaid = await repository.getConfirmedPaid(input.studentId, input.schoolYearId);
+        if (confirmedPaid > adjustedTuitionAmount) {
+          throw new FinanceModuleError(
+            'Cet ajustement créerait un trop-perçu. Traitez d’abord le remboursement, l’avoir ou la réaffectation comptable.',
+            409,
+            'TUITION_OVERRIDE_OVERPAYMENT'
+          );
+        }
         const currentSchedule = await repository.getStudentTuitionScheduleAgreement(input.studentId, input.schoolYearId);
         if (currentSchedule && !isValidCumulativeSchedule(currentSchedule.scheduleSteps, adjustedTuitionAmount)) {
           throw new FinanceModuleError(
@@ -984,6 +1005,27 @@ export class FinanceService {
     try {
       return await this.repository.db.transaction(async (tx) => {
         const repository = new FinanceRepository(tx as FinanceDb);
+        // Audit F-T7-20 / Q-T7d-1 : un tarif inférieur à ce qu'un élève a déjà
+        // payé créerait un trop-perçu silencieux. Refus, avec la liste des élèves.
+        const overpaid = await repository.listOverpaidStudentsForPlanTotal({
+          levelId, schoolYearId: input.schoolYearId, newTotalAmount: input.totalAmount,
+        });
+        if (overpaid.length > 0) {
+          throw new FinanceModuleError(
+            `Ce tarif créerait un trop-perçu pour ${overpaid.length} élève(s) ayant déjà payé davantage. `
+              + 'Traitez d’abord le remboursement ou appliquez une remise individuelle.',
+            409,
+            'TUITION_PLAN_OVERPAYMENT',
+            {
+              students: overpaid.map((student) => ({
+                studentId: student.student_id,
+                studentName: student.student_name,
+                totalPaid: student.total_paid,
+                totalDue: student.total_due,
+              })),
+            }
+          );
+        }
         const tuitionPlan = await repository.upsertTuitionPlan(levelId, input);
         // Le détail financier calcule la situation en temps réel, tandis que
         // les listes et indicateurs s'appuient sur ce cache. Le recalcul est

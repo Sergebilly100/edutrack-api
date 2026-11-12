@@ -36,7 +36,14 @@ const createImportContext = async () => {
     INSERT INTO ${tenantTable('enrollments')} (student_id, class_id, school_year_id, type, status)
     VALUES ($1::uuid, $2::uuid, $3::uuid, 'new_registration', 'confirmed')
   `, [students[0]!.id, classes[0]!.id, years[0]!.id]);
-  return { headers: await getAuthHeaders('director'), schoolYearId: years[0]!.id, studentId: students[0]!.id, matricule };
+  const headers = await getAuthHeaders('director');
+  // Un import n'encaisse que ce qui est attendu (audit F-T7-18) : tarif de 100 000.
+  const plan = await request().put(`/api/v1/tuition-plans/levels/${levels[0]!.id}`).set(headers).send({
+    totalAmount: 100_000, schoolYearId: years[0]!.id, currency: 'FCFA',
+    scheduleSteps: [{ dueDate: '2090-12-01', cumulativeAmountExpected: 60_000 }],
+  });
+  expect(plan.status).toBe(200);
+  return { headers, schoolYearId: years[0]!.id, studentId: students[0]!.id, matricule };
 };
 
 const mappingBody = {
