@@ -170,6 +170,48 @@ const lastDayOfMonth = (month: string): string => {
   return new Date(Date.UTC(year, monthNumber, 0)).toISOString().slice(0, 10);
 };
 
+/** Conflit d'écriture détecté dans une transaction d'abonnement (traduit en 409 par le service). */
+export class SubscriptionWriteConflict extends Error {
+  constructor(public readonly code: 'SUBSCRIPTION_ALREADY_RENEWED' | 'SUBSCRIPTION_ALREADY_ACTIVE', message: string) {
+    super(message);
+    this.name = 'SubscriptionWriteConflict';
+  }
+}
+
+type SubscriptionTx = { execute: TenantDb['execute'] };
+
+/** Audit F-T7-22 : sérialise les écritures d'abonnement d'un même parent. */
+const lockParentSubscriptions = async (tx: SubscriptionTx, parentId: string): Promise<void> => {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`parent-subscriptions:${parentId}`}::text, 0))`);
+};
+
+/**
+ * Audit F-T7-24 / Q-T7e-1 : un parent ne peut pas payer deux fois la même
+ * période pour un même élève (le renouvellement est fait pour prolonger).
+ */
+const assertNoOverlappingSubscription = async (
+  tx: SubscriptionTx,
+  input: { parentId: string; studentIds: string[]; startsAt: string; endsAt: string }
+): Promise<void> => {
+  if (input.studentIds.length === 0) return;
+  const result = await tx.execute<{ student_id: string }>(sql`
+    SELECT student_id::text
+    FROM parent_subscriptions
+    WHERE parent_id = ${input.parentId}::uuid
+      AND student_id IN (${sql.join(input.studentIds.map((id) => sql`${id}::uuid`), sql`, `)})
+      AND status = 'active'
+      AND starts_at <= ${input.endsAt}::date
+      AND ends_at >= ${input.startsAt}::date
+    LIMIT 1
+  `);
+  if (result.rows.length > 0) {
+    throw new SubscriptionWriteConflict(
+      'SUBSCRIPTION_ALREADY_ACTIVE',
+      'Ce parent a déjà un abonnement en cours pour cet élève sur cette période : utilisez « Renouveler » à son échéance.'
+    );
+  }
+};
+
 export class SubscriptionsRepository {
   constructor(private readonly tenantDb: TenantDb) {}
 
@@ -1741,7 +1783,7 @@ export class SubscriptionsRepository {
       ),
       logged AS (
         INSERT INTO parent_subscription_events (subscription_id, action, metadata)
-        SELECT id, 'expired', jsonb_build_object('expiredAt', ${businessToday})
+        SELECT id, 'expired', jsonb_build_object('expiredAt', ${businessToday}::text)
         FROM updated
         RETURNING subscription_id
       )
@@ -1836,6 +1878,10 @@ export class SubscriptionsRepository {
       `);
       const parentId = parentResult.rows[0]!.id;
       const parentCreated = parentResult.rows[0]!.created;
+      await lockParentSubscriptions(tx, parentId);
+      await assertNoOverlappingSubscription(tx, {
+        parentId, studentIds: params.studentIds, startsAt: params.startsAt, endsAt: params.endsAt,
+      });
 
       const subscriptionIds: string[] = [];
       for (const studentId of params.studentIds) {
@@ -1880,9 +1926,9 @@ export class SubscriptionsRepository {
           INSERT INTO parent_subscription_events (subscription_id, action, actor_user_id, metadata)
           VALUES
             (${subscriptionId}::uuid, 'created', ${params.createdBy}::uuid,
-              jsonb_build_object('studentId', ${studentId})),
+              jsonb_build_object('studentId', ${studentId}::text)),
             (${subscriptionId}::uuid, 'activated', ${params.createdBy}::uuid,
-              jsonb_build_object('startsAt', ${params.startsAt}, 'endsAt', ${params.endsAt}, 'paidNow', ${params.paidNow}))
+              jsonb_build_object('startsAt', ${params.startsAt}::text, 'endsAt', ${params.endsAt}::text, 'paidNow', ${params.paidNow}::boolean))
         `);
       }
 
@@ -1907,6 +1953,23 @@ export class SubscriptionsRepository {
     paymentMethod: string;
   }): Promise<{ subscriptionId: string; subscriptionIds: string[] }> {
     return this.tenantDb.transaction(async (tx) => {
+      // Audit F-T7-22 : un double clic ou un rejeu ne renouvelle (et n'encaisse)
+      // qu'une fois. L'éligibilité est relue sous le verrou du parent.
+      await lockParentSubscriptions(tx, params.parentId);
+      if (params.renewedFromSubscriptionId) {
+        const already = await tx.execute<{ id: string }>(sql`
+          SELECT id::text FROM parent_subscriptions
+          WHERE parent_id = ${params.parentId}::uuid
+            AND renewed_from_subscription_id = ${params.renewedFromSubscriptionId}::uuid
+          LIMIT 1
+        `);
+        if (already.rows.length > 0) {
+          throw new SubscriptionWriteConflict('SUBSCRIPTION_ALREADY_RENEWED', 'Cet abonnement a déjà été renouvelé.');
+        }
+      }
+      await assertNoOverlappingSubscription(tx, {
+        parentId: params.parentId, studentIds: params.studentIds, startsAt: params.startsAt, endsAt: params.endsAt,
+      });
       const subscriptionIds: string[] = [];
       for (const studentId of params.studentIds) {
         const studentAmount = params.unitPriceFcfa * params.durationMonths;
@@ -1949,9 +2012,9 @@ export class SubscriptionsRepository {
         await tx.execute(sql`
           INSERT INTO parent_subscription_events (subscription_id, action, actor_user_id, metadata)
           VALUES (${subscriptionId}::uuid, 'renewed', ${params.createdBy}::uuid,
-            jsonb_build_object('previousSubscriptionId', ${params.renewedFromSubscriptionId ?? null},
-              'studentId', ${studentId}, 'startsAt', ${params.startsAt}, 'endsAt', ${params.endsAt},
-              'paidNow', ${params.paidNow}))
+            jsonb_build_object('previousSubscriptionId', ${params.renewedFromSubscriptionId ?? null}::text,
+              'studentId', ${studentId}::text, 'startsAt', ${params.startsAt}::text, 'endsAt', ${params.endsAt}::text,
+              'paidNow', ${params.paidNow}::boolean))
         `);
         subscriptionIds.push(subscriptionId);
       }

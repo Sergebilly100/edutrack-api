@@ -178,7 +178,9 @@ describe('subscriptions integration (real db)', () => {
     );
   });
 
-  it('POST /api/v1/subscriptions/parents (phone déjà existant) → ajoute l’abonnement', async () => {
+  // Audit F-T7-24 / Q-T7e-1 : un parent déjà abonné pour un élève ne paie pas
+  // une seconde fois la même période ; il renouvelle à l'échéance.
+  it('POST /api/v1/subscriptions/parents (phone déjà existant, même élève) → 409 sans second abonnement', async () => {
     const headers = await getAuthHeaders('director');
     const response = await request()
       .post('/api/v1/subscriptions/parents')
@@ -192,15 +194,14 @@ describe('subscriptions integration (real db)', () => {
         paid_now: true,
       });
 
-    expect(response.status, JSON.stringify(response.body)).toBe(201);
-    expect(response.body.parent?.id).toBe(createdParentId);
-    expect(response.body.credentials).toBeNull();
+    expect(response.status, JSON.stringify(response.body)).toBe(409);
+    expect(response.body.code).toBe('SUBSCRIPTION_ALREADY_ACTIVE');
 
     const [{ count }] = await queryTenant<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM ${tenantTable('parent_subscriptions')} WHERE parent_id = $1::uuid`,
       [createdParentId]
     );
-    expect(count).toBe(2);
+    expect(count).toBe(studentIds.length);
   });
 
   it('GET /api/v1/subscriptions/parents/:id retourne le dossier (abos + élèves + paiements)', async () => {
@@ -223,6 +224,13 @@ describe('subscriptions integration (real db)', () => {
 
   it('POST /api/v1/subscriptions/parents/:id/renew crée une nouvelle souscription', async () => {
     const headers = await getAuthHeaders('director');
+    // Le renouvellement n'est possible qu'après l'échéance : l'abonnement a expiré hier.
+    await queryTenant(
+      `UPDATE ${tenantTable('parent_subscriptions')}
+       SET starts_at = CURRENT_DATE - 40, ends_at = CURRENT_DATE - 1
+       WHERE parent_id = $1::uuid`,
+      [createdParentId]
+    );
     const previous = await queryTenant<{ ends_at: string }>(
       `
         SELECT ends_at::text
@@ -243,7 +251,7 @@ describe('subscriptions integration (real db)', () => {
         paid_now: true,
       });
 
-    expect(response.status).toBe(201);
+    expect(response.status, JSON.stringify(response.body)).toBe(201);
     expect(response.body.id).toBeTruthy();
 
     const startsAt = response.body.starts_at as string;

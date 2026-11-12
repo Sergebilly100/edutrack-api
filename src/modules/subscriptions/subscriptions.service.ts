@@ -845,9 +845,9 @@ export class SubscriptionsService {
       INSERT INTO parent_subscription_events (subscription_id, action, actor_user_id, metadata)
       VALUES
         (${subscriptionId}::uuid, 'created', ${input.actorUserId}::uuid,
-          jsonb_build_object('studentId', ${requirement.studentId}, 'parentId', ${parentId})),
+          jsonb_build_object('studentId', ${requirement.studentId}::text, 'parentId', ${parentId}::text)),
         (${subscriptionId}::uuid, 'activated', ${input.actorUserId}::uuid,
-          jsonb_build_object('startsAt', ${startsAt}, 'endsAt', ${endsAt}, 'amountFcfa', ${requirement.amountFcfa}))
+          jsonb_build_object('startsAt', ${startsAt}::text, 'endsAt', ${endsAt}::text, 'amountFcfa', ${requirement.amountFcfa}::int))
     `);
     return {
       subscriptionId,

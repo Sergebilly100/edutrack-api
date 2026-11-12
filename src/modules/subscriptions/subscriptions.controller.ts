@@ -16,7 +16,7 @@ import {
   ParentAccountsModuleError,
   ParentAccountsService,
 } from '../parents/parent-accounts.service.js';
-import { SubscriptionsRepository } from './subscriptions.repository.js';
+import { SubscriptionsRepository, SubscriptionWriteConflict } from './subscriptions.repository.js';
 import { SubscriptionsModuleError, SubscriptionsService } from './subscriptions.service.js';
 import {
   cancelSubscriptionBodySchema,
@@ -55,6 +55,14 @@ const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknow
       error: error.message,
       code: error.code,
       statusCode: error.statusCode,
+    });
+  }
+  // Audit F-T7-22 / F-T7-24 : renouvellement déjà fait, période déjà couverte.
+  if (error instanceof SubscriptionWriteConflict) {
+    return reply.code(409).send({
+      error: error.message,
+      code: error.code,
+      statusCode: 409,
     });
   }
   if (error instanceof ParentAccountsModuleError) {
