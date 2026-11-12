@@ -531,6 +531,68 @@ export class PermissionsService {
     return { updated: true };
   }
 
+  /**
+   * Audit F-T7-25 / Q-T7a-1 : la gestion des postes peut être déléguée, mais un
+   * délégué ne crée jamais plus puissant que lui. Pour tout acteur autre que le
+   * directeur (ou le super-administrateur) :
+   * - il n'accorde que des permissions qu'il détient lui-même ;
+   * - il ne modifie, ne supprime ni ne s'attribue son propre poste ;
+   * - il n'agit pas sur un poste ou un compte qui détient un droit qu'il n'a pas,
+   *   ni sur son propre compte (il change son mot de passe par son profil).
+   */
+  async assertDelegationAllowed(
+    actor: Pick<ClaimsCoreFields, 'sub' | 'role' | 'schemaName'>,
+    target: {
+      permissions?: readonly PermissionKey[];
+      positionId?: string;
+      /** Modification ou suppression du poste (interdites sur son propre poste). */
+      editsPosition?: boolean;
+      userId?: string;
+      assigneeUserId?: string;
+    }
+  ): Promise<void> {
+    if (actor.role === 'director' || actor.role === 'super_admin') return;
+    const owned = new Set(await resolveEffectivePermissions(this.repository, actor));
+    const assertOwned = (permissions: readonly PermissionKey[]) => {
+      const missing = permissions.filter((permission) => !owned.has(permission));
+      if (missing.length > 0) {
+        throw new PermissionsModuleError(
+          'Vous ne pouvez pas accorder ou gérer des droits que vous ne détenez pas vous-même.',
+          403,
+          'DELEGATION_EXCEEDS_OWN_PERMISSIONS'
+        );
+      }
+    };
+    const forbidSelf = () => {
+      throw new PermissionsModuleError(
+        'Seul le directeur peut modifier vos propres droits ou votre compte par cette action.',
+        403,
+        'DELEGATION_SELF_FORBIDDEN'
+      );
+    };
+
+    if (target.permissions) assertOwned(target.permissions);
+    if (target.assigneeUserId === actor.sub) forbidSelf();
+    if (target.positionId) {
+      const position = await this.repository.findPositionById(target.positionId);
+      if (position) {
+        if (target.editsPosition && await this.repository.isUserAssignedToPosition(actor.sub, target.positionId)) forbidSelf();
+        assertOwned(position.permissions as PermissionKey[]);
+      }
+    }
+    if (target.userId) {
+      if (target.userId === actor.sub) forbidSelf();
+      const user = await this.repository.findAdministrativeUserById(target.userId);
+      if (user) {
+        assertOwned(await resolveEffectivePermissions(this.repository, {
+          sub: target.userId,
+          role: user.role === 'secretary' ? 'staff' : user.role as ClaimsCoreFields['role'],
+          schemaName: actor.schemaName,
+        }));
+      }
+    }
+  }
+
   async getEffectivePermissions(
     claims: Pick<ClaimsCoreFields, 'sub' | 'role' | 'schemaName'>
   ) {

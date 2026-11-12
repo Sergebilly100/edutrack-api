@@ -338,6 +338,17 @@ export class PermissionsRepository {
     return getRows(result).length > 0;
   }
 
+  /** Audit F-T7-25 : le compte est-il titulaire de ce poste ? */
+  async isUserAssignedToPosition(userId: string, positionId: string): Promise<boolean> {
+    const result = await this.db.execute<{ assigned: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1 FROM position_assignments
+        WHERE user_id = ${userId}::uuid AND position_id = ${positionId}::uuid
+      ) AS assigned
+    `);
+    return getRows(result)[0]?.assigned === true;
+  }
+
   async listAssignedPermissions(userId: string): Promise<PermissionKey[]> {
     const result = await this.db.execute<{ permission: string }>(sql`
       SELECT DISTINCT jsonb_array_elements_text(ap.permissions) AS permission
@@ -411,8 +422,10 @@ export class PermissionsRepository {
     phone: string | null;
   }> {
     const result = await this.db.execute<AssignableUserRow>(sql`
-      INSERT INTO users (role, name, phone, email, password_hash, is_active)
-      VALUES ('staff', ${input.name}, ${input.phone}, ${input.email}, ${input.passwordHash}, true)
+      -- Audit F-T7-26 : le mot de passe est fixé par un tiers, l'agent le change
+      -- à sa première connexion.
+      INSERT INTO users (role, name, phone, email, password_hash, is_active, must_change_password)
+      VALUES ('staff', ${input.name}, ${input.phone}, ${input.email}, ${input.passwordHash}, true, true)
       RETURNING id, name, role, email, phone, created_at
     `);
 
@@ -466,6 +479,7 @@ export class PermissionsRepository {
         email = ${input.email},
         phone = ${input.phone},
         password_hash = ${input.passwordHash},
+        must_change_password = true,
         is_active = true
       FROM candidate
       WHERE u.id = candidate.id
@@ -579,7 +593,8 @@ export class PermissionsRepository {
   ): Promise<boolean> {
     const result = await this.db.execute<{ id: string }>(sql`
       UPDATE users
-      SET password_hash = ${passwordHash}
+      SET password_hash = ${passwordHash},
+          must_change_password = true
       WHERE id = ${userId}
         AND role::text IN ('secretary', 'staff')
         AND is_active = true

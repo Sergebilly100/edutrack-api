@@ -100,8 +100,16 @@ describe('F01–F07/F30/F34/F35 — parcours école avec persistance', () => {
       .send({ name: 'Agent QA', email: 'agent.qa@example.test', password: 'AgentQa!2026' });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     const userId = created.body.user.id as string;
-    const login = await request().post('/api/v1/auth/login/teacher').set('x-tenant-schema', TEST_SCHEMA_NAME)
+    const firstLogin = await request().post('/api/v1/auth/login/teacher').set('x-tenant-schema', TEST_SCHEMA_NAME)
       .send({ identifier: 'agent.qa@example.test', password: 'AgentQa!2026' });
+    expect(firstLogin.status).toBe(200);
+    // Audit F-T7-26 : le mot de passe fixé par le directeur doit être changé d'abord.
+    const firstSession = { authorization: `Bearer ${firstLogin.body.accessToken}`, 'x-tenant-schema': TEST_SCHEMA_NAME };
+    expect((await request().get('/api/v1/permissions/me').set(firstSession)).body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+    expect((await request().post('/api/v1/auth/change-password').set(firstSession)
+      .send({ currentPassword: 'AgentQa!2026', newPassword: 'AgentQaPerso!2026' })).status).toBe(200);
+    const login = await request().post('/api/v1/auth/login/teacher').set('x-tenant-schema', TEST_SCHEMA_NAME)
+      .send({ identifier: 'agent.qa@example.test', password: 'AgentQaPerso!2026' });
     expect(login.status).toBe(200);
     const agent = { authorization: `Bearer ${login.body.accessToken}`, 'x-tenant-schema': TEST_SCHEMA_NAME };
     expect((await request().get('/api/v1/rooms').set(agent)).status).toBe(403);
@@ -119,7 +127,7 @@ describe('F01–F07/F30/F34/F35 — parcours école avec persistance', () => {
     expect((await request().delete(`/api/v1/permissions/positions/${positionId}`).set(director)).status).toBe(200);
     expect((await request().delete(`/api/v1/permissions/users/${userId}`).set(director)).status).toBe(200);
     const relogin = await request().post('/api/v1/auth/login/teacher').set('x-tenant-schema', TEST_SCHEMA_NAME)
-      .send({ identifier: 'agent.qa@example.test', password: 'AgentQa!2026' });
+      .send({ identifier: 'agent.qa@example.test', password: 'AgentQaPerso!2026' });
     expect(relogin.status).toBe(401);
   });
 

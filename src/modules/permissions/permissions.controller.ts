@@ -202,7 +202,9 @@ export default async function permissionsController(app: FastifyInstance): Promi
         const body = updateAdministrativeUserBodySchema.parse(request.body ?? {});
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-          return buildPermissionsService(tenantDb).updateAdministrativeUser(params.id, {
+          const service = buildPermissionsService(tenantDb);
+          await service.assertDelegationAllowed(claims, { userId: params.id });
+          return service.updateAdministrativeUser(params.id, {
             ...(body.name !== undefined ? { name: body.name } : {}),
             ...(body.email !== undefined ? { email: body.email } : {}),
             ...(body.phone !== undefined ? { phone: body.phone } : {}),
@@ -225,7 +227,9 @@ export default async function permissionsController(app: FastifyInstance): Promi
         const params = administrativeUserIdParamsSchema.parse(request.params ?? {});
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-          return buildPermissionsService(tenantDb).deleteAdministrativeUser(params.id);
+          const service = buildPermissionsService(tenantDb);
+          await service.assertDelegationAllowed(claims, { userId: params.id });
+          return service.deleteAdministrativeUser(params.id);
         });
 
         return reply.send(result);
@@ -245,7 +249,9 @@ export default async function permissionsController(app: FastifyInstance): Promi
         const body = resetAdministrativeUserPasswordBodySchema.parse(request.body ?? {});
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-          return buildPermissionsService(tenantDb).resetAdministrativeUserPassword(params.id, {
+          const service = buildPermissionsService(tenantDb);
+          await service.assertDelegationAllowed(claims, { userId: params.id });
+          return service.resetAdministrativeUserPassword(params.id, {
             newPassword: body.newPassword,
             schemaName: claims.schemaName,
           });
@@ -285,7 +291,9 @@ export default async function permissionsController(app: FastifyInstance): Promi
         const body = createPositionBodySchema.parse(request.body ?? {});
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-          return buildPermissionsService(tenantDb).createPosition({
+          const service = buildPermissionsService(tenantDb);
+          await service.assertDelegationAllowed(claims, { permissions: body.permissions });
+          return service.createPosition({
             name: body.name,
             permissions: body.permissions,
             createdBy: claims.sub,
@@ -310,7 +318,13 @@ export default async function permissionsController(app: FastifyInstance): Promi
         const body = updatePositionBodySchema.parse(request.body ?? {});
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-          return buildPermissionsService(tenantDb).updatePosition(params.id, {
+          const service = buildPermissionsService(tenantDb);
+          await service.assertDelegationAllowed(claims, {
+            positionId: params.id,
+            editsPosition: true,
+            ...(body.permissions !== undefined ? { permissions: body.permissions } : {}),
+          });
+          return service.updatePosition(params.id, {
             ...(body.name !== undefined ? { name: body.name } : {}),
             ...(body.permissions !== undefined ? { permissions: body.permissions } : {}),
             schemaName: claims.schemaName,
@@ -333,7 +347,9 @@ export default async function permissionsController(app: FastifyInstance): Promi
         const params = positionIdParamsSchema.parse(request.params ?? {});
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-          return buildPermissionsService(tenantDb).deletePosition(params.id);
+          const service = buildPermissionsService(tenantDb);
+          await service.assertDelegationAllowed(claims, { positionId: params.id, editsPosition: true });
+          return service.deletePosition(params.id);
         });
 
         return reply.send(result);
@@ -353,7 +369,9 @@ export default async function permissionsController(app: FastifyInstance): Promi
         const body = assignPositionBodySchema.parse(request.body ?? {});
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-          return buildPermissionsService(tenantDb).assignPosition({
+          const service = buildPermissionsService(tenantDb);
+          await service.assertDelegationAllowed(claims, { positionId: params.id, assigneeUserId: body.userId });
+          return service.assignPosition({
             positionId: params.id,
             userId: body.userId,
             assignedBy: claims.sub,
@@ -376,7 +394,9 @@ export default async function permissionsController(app: FastifyInstance): Promi
         const params = removeAssignmentParamsSchema.parse(request.params ?? {});
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-          return buildPermissionsService(tenantDb).unassignPosition(params.id, params.userId);
+          const service = buildPermissionsService(tenantDb);
+          await service.assertDelegationAllowed(claims, { positionId: params.id, assigneeUserId: params.userId });
+          return service.unassignPosition(params.id, params.userId);
         });
 
         return reply.send(result);
