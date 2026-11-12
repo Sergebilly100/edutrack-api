@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc && npm run copy-assets",
-    "copy-assets": "mkdir -p dist/shared/pdf/assets/fonts && cp src/shared/pdf/assets/fonts/*.ttf dist/shared/pdf/assets/fonts/ && mkdir -p dist/shared/database/migrations && cp -r src/shared/database/migrations/* dist/shared/database/migrations/",
+    "copy-assets": "mkdir -p dist/shared/pdf/assets/fonts && cp src/shared/pdf/assets/fonts/*.ttf dist/shared/pdf/assets/fonts/ && rm -rf dist/shared/database/migrations && mkdir -p dist/shared/database/migrations && cp -r src/shared/database/migrations/* dist/shared/database/migrations/",
     "start": "node dist/server.js",
     "test": "vitest",
     "test:unit": "vitest tests/unit",
@@ -20,6 +20,8 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/shared/database/migrate-all-tenants.ts",
+    "db:migrate:status": "tsx src/shared/database/migrate-all-tenants.ts --status",
+    "db:migrate:prod": "node dist/shared/database/migrate-all-tenants.js",
     "db:seed": "tsx src/shared/database/seed.ts",
     "db:studio": "drizzle-kit studio",
     "db:seed:v2": "tsx src/shared/database/seed-v2.ts",

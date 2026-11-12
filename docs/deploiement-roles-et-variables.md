@@ -25,7 +25,9 @@ Un rôle inconnu arrête le démarrage avec un message explicite.
 
 | Variable | Défaut | Rôle |
 |---|---|---|
-| `DEFAULT_SCHOOL_PHONE` | — (**obligatoire en production**) | Téléphone de repli de l'école dans les SMS d'absence. Vérifiée au démarrage avec les autres variables obligatoires |
+| `DEFAULT_SCHOOL_PHONE` | facultative | Téléphone de repli de l'école dans les SMS d'absence quand le directeur n'a pas de numéro. Absente : la mention « Contact école » est retirée du SMS |
+| `JWT_PUBLIC_KEY_PREVIOUS` | facultative | Ancienne clé publique pendant une rotation des clés JWT (voir `passation-deploiement.md`) |
+| `SENTRY_RELEASE` / `SENTRY_ENVIRONMENT` | facultatives | Version déployée (tag d'image) et nom de l'environnement dans Sentry |
 | `PROCESS_ROLE` | `all` | Voir §1 |
 | `NOTIF_WORKER_LIMITER_MAX` / `NOTIF_WORKER_LIMITER_DURATION_MS` | désactivé / 1 000 | Plafond de SMS par fenêtre. **À ne définir que si le fournisseur impose un débit par contrat** : le limiteur BullMQ réduisait le débit réel à ≈ 1,2 SMS/s. Les refus 429 sont déjà retentés |
 | `NOTIF_WORKER_CONCURRENCY` | 10 | SMS envoyés en parallèle |

@@ -63,7 +63,8 @@ type ServiceDependencies = {
 
 const DEFAULT_DEPENDENCIES: ServiceDependencies = {
   eventEmitter: emit,
-  defaultSchoolPhone: process.env.DEFAULT_SCHOOL_PHONE ?? '2250000000000',
+  // Facultatif (audit T9) : vide → la mention « Contact école » est retirée du SMS.
+  defaultSchoolPhone: process.env.DEFAULT_SCHOOL_PHONE?.trim() ?? '',
   createParentCredentials: createTemporaryParentCredentials,
   notifyParentAccess: async () => undefined,
 };

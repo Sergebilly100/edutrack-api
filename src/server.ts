@@ -95,8 +95,31 @@ import {
   createDeadLetterQueue,
 } from './shared/queue/dead-letter-queue.js';
 import { PROCESS_ROLE, RUNS_WORKERS, workerRunOptions } from './shared/queue/process-role.js';
+import { listAppliedDefaults, listDegradedFeatures } from './shared/config/degraded-features.js';
+import { randomUUID } from 'node:crypto';
+import { loggerOptions, safeErrorSerializer } from './shared/observability/logger.js';
 
-const app = Fastify({ logger: true, trustProxy: 1 });
+// Audit F-T9-05 : identifiant de requête unique (UUID), repris de l'en-tête x-request-id
+// s'il est fourni et bien formé (corrélation proxy → API → journaux), renvoyé au client ;
+// journaux sans paramètres SQL (loggerOptions).
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9._-]{8,64}$/;
+const app = Fastify({
+  logger: {
+    level: loggerOptions.level,
+    serializers: {
+      err: (error: Error) => safeErrorSerializer(error) as { [key: string]: unknown; type: string; message: string; stack: string },
+    },
+  },
+  trustProxy: 1,
+  requestIdHeader: false,
+  genReqId: (req) => {
+    const incoming = req.headers['x-request-id'];
+    return typeof incoming === 'string' && REQUEST_ID_PATTERN.test(incoming) ? incoming : randomUUID();
+  },
+});
+app.addHook('onSend', async (request, reply) => {
+  reply.header('x-request-id', request.id);
+});
 const port = Number(process.env.PORT || 3000);
 const sharedRedis = getSharedRedis();
 const deadLetterQueue = createDeadLetterQueue(sharedRedis);
@@ -271,12 +294,15 @@ const corsOrigins = process.env.CORS_ORIGINS
   .map((s) => s.trim())
   .filter(Boolean);
 
-if (process.env.NODE_ENV === 'production' && (!corsOrigins || corsOrigins.length === 0)) {
-  throw new Error('CORS_ORIGINS environment variable is required in production');
-}
+// Audit T9 : CORS_ORIGINS n'est plus bloquante. Absente en production, aucune origine
+// externe n'est autorisée (réglage le plus strict) : le front est servi sur le même domaine
+// que l'API (proxy nginx /api/v1/), il n'a pas besoin de CORS. En développement : tout.
+const corsOrigin: string[] | boolean = corsOrigins && corsOrigins.length > 0
+  ? corsOrigins
+  : process.env.NODE_ENV !== 'production';
 
 app.register(cors, {
-  origin: corsOrigins && corsOrigins.length > 0 ? corsOrigins : true,
+  origin: corsOrigin,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 });
@@ -418,10 +444,12 @@ app.get('/ready', async (_request, reply) => {
     ? readinessWorkers().filter((worker) => !worker.isRunning()).map((worker) => worker.name)
     : [];
   const checks = { db: dbReady, redis: redisReady, workers: stoppedWorkers.length === 0, role: PROCESS_ROLE };
+  // Audit T9 : fonctions en veille faute de configuration (non bloquant : la sonde reste à 200).
+  const degraded = listDegradedFeatures().map(({ feature, variables }) => ({ feature, variables }));
   if (!dbReady || !redisReady || stoppedWorkers.length > 0) {
-    return reply.code(503).send({ status: 'not_ready', checks, stoppedWorkers });
+    return reply.code(503).send({ status: 'not_ready', checks, stoppedWorkers, degraded });
   }
-  return reply.send({ status: 'ready', checks });
+  return reply.send({ status: 'ready', checks, degraded });
 });
 
 app.addHook('onResponse', async (request, reply) => {
@@ -598,6 +626,11 @@ const start = async (): Promise<void> => {
       { name: 'dispatch-financial-cache', data: TENANT_DISPATCH_DATA }
     );
     await removeLegacyTenantSchedulers(financialCacheQueue, ['financial-cache-all', 'financial-cache-daily-all']);
+    // Audit T9 : variables non vitales absentes → avertissement, jamais d'arrêt.
+    for (const item of listDegradedFeatures()) {
+      app.log.warn({ feature: item.feature, variables: item.variables }, `[startup] fonction dégradée : ${item.impact}`);
+    }
+    for (const message of listAppliedDefaults()) app.log.info(`[startup] réglage par défaut : ${message}`);
     // Audit F-T8-05 : rôle du processus (all | api | worker), visible dans les journaux.
     app.log.info({ role: PROCESS_ROLE, runsWorkers: RUNS_WORKERS }, '[startup] process role');
     await app.listen({ port, host: '0.0.0.0' });

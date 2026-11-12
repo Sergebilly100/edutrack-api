@@ -1,6 +1,6 @@
 import { dateValidationProblem } from '../../shared/utils/date-validation.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { access, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -40,15 +40,20 @@ import { describePdfJobFailure } from '../../shared/queue/pdf-job-failure.js';
 const EXPORT_SIGNING_WINDOW_MS = 15 * 60 * 1000;
 const exportDirRoot = path.resolve(BILLING_EXPORT_DIR);
 
+/**
+ * Secret HMAC des liens de téléchargement signés. Audit T9 : la variable n'est plus bloquante ;
+ * absente (ou trop courte), le secret est dérivé de la clé JWT privée (HKDF-SHA256, contexte
+ * dédié) : aussi imprévisible, propre à l'installation, sans variable supplémentaire.
+ */
 const buildSigningSecret = (): string => {
   const configured = process.env.SALARY_EXPORT_SIGNING_SECRET?.trim();
-  if (!configured || configured.length < 32) {
-    throw new Error(
-      'SALARY_EXPORT_SIGNING_SECRET must be defined with at least 32 characters. ' +
-        'Generate one with: openssl rand -hex 32'
-    );
+  if (configured && configured.length >= 32) return configured;
+  const jwtPrivateKey = process.env.JWT_PRIVATE_KEY?.trim();
+  if (!jwtPrivateKey) {
+    // Développement sans clé : secret aléatoire propre au processus (liens valables jusqu'au redémarrage).
+    return randomBytes(32).toString('hex');
   }
-  return configured;
+  return Buffer.from(hkdfSync('sha256', jwtPrivateKey, 'ivoiredu', 'salary-export-signing', 32)).toString('hex');
 };
 
 const SIGNING_SECRET = buildSigningSecret();

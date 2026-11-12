@@ -44,10 +44,10 @@ type ServiceContext = {
   userId: string;
 };
 
-// Téléphone de repli de l'école dans les SMS d'absence. Exigé en production par
-// assertRequiredSecrets() au démarrage (audit F-T8-08 : un arrêt ici, à l'import du module,
-// plantait l'API avant le contrôle commun, avec un message isolé et non documenté).
-const DEFAULT_SCHOOL_PHONE = process.env.DEFAULT_SCHOOL_PHONE ?? '0000000000';
+// Téléphone de repli de l'école dans les SMS d'absence (le téléphone du directeur est
+// prioritaire). Facultatif : absent, la mention « Contact école » est retirée du SMS
+// (audit T9 : une variable non vitale ne bloque plus le démarrage).
+const DEFAULT_SCHOOL_PHONE = process.env.DEFAULT_SCHOOL_PHONE?.trim() ?? '';
 
 const resolveGeo = (input: {
   enabled: boolean;

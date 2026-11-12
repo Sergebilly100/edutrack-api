@@ -25,7 +25,7 @@ import {
 } from './auth.repository.js';
 import {
   signJwtRs256,
-  verifyJwtRs256,
+  verifyJwtRs256WithAnyKey,
   type JwtPayload,
 } from '../../shared/auth/jwt.js';
 import { recordPasswordReset, getRevokeAt } from '../../shared/auth/token-version.js';
@@ -290,6 +290,17 @@ export const getPublicKey = async () => {
   return normalizePem(publicKey);
 };
 
+/**
+ * Clés de vérification : actuelle, puis précédente pendant une rotation (audit F-T9-07).
+ * Procédure : mettre l'ancienne clé publique dans JWT_PUBLIC_KEY_PREVIOUS, installer la
+ * nouvelle paire, déployer ; retirer JWT_PUBLIC_KEY_PREVIOUS après la durée de vie des
+ * jetons de rafraîchissement (30 jours).
+ */
+const getVerificationPublicKeys = async (): Promise<string[]> => {
+  const previous = process.env.JWT_PUBLIC_KEY_PREVIOUS?.trim();
+  return previous ? [await getPublicKey(), normalizePem(previous)] : [await getPublicKey()];
+};
+
 export const buildClaims = (user: AuthUser, schemaName: string): AccessTokenClaims => ({
   sub: user.userId,
   role: normalizeRole(user.role),
@@ -343,10 +354,9 @@ export const signRefreshToken = async (
 };
 
 export const verifyAccessToken = async (token: string): Promise<AccessTokenClaims> => {
-  const publicKey = await getPublicKey();
-  const payload = verifyJwtRs256({
+  const payload = verifyJwtRs256WithAnyKey({
     token,
-    publicKeyPem: publicKey,
+    publicKeysPem: await getVerificationPublicKeys(),
   }) as unknown;
 
   if (!isObject(payload)) {
@@ -396,10 +406,9 @@ export const verifyAccessToken = async (token: string): Promise<AccessTokenClaim
 };
 
 export const verifyRefreshToken = async (token: string): Promise<RefreshTokenClaims> => {
-  const publicKey = await getPublicKey();
-  const payload = verifyJwtRs256({
+  const payload = verifyJwtRs256WithAnyKey({
     token,
-    publicKeyPem: publicKey,
+    publicKeysPem: await getVerificationPublicKeys(),
   }) as RefreshTokenClaims;
   if (
     payload.type !== 'refresh' ||

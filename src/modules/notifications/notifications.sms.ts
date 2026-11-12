@@ -81,11 +81,22 @@ const safeText = (value: string | null | undefined, fallback = 'N/A'): string =>
   return normalized.length > 0 ? normalized : fallback;
 };
 
+/**
+ * Audit F-T9 (variables non bloquantes) : sans téléphone d'école (directeur sans numéro et
+ * DEFAULT_SCHOOL_PHONE absente), la mention « Contact école : … » est retirée du SMS plutôt
+ * que d'afficher « N/A » ou un faux numéro.
+ */
+const SCHOOL_CONTACT_MENTION = /[\s.]*Contact\s+[ée]cole\s*:\s*\{schoolPhone\}\.?/gi;
+const withoutMissingSchoolPhone = (template: string, schoolPhone: unknown): string =>
+  typeof schoolPhone === 'string' && schoolPhone.trim().length > 0
+    ? template
+    : template.replace(SCHOOL_CONTACT_MENTION, '.').replace(/\.\.+$/, '.');
+
 export const renderSmsTemplate = (
   template: string,
   variables: Record<string, string | number | null | undefined>
 ): string => {
-  const rendered = template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_match, key: string) => {
+  const rendered = withoutMissingSchoolPhone(template, variables.schoolPhone).replace(/\{([a-zA-Z0-9_]+)\}/g, (_match, key: string) => {
     const value = variables[key];
     return safeText(value === undefined || value === null ? undefined : String(value));
   });
@@ -129,7 +140,7 @@ export const buildTeacherQrAlertSms = (
 
 export const buildStudentAbsentSms = (params: StudentAbsentSmsParams): string => {
   return limitSmsLength(
-    `IvoirEdu: ${safeText(params.studentFirstName)} absent(e) en ${safeText(params.subject)} le ${safeText(params.date)}. Contact école: ${safeText(params.schoolPhone)}`
+    `IvoirEdu: ${safeText(params.studentFirstName)} absent(e) en ${safeText(params.subject)} le ${safeText(params.date)}.${params.schoolPhone?.trim() ? ` Contact école: ${safeText(params.schoolPhone)}` : ''}`
   );
 };
 

@@ -12,22 +12,50 @@ describe('F-T8-07 - échec d\'un export PDF', () => {
   });
 });
 
-describe('F-T8-08 - variables obligatoires en production', () => {
+describe('T9 - variables vitales et fonctions dégradées en production', () => {
   const saved = { ...process.env };
   afterEach(() => { process.env = { ...saved }; });
+  const vital = ['JWT_PRIVATE_KEY', 'JWT_PUBLIC_KEY', 'DATABASE_URL', 'REDIS_URL'];
+  const optional = ['DEFAULT_SCHOOL_PHONE', 'CORS_ORIGINS', 'SALARY_EXPORT_SIGNING_SECRET', 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY',
+    'R2_SECRET_KEY', 'R2_BUCKET', 'AFRICASTALKING_API_KEY', 'AFRICASTALKING_USERNAME'];
 
-  it('DEFAULT_SCHOOL_PHONE est exigée au démarrage, avec les autres variables', async () => {
+  it('seules les 4 variables vitales bloquent le démarrage', async () => {
     const { assertRequiredSecrets } = await import('../../src/shared/utils/required-secrets.js');
     process.env.NODE_ENV = 'production';
-    process.env.SMS_MOCK = 'true';
-    for (const name of ['JWT_PRIVATE_KEY', 'JWT_PUBLIC_KEY', 'DATABASE_URL', 'REDIS_URL', 'CORS_ORIGINS', 'R2_ACCOUNT_ID', 'R2_ACCESS_KEY', 'R2_SECRET_KEY', 'R2_BUCKET']) {
+    process.env.SMS_MOCK = 'false';
+    for (const name of vital) process.env[name] = 'x';
+    for (const name of optional) delete process.env[name];
+    expect(() => assertRequiredSecrets()).not.toThrow();
+    for (const name of vital) {
+      delete process.env[name];
+      expect(() => assertRequiredSecrets()).toThrow(new RegExp(name));
       process.env[name] = 'x';
     }
-    process.env.SALARY_EXPORT_SIGNING_SECRET = 'x'.repeat(32);
-    delete process.env.DEFAULT_SCHOOL_PHONE;
-    expect(() => assertRequiredSecrets()).toThrow(/DEFAULT_SCHOOL_PHONE/);
+  });
+
+  it('les variables non vitales absentes sont listées comme fonctions dégradées', async () => {
+    const { listDegradedFeatures, listAppliedDefaults } = await import('../../src/shared/config/degraded-features.js');
+    process.env.NODE_ENV = 'production';
+    process.env.SMS_MOCK = 'true';
+    for (const name of optional) delete process.env[name];
+    expect(listDegradedFeatures().map((item) => item.feature)).toEqual(['document-storage', 'school-phone-fallback', 'sms']);
+    expect(listAppliedDefaults()).toHaveLength(2);
+    process.env.SMS_MOCK = 'false';
     process.env.DEFAULT_SCHOOL_PHONE = '2250700000000';
-    expect(() => assertRequiredSecrets()).not.toThrow();
+    for (const name of ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY', 'R2_SECRET_KEY', 'R2_BUCKET']) process.env[name] = 'x';
+    expect(listDegradedFeatures()).toEqual([]);
+  });
+});
+
+describe('T9 - SMS d\'absence sans téléphone d\'école', () => {
+  it('retire la mention « Contact école » au lieu d\'afficher N/A', async () => {
+    const { renderSmsTemplate, buildStudentAbsentSms } = await import('../../src/modules/notifications/notifications.sms.js');
+    const template = 'IvoirEdu: {studentFirstName} absent(e) en {subject} le {date}. Connectez-vous à votre espace parent. Contact école: {schoolPhone}';
+    const base = { studentFirstName: 'Awa', subject: 'Maths', date: '12/11/2026' };
+    expect(renderSmsTemplate(template, { ...base, schoolPhone: '' })).toBe('IvoirEdu: Awa absent(e) en Maths le 12/11/2026. Connectez-vous à votre espace parent.');
+    expect(renderSmsTemplate(template, { ...base, schoolPhone: '2250700000000' })).toContain('Contact école: 2250700000000');
+    expect(buildStudentAbsentSms({ ...base, schoolPhone: '' })).not.toMatch(/Contact|N\/A/);
+    expect(buildStudentAbsentSms({ ...base, schoolPhone: '2250700000000' })).toContain('Contact école: 2250700000000');
   });
 });
 
@@ -52,5 +80,45 @@ describe('F-T8-05 - rôle du processus', () => {
     process.env.PROCESS_ROLE = 'cron';
     vi.resetModules();
     await expect(import('../../src/shared/queue/process-role.js')).rejects.toThrow(/PROCESS_ROLE invalide/);
+  });
+});
+
+describe('F-T9-05 - journaux et Sentry sans paramètres SQL', () => {
+  const drizzleMessage = 'Failed query: INSERT INTO parents (phone, full_name) VALUES ($1, $2)\nparams: 2250700000001,Awa Koné';
+
+  it('masque les paramètres SQL d\'une erreur Drizzle (propriétés, message, cause)', async () => {
+    const { safeErrorSerializer } = await import('../../src/shared/observability/logger.js');
+    const error = Object.assign(new Error(drizzleMessage), { query: 'INSERT INTO parents …', params: ['2250700000001', 'Awa Koné'] });
+    Object.assign(error, { cause: Object.assign(new Error('duplicate key'), { params: ['2250700000001'] }) });
+    const serialized = JSON.stringify(safeErrorSerializer(error));
+    expect(serialized).not.toContain('2250700000001');
+    expect(serialized).not.toContain('Awa Koné');
+    expect(serialized).toContain('INSERT INTO parents');
+    expect(safeErrorSerializer(drizzleMessage)).toBe('Failed query: INSERT INTO parents (phone, full_name) VALUES ($1, $2)\nparams: [masqués]');
+  });
+
+  it('nettoie un événement Sentry avant envoi', async () => {
+    const { scrubSentryEvent } = await import('../../src/shared/observability/sentry.js');
+    const event = scrubSentryEvent({
+      type: undefined,
+      exception: { values: [{ value: drizzleMessage }] },
+      request: { headers: { authorization: 'Bearer x', cookie: 'refresh_token=y', 'user-agent': 'ok' }, data: '{"phone":"2250700000001"}' },
+    });
+    expect(JSON.stringify(event)).not.toMatch(/2250700000001|Bearer x|refresh_token/);
+    expect(event.request?.headers?.['user-agent']).toBe('ok');
+  });
+});
+
+describe('F-T9-07 - rotation des clés JWT', () => {
+  it('un jeton signé par l\'ancienne clé reste valide tant qu\'elle est déclarée précédente', async () => {
+    const { generateKeyPairSync } = await import('node:crypto');
+    const { signJwtRs256, verifyJwtRs256WithAnyKey } = await import('../../src/shared/auth/jwt.js');
+    const pair = () => generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
+    const oldPair = pair();
+    const newPair = pair();
+    const token = signJwtRs256({ payload: { sub: 'u1' }, privateKeyPem: oldPair.privateKey, expiresIn: '15m' });
+    expect(verifyJwtRs256WithAnyKey({ token, publicKeysPem: [newPair.publicKey, oldPair.publicKey] }).sub).toBe('u1');
+    expect(() => verifyJwtRs256WithAnyKey({ token, publicKeysPem: [newPair.publicKey] })).toThrow('Invalid JWT signature');
+    expect(() => verifyJwtRs256WithAnyKey({ token: 'pas.un.jeton', publicKeysPem: [newPair.publicKey, oldPair.publicKey] })).toThrow();
   });
 });

@@ -124,3 +124,21 @@ export const verifyJwtRs256 = (params: {
 
   return payload;
 };
+
+/**
+ * Audit F-T9-07 : rotation des clés sans déconnecter tout le monde. Le jeton est vérifié avec
+ * la clé publique actuelle, puis, si la signature ne correspond pas, avec les clés précédentes
+ * (JWT_PUBLIC_KEY_PREVIOUS). Les autres erreurs (format, expiration…) ne sont pas retentées.
+ */
+export const verifyJwtRs256WithAnyKey = (params: { token: string; publicKeysPem: string[] }): JwtPayload => {
+  let lastError: unknown = new Error('Invalid JWT signature');
+  for (const publicKeyPem of params.publicKeysPem) {
+    try {
+      return verifyJwtRs256({ token: params.token, publicKeyPem });
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'Invalid JWT signature') throw error;
+      lastError = error;
+    }
+  }
+  throw lastError;
+};
