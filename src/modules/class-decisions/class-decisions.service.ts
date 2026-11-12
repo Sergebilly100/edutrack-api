@@ -76,6 +76,14 @@ export class ClassDecisionsService {
     if (input.nextLevelId && !(await this.repository.levelExists(input.nextLevelId))) {
       throw new ClassDecisionsModuleError('Level not found', 400, 'NEXT_LEVEL_NOT_FOUND');
     }
+    // Audit F-T7-31 : la décision d'un élève déjà réinscrit est figée.
+    if ((await this.repository.listLaterYearEnrolledStudentIds(schoolYear.id, [studentId])).size > 0) {
+      throw new ClassDecisionsModuleError(
+        'Cet élève est déjà inscrit pour l’année suivante : sa décision ne peut plus être modifiée.',
+        409,
+        'DECISION_LOCKED_BY_ENROLLMENT'
+      );
+    }
     const decision = await this.repository.validateDecision({
       studentId,
       schoolYearId: schoolYear.id,
@@ -96,10 +104,21 @@ export class ClassDecisionsService {
   private buildBulkPreview(
     decisions: ClassDecisionItem[],
     levels: LevelOption[],
-    input: BulkClassDecisionsInput
+    input: BulkClassDecisionsInput,
+    lockedStudentIds: Set<string> = new Set()
   ): BulkClassDecisionsPreview {
     const levelNames = new Map(levels.map((level) => [level.id, level.name]));
     const items = decisions.map((decision) => {
+      if (lockedStudentIds.has(decision.studentId)) {
+        return {
+          ...decision,
+          proposedDecision: null,
+          proposedNextLevelId: null,
+          proposedNextLevelName: null,
+          isEligible: false,
+          blockingReason: 'ALREADY_RE_ENROLLED' as const,
+        };
+      }
       if (decision.generalAverage === null) {
         return {
           ...decision,
@@ -121,11 +140,13 @@ export class ClassDecisionsService {
       };
     });
     const eligibleCount = items.filter((item) => item.isEligible).length;
+    const lockedCount = items.filter((item) => item.blockingReason === 'ALREADY_RE_ENROLLED').length;
     return {
       items,
       eligibleCount,
-      pendingCount: items.length - eligibleCount,
-      canApply: items.length > 0 && eligibleCount === items.length,
+      pendingCount: items.length - eligibleCount - lockedCount,
+      lockedCount,
+      canApply: eligibleCount > 0 && eligibleCount + lockedCount === items.length,
     };
   }
 
@@ -140,7 +161,10 @@ export class ClassDecisionsService {
       }),
       this.repository.listLevels(),
     ]);
-    return this.buildBulkPreview(decisions, levels, input);
+    const locked = await this.repository.listLaterYearEnrolledStudentIds(
+      schoolYearId, decisions.map((decision) => decision.studentId)
+    );
+    return this.buildBulkPreview(decisions, levels, input, locked);
   }
 
   async previewBulkDecisions(input: BulkClassDecisionsInput, today?: string) {
@@ -185,7 +209,8 @@ export class ClassDecisionsService {
         'GENERAL_AVERAGES_PENDING'
       );
     }
-    if (preview.items.some(
+    const applicable = preview.items.filter((item) => item.isEligible);
+    if (applicable.some(
       (item) => item.proposedDecision === 'repeat' && item.proposedNextLevelId !== item.currentLevelId
     )) {
       throw new ClassDecisionsModuleError(
@@ -195,7 +220,7 @@ export class ClassDecisionsService {
       );
     }
     await this.repository.validateBulkDecisions(
-      preview.items.map((item) => ({
+      applicable.map((item) => ({
         studentId: item.studentId,
         schoolYearId: schoolYear.id,
         finalDecision: item.proposedDecision as ClassDecisionValue,

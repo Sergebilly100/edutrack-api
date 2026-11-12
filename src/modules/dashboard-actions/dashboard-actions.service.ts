@@ -1,5 +1,5 @@
 import { DashboardActionsRepository } from './dashboard-actions.repository.js';
-import type { ActionItemPriority } from './dashboard-actions.repository.js';
+import type { ActionItemPriority, SpontaneousGradeAlert } from './dashboard-actions.repository.js';
 
 /** Résultats des 4 sources migrées, injectés depuis le point de composition. */
 export type MigratedSources = {
@@ -24,7 +24,7 @@ export type ConfigSources = {
 
 /** Types réservés au directeur (configuration et décisions de conduite). */
 export const DIRECTOR_ONLY_ACTION_TYPES: readonly string[] = [
-  'conduct_decision_pending', 'config_active_year', 'config_school_info', 'config_levels', 'config_subjects',
+  'conduct_decision_pending', 'spontaneous_grade_high', 'config_active_year', 'config_school_info', 'config_levels', 'config_subjects',
   'config_rooms', 'config_fees', 'config_required_documents', 'config_schedule', 'config_grading_periods',
   'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
 ];
@@ -62,6 +62,35 @@ const STUDENT_RISK_PRIORITY_THRESHOLD = 5; // seuil de priorité dashboard : au-
 /** Accord simple en français : 1 → singulier, sinon pluriel. */
 const plural = (count: number, singular: string, pluralForm = `${singular}s`): string =>
   `${count} ${count > 1 ? pluralForm : singular}`;
+
+/** Au-delà de ±10 points, un ajustement spontané est signalé à la direction. */
+export const SPONTANEOUS_GRADE_ALERT_THRESHOLD = 10;
+
+const formatPoints = (value: number): string =>
+  `${value > 0 ? '+' : ''}${String(value).replace('.', ',')}`;
+
+const formatFrenchDate = (isoDate: string): string => {
+  const [year, month, day] = isoDate.slice(0, 10).split('-');
+  return `${day}/${month}/${year}`;
+};
+
+export const describeSpontaneousGrade = (grade: SpontaneousGradeAlert): string =>
+  `${grade.studentName} (${grade.className}, ${grade.subjectName}) : ${formatPoints(grade.adjustment)} points `
+  + `le ${formatFrenchDate(grade.evaluationDate)}, par ${grade.teacherName}. `
+  + `Justificatif : « ${grade.comment ?? 'aucun'} »`;
+
+/** Page des évaluations, vue « notes spontanées », filtrée sur la classe, la matière et l'élève. */
+export const spontaneousGradeHref = (grade: SpontaneousGradeAlert): string => {
+  const params = new URLSearchParams({
+    view: 'spontaneous',
+    year: grade.schoolYearId,
+    period: grade.gradingPeriodId,
+    class: grade.classId,
+    subject: grade.subjectId,
+    q: grade.studentName,
+  });
+  return `/academic/evaluations?${params.toString()}`;
+};
 
 export class DashboardActionsService {
   constructor(private readonly repository: DashboardActionsRepository) {}
@@ -129,6 +158,15 @@ export class DashboardActionsService {
         : []);
     }
 
+    // Audit F-T7-30 : points spontanés supérieurs à ±10 signalés à la direction
+    // (un élément par note, « vu » quand le directeur le clôt).
+    const highSpontaneous = await this.repository.listHighSpontaneousGrades(SPONTANEOUS_GRADE_ALERT_THRESHOLD);
+    await this.repository.replaceType('spontaneous_grade_high', highSpontaneous.map((grade) => ({
+      referenceId: grade.evaluationId,
+      priority: 'medium' as ActionItemPriority,
+      message: describeSpontaneousGrade(grade),
+    })));
+
     await this.repository.replaceType('payment_reminder_needed', []);
     await this.repository.replaceType('dossier_incomplete', []);
 
@@ -143,8 +181,20 @@ export class DashboardActionsService {
     };
   }
 
-  listOpen() {
-    return this.repository.listOpen();
+  /** Éléments ouverts ; une note spontanée porte le lien vers son évaluation. */
+  async listOpen() {
+    const items = await this.repository.listOpen();
+    if (!items.some((item) => item.type === 'spontaneous_grade_high')) {
+      return items.map((item) => ({ ...item, href: null as string | null }));
+    }
+    const grades = new Map(
+      (await this.repository.listHighSpontaneousGrades(SPONTANEOUS_GRADE_ALERT_THRESHOLD))
+        .map((grade) => [grade.evaluationId, grade])
+    );
+    return items.map((item) => {
+      const grade = item.type === 'spontaneous_grade_high' && item.referenceId ? grades.get(item.referenceId) : undefined;
+      return { ...item, href: grade ? spontaneousGradeHref(grade) : null };
+    });
   }
 
   resolve(id: string, userId: string) {

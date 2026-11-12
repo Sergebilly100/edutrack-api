@@ -24,6 +24,7 @@ export type ActionItemType =
   | 'validations_pending'
   | 'commission_overdue'
   | 'conduct_decision_pending'
+  | 'spontaneous_grade_high'
   | 'config_active_year'
   | 'config_school_info'
   | 'config_levels'
@@ -40,8 +41,73 @@ export type ActionItemType =
 
 export type ActionItemPriority = 'low' | 'medium' | 'high';
 
+export type SpontaneousGradeAlert = {
+  evaluationId: string;
+  adjustment: number;
+  comment: string | null;
+  evaluationDate: string;
+  studentName: string;
+  classId: string;
+  className: string;
+  subjectId: string;
+  subjectName: string;
+  gradingPeriodId: string;
+  schoolYearId: string;
+  teacherName: string;
+};
+
 export class DashboardActionsRepository {
   constructor(readonly db: TenantDb) {}
+
+  /**
+   * Audit F-T7-30 (décision Serge) : aucune limite sur les points spontanés,
+   * mais la direction est prévenue de tout ajustement supérieur à ±10 points,
+   * avec la note, le justificatif et un lien vers l'évaluation.
+   */
+  async listHighSpontaneousGrades(threshold: number): Promise<SpontaneousGradeAlert[]> {
+    const result = await this.db.execute(sql`
+      SELECT e.id::text AS evaluation_id,
+             CASE WHEN e.label LIKE 'Note spontanée -%' THEN -g.score ELSE g.score END::float AS adjustment,
+             g.comment,
+             e.evaluation_date::text AS evaluation_date,
+             format_person_name(s.first_name, s.last_name) AS student_name,
+             c.id::text AS class_id, c.name AS class_name,
+             sub.id::text AS subject_id, sub.name AS subject_name,
+             e.grading_period_id::text AS grading_period_id,
+             c.school_year_id::text AS school_year_id,
+             u.name AS teacher_name
+      FROM evaluations e
+      INNER JOIN evaluation_grades g ON g.evaluation_id = e.id
+      INNER JOIN students s ON s.id = g.student_id
+      INNER JOIN classes c ON c.id = e.class_id
+      INNER JOIN school_years sy ON sy.id = c.school_year_id AND sy.status = 'active'
+      INNER JOIN subjects sub ON sub.id = e.subject_id
+      INNER JOIN teachers t ON t.id = e.teacher_id
+      INNER JOIN users u ON u.id = t.user_id
+      WHERE e.type = 'spontaneous'
+        AND g.score > ${threshold}
+      ORDER BY e.created_at DESC
+      LIMIT 200
+    `);
+    return getRows<{
+      evaluation_id: string; adjustment: number; comment: string | null; evaluation_date: string;
+      student_name: string; class_id: string; class_name: string; subject_id: string; subject_name: string;
+      grading_period_id: string; school_year_id: string; teacher_name: string;
+    }>(result).map((row) => ({
+      evaluationId: row.evaluation_id,
+      adjustment: Number(row.adjustment),
+      comment: row.comment,
+      evaluationDate: row.evaluation_date,
+      studentName: row.student_name,
+      classId: row.class_id,
+      className: row.class_name,
+      subjectId: row.subject_id,
+      subjectName: row.subject_name,
+      gradingPeriodId: row.grading_period_id,
+      schoolYearId: row.school_year_id,
+      teacherName: row.teacher_name,
+    }));
+  }
 
   async listOpen(): Promise<Array<{
     id: string;

@@ -10,6 +10,7 @@ const build = (riskCounts: Record<string, number>) => {
     countRiskByLevel: vi.fn().mockResolvedValue(riskCounts),
     countTeachersAtRisk: vi.fn().mockResolvedValue(1),
     listBlockedClasses: vi.fn().mockResolvedValue([{ classId: 'c1', className: '6ème A', periodLabel: 'Trimestre 2', incomplete: 1 }]),
+    listHighSpontaneousGrades: vi.fn().mockResolvedValue([]),
   };
   return { service: new DashboardActionsService(repository as unknown as DashboardActionsRepository), replaceType };
 };
@@ -100,5 +101,38 @@ describe('actions de configuration', () => {
     const { service, replaceType } = build({ warning: 9, critical: 9 });
     await service.generateAll({ studentsAtRiskCount: 4 });
     expect(itemsByType(replaceType).get('student_at_risk')?.[0].message).toBe('4 élèves à suivre');
+  });
+});
+
+// Audit F-T7-30 (décision Serge) : au-delà de ±10 points spontanés, la direction est prévenue.
+describe('notes spontanées importantes', () => {
+  const grade = {
+    evaluationId: 'e1', adjustment: -12.5, comment: 'Fraude au devoir', evaluationDate: '2026-11-10',
+    studentName: 'KONÉ Awa', classId: 'c1', className: '6ème A', subjectId: 's1', subjectName: 'Maths',
+    gradingPeriodId: 'p1', schoolYearId: 'y1', teacherName: 'M. Traoré',
+  };
+
+  it('crée une action par note avec le montant, la date, l\'auteur et le justificatif', async () => {
+    const { service, replaceType } = build({});
+    const repository = (service as unknown as { repository: { listHighSpontaneousGrades: ReturnType<typeof vi.fn> } }).repository;
+    repository.listHighSpontaneousGrades.mockResolvedValue([grade]);
+    await service.generateAll({});
+    const call = replaceType.mock.calls.find(([type]) => type === 'spontaneous_grade_high');
+    expect(call?.[1]).toEqual([{
+      referenceId: 'e1',
+      priority: 'medium',
+      message: 'KONÉ Awa (6ème A, Maths) : -12,5 points le 10/11/2026, par M. Traoré. Justificatif : « Fraude au devoir »',
+    }]);
+    expect(repository.listHighSpontaneousGrades).toHaveBeenCalledWith(10);
+  });
+
+  it('le lien ouvre la vue des notes spontanées filtrée sur l\'élève', async () => {
+    const { spontaneousGradeHref } = await import('../../src/modules/dashboard-actions/dashboard-actions.service.js');
+    const href = spontaneousGradeHref(grade);
+    expect(href.startsWith('/academic/evaluations?')).toBe(true);
+    const params = new URLSearchParams(href.split('?')[1]);
+    expect(Object.fromEntries(params)).toEqual({
+      view: 'spontaneous', year: 'y1', period: 'p1', class: 'c1', subject: 's1', q: 'KONÉ Awa',
+    });
   });
 });

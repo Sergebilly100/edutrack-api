@@ -63,6 +63,90 @@ const mapDecision = (row: DecisionRow): ClassDecisionItem => ({
   validatedAt: row.validated_at ? new Date(row.validated_at).toISOString() : null,
 });
 
+type DecisionWriteInput = {
+  studentId: string;
+  schoolYearId: string;
+  finalDecision: ClassDecisionValue;
+  nextLevelId: string | null;
+  validatedByUserId: string;
+};
+
+/**
+ * Élève déjà inscrit (quel que soit l'état du dossier) dans une année qui
+ * commence après l'année de la décision : sa décision ne peut plus changer.
+ */
+const laterYearEnrollmentSql = (studentRef: ReturnType<typeof sql>, schoolYearId: string) => sql`
+  EXISTS (
+    SELECT 1
+    FROM enrollments later_enrollment
+    INNER JOIN school_years later_year ON later_year.id = later_enrollment.school_year_id
+    WHERE later_enrollment.student_id = ${studentRef}
+      AND later_year.start_date > (SELECT start_date FROM school_years WHERE id = ${schoolYearId}::uuid)
+  )
+`;
+
+/**
+ * Enregistrement d'une décision (unitaire ou groupé). Audit F-T7-31 :
+ * - refusé pour un élève déjà réinscrit l'année suivante ;
+ * - tout changement de décision ou de niveau suivant est historisé
+ *   (class_decision_history : avant, après, auteur).
+ * Les CTE voient l'état d'avant l'écriture : `previous` est l'ancienne décision.
+ */
+const decisionWriteCtes = (input: DecisionWriteInput) => sql`
+  eligible_student AS (
+    SELECT s.id
+    FROM students s
+    INNER JOIN classes c ON c.school_year_id = ${input.schoolYearId}::uuid
+      AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+    WHERE s.id = ${input.studentId}::uuid
+      AND s.is_active = true
+      AND c.is_active = true
+      AND c.school_year_id = ${input.schoolYearId}::uuid
+      AND NOT ${laterYearEnrollmentSql(sql`s.id`, input.schoolYearId)}
+  ), previous AS (
+    SELECT final_decision, next_level_id
+    FROM class_decisions
+    WHERE student_id = ${input.studentId}::uuid AND school_year_id = ${input.schoolYearId}::uuid
+  ), upserted AS (
+    INSERT INTO class_decisions (
+      student_id,
+      school_year_id,
+      final_decision,
+      next_level_id,
+      validated_by_user_id,
+      validated_at,
+      updated_at
+    )
+    SELECT
+      id,
+      ${input.schoolYearId}::uuid,
+      ${input.finalDecision}::class_decision_type,
+      ${input.nextLevelId}::uuid,
+      ${input.validatedByUserId}::uuid,
+      now(),
+      now()
+    FROM eligible_student
+    ON CONFLICT (student_id, school_year_id) DO UPDATE SET
+      final_decision = EXCLUDED.final_decision,
+      next_level_id = EXCLUDED.next_level_id,
+      validated_by_user_id = EXCLUDED.validated_by_user_id,
+      validated_at = EXCLUDED.validated_at,
+      updated_at = now()
+    RETURNING *
+  ), history AS (
+    INSERT INTO class_decision_history (
+      student_id, school_year_id, previous_decision, previous_next_level_id,
+      new_decision, new_next_level_id, changed_by_user_id
+    )
+    SELECT u.student_id, u.school_year_id, p.final_decision, p.next_level_id,
+           u.final_decision, u.next_level_id, ${input.validatedByUserId}::uuid
+    FROM upserted u
+    LEFT JOIN previous p ON true
+    WHERE p.final_decision IS DISTINCT FROM u.final_decision
+       OR p.next_level_id IS DISTINCT FROM u.next_level_id
+  )
+`;
+
 export class ClassDecisionsRepository {
   constructor(private readonly db: ClassDecisionQueryExecutor) {}
 
@@ -160,6 +244,18 @@ export class ClassDecisionsRepository {
     return getRows(result).map((row) => ({ id: row.id, name: row.name, levelId: row.level_id }));
   }
 
+  /** Audit F-T7-31 : élèves de l'année déjà inscrits dans une année suivante. */
+  async listLaterYearEnrolledStudentIds(schoolYearId: string, studentIds: string[]): Promise<Set<string>> {
+    if (studentIds.length === 0) return new Set();
+    const result = await this.db.execute<{ student_id: string }>(sql`
+      SELECT s.id::text AS student_id
+      FROM students s
+      WHERE s.id IN (${sql.join(studentIds.map((id) => sql`${id}::uuid`), sql`, `)})
+        AND ${laterYearEnrollmentSql(sql`s.id`, schoolYearId)}
+    `);
+    return new Set(getRows(result).map((row) => row.student_id));
+  }
+
   async levelExists(levelId: string): Promise<boolean> {
     const result = await this.db.execute<{ exists: boolean }>(sql`
       SELECT EXISTS (SELECT 1 FROM levels WHERE id = ${levelId}::uuid) AS exists
@@ -175,42 +271,7 @@ export class ClassDecisionsRepository {
     validatedByUserId: string;
   }): Promise<ClassDecisionItem | null> {
     const result = await this.db.execute<DecisionRow>(sql`
-      WITH eligible_student AS (
-        SELECT s.id
-        FROM students s
-        INNER JOIN classes c ON c.school_year_id = ${input.schoolYearId}::uuid
-          AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
-        WHERE s.id = ${input.studentId}::uuid
-          AND s.is_active = true
-          AND c.is_active = true
-          AND c.school_year_id = ${input.schoolYearId}::uuid
-      ), upserted AS (
-        INSERT INTO class_decisions (
-          student_id,
-          school_year_id,
-          final_decision,
-          next_level_id,
-          validated_by_user_id,
-          validated_at,
-          updated_at
-        )
-        SELECT
-          id,
-          ${input.schoolYearId}::uuid,
-          ${input.finalDecision}::class_decision_type,
-          ${input.nextLevelId}::uuid,
-          ${input.validatedByUserId}::uuid,
-          now(),
-          now()
-        FROM eligible_student
-        ON CONFLICT (student_id, school_year_id) DO UPDATE SET
-          final_decision = EXCLUDED.final_decision,
-          next_level_id = EXCLUDED.next_level_id,
-          validated_by_user_id = EXCLUDED.validated_by_user_id,
-          validated_at = EXCLUDED.validated_at,
-          updated_at = now()
-        RETURNING *
-      )
+      WITH ${decisionWriteCtes(input)}
       SELECT
         s.id AS student_id,
         s.first_name AS student_first_name,
@@ -277,41 +338,8 @@ export class ClassDecisionsRepository {
       const transactionDb = tx as ClassDecisionQueryExecutor;
       for (const input of inputs) {
         const result = await transactionDb.execute<{ student_id: string }>(sql`
-          WITH eligible_student AS (
-            SELECT s.id
-            FROM students s
-            INNER JOIN classes c ON c.school_year_id = ${input.schoolYearId}::uuid
-              AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
-            WHERE s.id = ${input.studentId}::uuid
-              AND s.is_active = true
-              AND c.is_active = true
-              AND c.school_year_id = ${input.schoolYearId}::uuid
-          )
-          INSERT INTO class_decisions (
-            student_id,
-            school_year_id,
-            final_decision,
-            next_level_id,
-            validated_by_user_id,
-            validated_at,
-            updated_at
-          )
-          SELECT
-            id,
-            ${input.schoolYearId}::uuid,
-            ${input.finalDecision}::class_decision_type,
-            ${input.nextLevelId}::uuid,
-            ${input.validatedByUserId}::uuid,
-            now(),
-            now()
-          FROM eligible_student
-          ON CONFLICT (student_id, school_year_id) DO UPDATE SET
-            final_decision = EXCLUDED.final_decision,
-            next_level_id = EXCLUDED.next_level_id,
-            validated_by_user_id = EXCLUDED.validated_by_user_id,
-            validated_at = EXCLUDED.validated_at,
-            updated_at = now()
-          RETURNING student_id::text
+          WITH ${decisionWriteCtes(input)}
+          SELECT student_id::text FROM upserted
         `);
         if (getRows(result).length !== 1) {
           throw new Error('Student is no longer eligible for the active school year');
