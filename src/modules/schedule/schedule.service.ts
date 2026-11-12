@@ -124,6 +124,8 @@ export type CreateScheduleInput = {
 
 const formatDate = (date: Date): string => date.toISOString().slice(0, 10);
 
+// `subjectReferences` est retiré volontairement de la réponse (audit F-T0-04).
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
 const withSubjectDisplay = ({ subjectReferences: _subjectReferences, subjectAbbreviation, ...schedule }: ScheduleWithSubjectReferences): ActiveSchedule => ({
   ...schedule,
   subjectDisplay: schedule.subjectId ? subjectAbbreviation || schedule.subject : schedule.subject,

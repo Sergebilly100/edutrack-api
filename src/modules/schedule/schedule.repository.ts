@@ -1083,10 +1083,50 @@ export const repairScheduleSubject = async (
   return getRows(result).length > 0;
 };
 
+/**
+ * Conflits d'EDT (prof, salle, classe) sur toute la durée du nouveau cours.
+ *
+ * Audit F-T7-04 : la durée du nouveau cours est l'intervalle
+ * [referenceDate, endDate) (endDate absent = cours hebdomadaire sans fin) et on
+ * le compare à l'intervalle [start_date, end_date) de chaque cours existant -
+ * auparavant seule la date d'effet était regardée, si bien qu'un cours
+ * ponctuel déjà prévu plus tard n'était pas vu. Pour un cours d'un seul jour,
+ * un cours récurrent masqué ce jour-là par une exception n'est pas un conflit.
+ */
 export const findScheduleConflicts = async (
   db: QueryExecutor,
   input: ScheduleMutationInput & { excludeScheduleId?: string; referenceDate: string }
 ): Promise<ScheduleConflictResult> => {
+  const newStart = input.referenceDate;
+  const newEnd = input.endDate ?? null;
+  const conflictOn = (column: 'teacher_id' | 'room_id' | 'class_id', value: string) => sql`
+    EXISTS (
+      SELECT 1
+      FROM schedules s
+      WHERE s.is_active = true
+        AND (${newEnd}::date IS NULL OR s.start_date IS NULL OR s.start_date < ${newEnd}::date)
+        AND (s.end_date IS NULL OR s.end_date > ${newStart}::date)
+        AND s.schedule_period_id IN (SELECT id FROM overlapping_periods)
+        AND s.day_of_week = ${input.dayOfWeek}
+        AND EXISTS (
+          SELECT 1 FROM time_slots existing_slot, time_slots target_slot
+          WHERE existing_slot.id = s.time_slot_id
+            AND target_slot.id = ${input.timeSlotId}::uuid
+            AND existing_slot.start_time < target_slot.end_time
+            AND existing_slot.end_time > target_slot.start_time
+        )
+        AND ${sql.raw(`s.${column}`)} = ${value}
+        AND (${input.excludeScheduleId ?? null}::uuid IS NULL OR s.id <> ${input.excludeScheduleId ?? null}::uuid)
+        AND NOT (
+          ${newEnd}::date IS NOT NULL
+          AND ${newEnd}::date = ${newStart}::date + 1
+          AND EXISTS (
+            SELECT 1 FROM schedule_exceptions se
+            WHERE se.schedule_id = s.id AND se.exception_date = ${newStart}::date
+          )
+        )
+    )
+  `;
   const result = await db.execute<{
     teacher_conflict: boolean;
     room_conflict: boolean;
@@ -1107,60 +1147,9 @@ export const findScheduleConflicts = async (
         AND sp.valid_to >= tp.valid_from
     )
     SELECT
-      EXISTS (
-        SELECT 1
-        FROM schedules s
-        WHERE s.is_active = true
-          AND (s.start_date IS NULL OR s.start_date <= ${input.referenceDate}::date)
-          AND (s.end_date IS NULL OR s.end_date > ${input.referenceDate}::date)
-          AND s.schedule_period_id IN (SELECT id FROM overlapping_periods)
-          AND s.day_of_week = ${input.dayOfWeek}
-          AND EXISTS (
-            SELECT 1 FROM time_slots existing_slot, time_slots target_slot
-            WHERE existing_slot.id = s.time_slot_id
-              AND target_slot.id = ${input.timeSlotId}::uuid
-              AND existing_slot.start_time < target_slot.end_time
-              AND existing_slot.end_time > target_slot.start_time
-          )
-          AND s.teacher_id = ${input.teacherId}
-          AND (${input.excludeScheduleId ?? null}::uuid IS NULL OR s.id <> ${input.excludeScheduleId ?? null}::uuid)
-      ) AS teacher_conflict,
-      EXISTS (
-        SELECT 1
-        FROM schedules s
-        WHERE s.is_active = true
-          AND (s.start_date IS NULL OR s.start_date <= ${input.referenceDate}::date)
-          AND (s.end_date IS NULL OR s.end_date > ${input.referenceDate}::date)
-          AND s.schedule_period_id IN (SELECT id FROM overlapping_periods)
-          AND s.day_of_week = ${input.dayOfWeek}
-          AND EXISTS (
-            SELECT 1 FROM time_slots existing_slot, time_slots target_slot
-            WHERE existing_slot.id = s.time_slot_id
-              AND target_slot.id = ${input.timeSlotId}::uuid
-              AND existing_slot.start_time < target_slot.end_time
-              AND existing_slot.end_time > target_slot.start_time
-          )
-          AND s.room_id = ${input.roomId}
-          AND (${input.excludeScheduleId ?? null}::uuid IS NULL OR s.id <> ${input.excludeScheduleId ?? null}::uuid)
-      ) AS room_conflict,
-      EXISTS (
-        SELECT 1
-        FROM schedules s
-        WHERE s.is_active = true
-          AND (s.start_date IS NULL OR s.start_date <= ${input.referenceDate}::date)
-          AND (s.end_date IS NULL OR s.end_date > ${input.referenceDate}::date)
-          AND s.schedule_period_id IN (SELECT id FROM overlapping_periods)
-          AND s.day_of_week = ${input.dayOfWeek}
-          AND EXISTS (
-            SELECT 1 FROM time_slots existing_slot, time_slots target_slot
-            WHERE existing_slot.id = s.time_slot_id
-              AND target_slot.id = ${input.timeSlotId}::uuid
-              AND existing_slot.start_time < target_slot.end_time
-              AND existing_slot.end_time > target_slot.start_time
-          )
-          AND s.class_id = ${input.classId}
-          AND (${input.excludeScheduleId ?? null}::uuid IS NULL OR s.id <> ${input.excludeScheduleId ?? null}::uuid)
-      ) AS class_conflict
+      ${conflictOn('teacher_id', input.teacherId)} AS teacher_conflict,
+      ${conflictOn('room_id', input.roomId)} AS room_conflict,
+      ${conflictOn('class_id', input.classId)} AS class_conflict
   `);
 
   const [row] = getRows(result);
@@ -1169,6 +1158,23 @@ export const findScheduleConflicts = async (
     roomConflict: row?.room_conflict ?? false,
     classConflict: row?.class_conflict ?? false,
   };
+};
+
+/** Date de fin (exclusive) d'un créneau, `null` s'il est sans fin. */
+export const findScheduleEndDate = async (db: QueryExecutor, scheduleId: string): Promise<string | null> => {
+  const result = await db.execute<{ end_date: string | null }>(sql`
+    SELECT end_date::text AS end_date FROM schedules WHERE id = ${scheduleId}::uuid
+  `);
+  return getRows(result)[0]?.end_date ?? null;
+};
+
+/**
+ * Audit F-T7-06 : sérialise les écritures d'EDT d'une école (contrôle de
+ * conflit puis écriture) pour que deux saisies simultanées ne se chevauchent pas.
+ * Verrou de transaction, propre au schéma courant.
+ */
+export const lockScheduleWrites = async (db: QueryExecutor): Promise<void> => {
+  await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':schedule-writes'))`);
 };
 
 export const hasPastOccurrences = async (

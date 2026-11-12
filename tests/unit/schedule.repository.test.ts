@@ -117,8 +117,12 @@ describe('Schedule Repository', () => {
       dayOfWeek: 1, subject: 'Maths', referenceDate: '2099-01-05',
     });
     expect(conflicts).toEqual({ teacherConflict: true, roomConflict: false, classConflict: true });
-    const query = mockDb.execute.mock.calls[0][0].queryChunks
-      .flatMap((chunk: { value?: string[] } | null) => chunk?.value ?? []).join('');
+    // Les trois contrôles sont des fragments SQL imbriqués : on aplatit récursivement.
+    type Chunk = { value?: string[]; queryChunks?: Chunk[] } | null;
+    const flatten = (chunks: Chunk[]): string => chunks
+      .map((chunk) => chunk?.queryChunks ? flatten(chunk.queryChunks) : (chunk?.value ?? []).join(''))
+      .join('');
+    const query = flatten(mockDb.execute.mock.calls[0][0].queryChunks);
     expect(query.match(/existing_slot\.start_time < target_slot\.end_time/g)).toHaveLength(3);
     expect(query.match(/existing_slot\.end_time > target_slot\.start_time/g)).toHaveLength(3);
   });

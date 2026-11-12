@@ -32,6 +32,7 @@ const repository = {
   getTeacherLateToleranceMinutes: vi.fn(),
   findTeacherByUserId: vi.fn(),
   findScheduleContextForTeacher: vi.fn(),
+  isScheduleHeldOn: vi.fn(),
   upsertCheckIn: vi.fn(),
   getSchoolFeatureFlags: vi.fn(),
   findRoomByToken: vi.fn(),
@@ -54,6 +55,7 @@ const repository = {
 beforeEach(() => {
   vi.clearAllMocks();
   repository.getTeacherLateToleranceMinutes.mockResolvedValue(15);
+  repository.isScheduleHeldOn.mockResolvedValue(true);
   repository.getSchoolFeatureFlags.mockResolvedValue({
     use_real_hours: false,
     geo_check_enabled: false,

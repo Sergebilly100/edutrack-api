@@ -19,7 +19,8 @@ import {
   deleteScheduleById,
   ensureScheduleTemporalColumns,
   findScheduleConflicts,
-  findActiveScheduleSchoolYear,
+  findScheduleEndDate,
+  lockScheduleWrites,
   findScheduleDisplaySchoolYear,
   findSchedulePeriodById,
   hasAnyAttendanceForSchedule,
@@ -315,6 +316,18 @@ const assertScheduleTargetsFutureDateTime = async (
 
 // ─── Controller ────────────────────────────────────────────────────────────────
 
+const assertNoScheduleConflict = (conflicts: Awaited<ReturnType<typeof findScheduleConflicts>>): void => {
+  if (conflicts.teacherConflict) {
+    throw new Error('Teacher already has a course at the same time');
+  }
+  if (conflicts.roomConflict) {
+    throw new Error('Room already has a course at the same time');
+  }
+  if (conflicts.classConflict) {
+    throw new Error('Class already has a course at the same time');
+  }
+};
+
 export default async function scheduleController(app: FastifyInstance): Promise<void> {
   app.addHook('onResponse', async (request) => {
     await releaseTenantDb(request);
@@ -552,45 +565,41 @@ export default async function scheduleController(app: FastifyInstance): Promise<
           startTime: resolvedStartTime,
         });
 
-        const conflicts = await findScheduleConflicts(db, {
-          schedulePeriodId: body.schedule_period_id,
-          teacherId: body.teacher_id,
-          classId: body.class_id,
-          roomId: body.room_id,
-          timeSlotId,
-          dayOfWeek: body.day_of_week,
-          subject: canonicalSubject,
-          subjectId: body.subject_id,
-          startDate: effectiveFrom,
-          isActive: body.is_active,
-          referenceDate: effectiveFrom,
-        });
-        if (conflicts.teacherConflict) {
-          throw new Error('Teacher already has a course at the same time');
-        }
-        if (conflicts.roomConflict) {
-          throw new Error('Room already has a course at the same time');
-        }
-        if (conflicts.classConflict) {
-          throw new Error('Class already has a course at the same time');
-        }
-
         const endDate = body.recurrence === 'one_shot'
           ? computeOneShotEndDate(effectiveFrom)
           : null;
 
-        const created = await createSchedule(db, {
-          schedulePeriodId: body.schedule_period_id,
-          teacherId: body.teacher_id,
-          classId: body.class_id,
-          roomId: body.room_id,
-          timeSlotId,
-          dayOfWeek: body.day_of_week,
-          subject: canonicalSubject,
-          subjectId: body.subject_id,
-          startDate: effectiveFrom,
-          endDate,
-          isActive: body.is_active,
+        // Audit F-T7-04/F-T7-06 : contrôle de conflit sur toute la durée du
+        // cours, puis création, dans une même transaction verrouillée.
+        const created = await db.transaction(async (tx) => {
+          await lockScheduleWrites(tx);
+          assertNoScheduleConflict(await findScheduleConflicts(tx, {
+            schedulePeriodId: body.schedule_period_id,
+            teacherId: body.teacher_id,
+            classId: body.class_id,
+            roomId: body.room_id,
+            timeSlotId,
+            dayOfWeek: body.day_of_week,
+            subject: canonicalSubject,
+            subjectId: body.subject_id,
+            startDate: effectiveFrom,
+            endDate,
+            isActive: body.is_active,
+            referenceDate: effectiveFrom,
+          }));
+          return createSchedule(tx, {
+            schedulePeriodId: body.schedule_period_id,
+            teacherId: body.teacher_id,
+            classId: body.class_id,
+            roomId: body.room_id,
+            timeSlotId,
+            dayOfWeek: body.day_of_week,
+            subject: canonicalSubject,
+            subjectId: body.subject_id,
+            startDate: effectiveFrom,
+            endDate,
+            isActive: body.is_active,
+          });
         });
 
         return reply.code(201).send({ schedule: created });
@@ -654,8 +663,12 @@ export default async function scheduleController(app: FastifyInstance): Promise<
           startTime: resolvedStartTime,
         });
 
-        // Vérifier les conflits sur la date d'effet (même si la modification est censée impacter aussi les occurrences futures, on veut éviter de créer un conflit immédiat le jour même de la modification).
-        const conflicts = await findScheduleConflicts(db, {
+        // Logique de portée de la modification :
+        // - this : ne modifier que cette occurrence → créneau ponctuel à la date d'effet + exception sur le récurrent d'origine.
+        // - all : modifier toutes les occurrences → UPDATE direct, interdit si des présences existent.
+        // - this_and_following (défaut) : s'il y a des occurrences passées, clôturer l'original à la date d'effet et créer la nouvelle version ; sinon UPDATE direct.
+        const updateScope = body.update_scope ?? 'this_and_following';
+        const scheduleFields = {
           schedulePeriodId: body.schedule_period_id,
           teacherId: body.teacher_id,
           classId: body.class_id,
@@ -664,155 +677,76 @@ export default async function scheduleController(app: FastifyInstance): Promise<
           dayOfWeek: body.day_of_week,
           subject: canonicalSubject,
           subjectId: body.subject_id,
-          startDate: effectiveFrom,
           isActive: body.is_active,
-          excludeScheduleId: id,
-          referenceDate: effectiveFrom,
-        });
-        if (conflicts.teacherConflict) {
-          throw new Error('Teacher already has a course at the same time');
-        }
-        if (conflicts.roomConflict) {
-          throw new Error('Room already has a course at the same time');
-        }
-        if (conflicts.classConflict) {
-          throw new Error('Class already has a course at the same time');
-        }
+        };
 
-        // Logique de portée de la modification :
-        // - this : ne modifier que cette occurrence → créer un créneau one-shot à la date d'effet + ajouter une exception sur le créneau récurrent original pour masquer cette occurrence.
-        // - all : modifier toutes les occurrences (passé + futur) → UPDATE direct du créneau. Verrouillage : interdire si des présences ont été enregistrées (préserver l'intégrité de l'historique d'attendance).
-        // - this_and_following (par défaut) : modifier cette et les occurrences suivantes → vérifier s'il y a des occurrences passées. S'il y en a, fermer le créneau original à la veille de la date d'effet + créer un nouveau créneau avec les modifications à partir de la date d'effet. S'il n'y en a pas, UPDATE direct (même logique que "all" puisque pas d'occurrence passée à préserver).
-        const updateScope = body.update_scope ?? 'this_and_following';
+        // Audit F-T7-04/F-T7-06 : contrôle de conflit sur toute la durée du
+        // cours modifié, puis écriture, dans une même transaction verrouillée.
+        const outcome = await db.transaction(async (tx) => {
+          await lockScheduleWrites(tx);
+          const endDate = updateScope === 'this' || body.recurrence === 'one_shot'
+            ? computeOneShotEndDate(effectiveFrom)
+            : await findScheduleEndDate(tx, id);
+          assertNoScheduleConflict(await findScheduleConflicts(tx, {
+            ...scheduleFields,
+            startDate: effectiveFrom,
+            endDate,
+            excludeScheduleId: id,
+            referenceDate: effectiveFrom,
+          }));
 
-        if (updateScope === 'this') {
-          // Modifier uniquement cette occurrence : créer un schedule one-shot
-          // sur la date concernée + masquer le récurrent original ce jour-là.
-          const oneShotEndDate = computeOneShotEndDate(effectiveFrom);
-
-          // BUG 1 - Sans transaction, on risque de créer un créneau one-shot sans ajouter l'exception sur le récurrent original (si la requête est interrompue entre les 2 opérations), ce qui fait que le créneau modifié apparaît en double dans la grille (le one-shot + le récurrent original qui n'est pas masqué par l'exception).
-          // Envelopper dans une transaction pour garantir la cohérence entre l'ajout de l'exception et la création du créneau modifié.
-          // pour corriger le bug, on doit aussi s'assurer que la validation de conflit et de date future est faite AVANT la création du créneau one-shot (et pas après), sinon on risque de créer un créneau one-shot orphelin sans exception si la validation échoue après la création du one-shot mais avant l'ajout de l'exception.
-          const result = await db.transaction(async (tx) => {
-            await addScheduleException(tx, id, effectiveFrom); // masquer le récurrent original ce jour-là
-            const created = await createSchedule(tx, { // créer le créneau modifié en one-shot
-              schedulePeriodId: body.schedule_period_id,
-              teacherId: body.teacher_id,
-              classId: body.class_id,
-              roomId: body.room_id,
-              timeSlotId,
-              dayOfWeek: body.day_of_week,
-              subject: canonicalSubject,
-              subjectId: body.subject_id,
+          if (updateScope === 'this') {
+            await addScheduleException(tx, id, effectiveFrom);
+            const created = await createSchedule(tx, {
+              ...scheduleFields,
               startDate: effectiveFrom,
-              endDate: oneShotEndDate,
-              isActive: body.is_active,
+              endDate: computeOneShotEndDate(effectiveFrom),
             });
-            return { created };
-          });
+            return { kind: 'occurrence' as const, created };
+          }
 
-          return reply.send({ // retourner le créneau créé + l'ID du créneau récurrent original + la date d'effet pour que le frontend puisse mettre à jour la grille en conséquence (remplacer l'occurrence modifiée du récurrent par le one-shot modifié).
-            schedule: result.created,
+          if (updateScope === 'all') {
+            if (await hasAnyAttendanceForSchedule(tx, id)) {
+              throw new Error('Schedule has past occurrences and cannot be edited or deleted');
+            }
+            return { kind: 'updated' as const, updated: await updateSchedule(tx, id, scheduleFields) };
+          }
+
+          if (await hasScheduleOccurrenceBeforeDate(tx, id, effectiveFrom)) {
+            const closed = await closeScheduleAtDate(tx, id, effectiveFrom);
+            if (!closed) return { kind: 'updated' as const, updated: null };
+            const created = await createSchedule(tx, { ...scheduleFields, startDate: effectiveFrom });
+            return { kind: 'versioned' as const, created };
+          }
+
+          return {
+            kind: 'updated' as const,
+            updated: await updateSchedule(tx, id, { ...scheduleFields, startDate: effectiveFrom }),
+          };
+        });
+
+        if (outcome.kind === 'occurrence') {
+          return reply.send({
+            schedule: outcome.created,
             original_schedule_id: id,
             occurrence_date: effectiveFrom,
           });
         }
-
-        if (updateScope === 'all') {
-          // Modifier toutes les occurrences (passé + futur) : UPDATE direct.
-          // Verrouillage : interdire si des présences ont été enregistrées
-          // (préserver l'intégrité de l'historique d'attendance).
-          const hasAttendance = await hasAnyAttendanceForSchedule(db, id);
-          if (hasAttendance) {
-            throw new Error('Schedule has past occurrences and cannot be edited or deleted');
-          }
-
-          const updated = await updateSchedule(db, id, {
-            schedulePeriodId: body.schedule_period_id,
-            teacherId: body.teacher_id,
-            classId: body.class_id,
-            roomId: body.room_id,
-            timeSlotId,
-            dayOfWeek: body.day_of_week,
-            subject: canonicalSubject,
-            subjectId: body.subject_id,
-            isActive: body.is_active,
-          });
-
-          if (!updated) {
-            return reply.code(404).send({
-              error: 'Schedule not found',
-              code: 'NOT_FOUND',
-              statusCode: 404,
-            });
-          }
-
-          return reply.send({ schedule: updated });
-        }
-
-        // Défaut : 'this_and_following' - comportement historique.
-        const hasPastOccurrences = await hasScheduleOccurrenceBeforeDate(db, id, effectiveFrom);
-
-        if (hasPastOccurrences) {
-          const versionedUpdate = await db.transaction(async (tx) => {
-            const closed = await closeScheduleAtDate(tx, id, effectiveFrom);
-            if (!closed) {
-              return null;
-            }
-
-            const created = await createSchedule(tx, {
-              schedulePeriodId: body.schedule_period_id,
-              teacherId: body.teacher_id,
-              classId: body.class_id,
-              roomId: body.room_id,
-              timeSlotId,
-              dayOfWeek: body.day_of_week,
-              subject: canonicalSubject,
-              subjectId: body.subject_id,
-              startDate: effectiveFrom,
-              isActive: body.is_active,
-            });
-
-            return { created };
-          });
-
-          if (!versionedUpdate) {
-            return reply.code(404).send({
-              error: 'Schedule not found',
-              code: 'NOT_FOUND',
-              statusCode: 404,
-            });
-          }
-
+        if (outcome.kind === 'versioned') {
           return reply.send({
-            schedule: versionedUpdate.created,
+            schedule: outcome.created,
             replaced_schedule_id: id,
             change_effective_from: effectiveFrom,
           });
         }
-
-        const updated = await updateSchedule(db, id, {
-          schedulePeriodId: body.schedule_period_id,
-          teacherId: body.teacher_id,
-          classId: body.class_id,
-          roomId: body.room_id,
-          timeSlotId,
-          dayOfWeek: body.day_of_week,
-          subject: canonicalSubject,
-          subjectId: body.subject_id,
-          startDate: effectiveFrom,
-          isActive: body.is_active,
-        });
-
-        if (!updated) {
+        if (!outcome.updated) {
           return reply.code(404).send({
             error: 'Schedule not found',
             code: 'NOT_FOUND',
             statusCode: 404,
           });
         }
-
-        return reply.send({ schedule: updated });
+        return reply.send({ schedule: outcome.updated });
       } catch (error) {
         return handleError(request, reply, error);
       }

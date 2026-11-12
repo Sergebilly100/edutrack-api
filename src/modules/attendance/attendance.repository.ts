@@ -340,6 +340,34 @@ export class AttendanceRepository {
     return row ?? null;
   }
 
+  /**
+   * Audit F-T7-05 : le créneau a-t-il lieu à cette date ? Même règle que la
+   * grille du jour (`listSchedulesForPeriodAndDay`) : créneau actif, dans ses
+   * dates, sans exception ce jour-là, période active couvrant la date. Le jour
+   * de la semaine n'est pas vérifié ici : un pointage hors jour prévu part en
+   * revue directeur (règle F-T2-01).
+   */
+  async isScheduleHeldOn(scheduleId: string, date: string): Promise<boolean> {
+    const result = await this.db.execute<{ held: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1
+        FROM schedules s
+        JOIN schedule_periods sp ON sp.id = s.schedule_period_id
+        WHERE s.id = ${scheduleId}::uuid
+          AND s.is_active = true
+          AND (s.start_date IS NULL OR s.start_date <= ${date}::date)
+          AND (s.end_date IS NULL OR s.end_date > ${date}::date)
+          AND sp.is_active = true
+          AND ${date}::date BETWEEN sp.valid_from AND sp.valid_to
+          AND NOT EXISTS (
+            SELECT 1 FROM schedule_exceptions se
+            WHERE se.schedule_id = s.id AND se.exception_date = ${date}::date
+          )
+      ) AS held
+    `);
+    return getRows(result)[0]?.held === true;
+  }
+
   async findScheduleContextForTeacher(
     scheduleId: string,
     teacherId: string
@@ -701,13 +729,16 @@ export class AttendanceRepository {
             THEN checkout_geo_status
           ELSE ${params.checkoutGeoStatus}
         END,
+        -- Audit F-T7-01 : la fin de cours ne remplace jamais une décision du
+        -- directeur (validée, rejetée) ni une revue déjà ouverte (GPS suspect,
+        -- synchronisation tardive, jour hors EDT).
         validation_status = CASE
-          WHEN validation_status = 'pending' AND geo_status = 'suspicious'
+          WHEN validation_status IN ('pending', 'approved', 'rejected')
             THEN validation_status
           ELSE ${params.validationStatus}::attendance_validation_status
         END,
         validated_hours = CASE
-          WHEN validation_status = 'pending' AND geo_status = 'suspicious'
+          WHEN validation_status IN ('pending', 'approved', 'rejected')
             THEN validated_hours
           ELSE ${params.validatedHours ?? null}::numeric
         END,
@@ -1046,7 +1077,13 @@ export class AttendanceRepository {
       ) AS u(student_id, status)
       ON CONFLICT (student_id, schedule_id, date)
       DO UPDATE SET
-        status    = EXCLUDED.status,
+        -- Audit F-T7-02 : une absence justifiée par la vie scolaire reste
+        -- justifiée quand le professeur renvoie son appel (même règle que
+        -- StudentsRepository.upsertStudentAbsences).
+        status    = CASE
+          WHEN attendances_student.status = 'excused' THEN attendances_student.status
+          ELSE EXCLUDED.status
+        END,
         marked_by = EXCLUDED.marked_by
       RETURNING id::text
     `);

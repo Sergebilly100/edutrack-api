@@ -19,6 +19,8 @@ COPY --from=build /app/templates ./templates
 
 ENV NODE_OPTIONS="--max-old-space-size=5120"
 ENV PORT=3000
+# Audit F-T7-07 : les horaires de cours sont stockés et calculés en UTC (Abidjan = UTC+0).
+ENV TZ=UTC
 
 EXPOSE 3000
 

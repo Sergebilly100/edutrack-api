@@ -219,6 +219,7 @@ export class AttendanceService {
     const settled = this.resolveSettledCheckIn(existing);
     if (settled) return settled;
     const sync = assessAttendanceSync(date, schedule);
+    await this.assertScheduleHeldOn(schedule.scheduleId, date);
 
     // Si l'action vient d'une queue offline, `clientTimestamp` reflète l'heure
     // réelle du pointage et évite que le prof apparaisse en retard / absent
@@ -316,6 +317,17 @@ export class AttendanceService {
     };
   }
 
+  /** Audit F-T7-05 : refuse toute action sur un cours qui n'a pas lieu à cette date. */
+  private async assertScheduleHeldOn(scheduleId: string, date: string): Promise<void> {
+    if (!(await this.repository.isScheduleHeldOn(scheduleId, date))) {
+      throw new AttendanceModuleError(
+        'Ce cours n\'a pas lieu à cette date (créneau désactivé, remplacé ou déplacé)',
+        409,
+        'SCHEDULE_NOT_ON_DATE'
+      );
+    }
+  }
+
   /**
    * Audit F-T2-02 : un pointage déjà enregistré est rejoué à l'identique
    * (idempotence des rejeux offline) ; une présence déjà tranchée par la
@@ -382,6 +394,15 @@ export class AttendanceService {
 
     if (existing.checked_out_at) {
       throw new AttendanceModuleError('Check-out already recorded', 409, 'CHECKOUT_ALREADY_RECORDED');
+    }
+
+    // Audit F-T7-01 : un cours rejeté ou excusé par la direction est clos.
+    if (existing.validation_status === 'rejected' || existing.status === 'excused') {
+      throw new AttendanceModuleError(
+        'Cette présence a déjà été traitée par la direction',
+        409,
+        'ATTENDANCE_ALREADY_DECIDED'
+      );
     }
 
     const flags = await this.repository.getSchoolFeatureFlags(context.schemaName);
@@ -495,6 +516,10 @@ export class AttendanceService {
     }
 
     const date = input.date ?? currentDateIso();
+    // Audit F-T7-09 : mêmes bornes de date que le check-in (pas de date future,
+    // rattrapage hors ligne limité à 7 jours) et cours réellement prévu ce jour-là.
+    assessAttendanceSync(date, schedule);
+    await this.assertScheduleHeldOn(schedule.scheduleId, date);
     // Le scan QR offline doit refléter l'heure réelle du scan (validateRoomScan
     // utilise scanTime pour vérifier la fenêtre de tolérance autour du créneau).
     const scannedAt = resolveActualOccurredAt(input.clientTimestamp);
@@ -653,6 +678,8 @@ export class AttendanceService {
     }
 
     const date = input.date ?? currentDateIso();
+    assessAttendanceSync(date, schedule);
+    await this.assertScheduleHeldOn(schedule.scheduleId, date);
     const scannedAt = resolveActualOccurredAt(input.clientTimestamp);
 
     if (input.scanType === 'start') {
@@ -777,12 +804,10 @@ export class AttendanceService {
     }));
   }
 
+  // Audit F-T7-07 : heure UTC, comme toSlotDateTime (l'ancienne version
+  // dépendait du fuseau horaire du serveur).
   private computeAfterSlotEndMs(date: string, slotEndTime: string, delayMs: number): number {
-    // slotEndTime est au format "HH:MM", date au format "YYYY-MM-DD"
-    const [hours, minutes] = slotEndTime.split(':').map(Number);
-    
-    const endOfClass = new Date(`${date}T${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:00`);
-    return endOfClass.getTime() + delayMs;
+    return toSlotDateTime(date, slotEndTime).getTime() + delayMs;
   }
 
   // ── NOUVEAU - appel élèves par le prof ────────────────────────────────────
@@ -820,19 +845,21 @@ export class AttendanceService {
       ABSENT_NOTIF_DELAY_AFTER_END_MS
     );
 
-    // Pour la vérification de deadline, on utilise l'heure RÉELLE de l'action
-    // (client_timestamp validé), pas l'heure de synchronisation.
-    // Cas offline : si le prof a soumis l'appel pendant le cours (client_timestamp
-    // dans la fenêtre), on accepte même si la sync arrive des heures plus tard.
-    const actionTime = resolveActualOccurredAt(input.clientTimestamp);
-    // const actionMs = actionTime.getTime();
+    // Audit F-T7-03 : pas d'appel pour un cours futur ni pour un cours qui n'a
+    // pas lieu ce jour-là (absences fantômes, SMS planifiés aux parents).
+    if (input.date > currentDateIso()) {
+      throw new AttendanceModuleError(
+        'Impossible de faire l\'appel d\'un cours à une date future',
+        400,
+        'ATTENDANCE_DATE_IN_FUTURE'
+      );
+    }
+    await this.assertScheduleHeldOn(schedule.scheduleId, input.date);
 
-    // Si actionTime === serverNow c'est soit pas de client_timestamp, soit un
-    // timestamp trop vieux/invalide → on utilise l'heure serveur courante.
-    // Dans le cas offline tardif avec client_timestamp valide, actionMs reflète
-    // l'heure réelle du pointage, ce qui permet d'accepter une sync post-cours.
-
-    if (actionTime.getTime() >= rollcallDeadline) {
+    // Audit F-T7-08 : délai jugé sur l'heure de réception. La grâce de 7 jours
+    // après le cours couvre déjà la synchronisation hors ligne (7 jours) ;
+    // l'heure déclarée par le téléphone l'aurait portée à 14 jours.
+    if (Date.now() >= rollcallDeadline) {
       throw new AttendanceModuleError(
         'Rollcall submission window has closed',
         409,
