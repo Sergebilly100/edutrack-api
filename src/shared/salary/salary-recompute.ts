@@ -1,0 +1,145 @@
+import { sql, type SQL } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+
+type QueryExecutor = NodePgDatabase<Record<string, unknown>>;
+
+/**
+ * Règles uniques de paie (audit T7c : F-T7-13, F-T7-14, F-T7-15).
+ *
+ * Avant, trois recalculs (calcul du mois, validations, écouteur après
+ * check-out/paiement) appliquaient des règles différentes : séances en revue
+ * payables, fiches soldées repassées « à payer », mois passés recalculés au
+ * salaire actuel. Tous passent désormais par ce module.
+ */
+
+/** Indicateur « heures réelles » de l'école courante (schéma en search_path). */
+export const useRealHoursSql = sql`COALESCE((
+  SELECT f.use_real_hours
+  FROM public.tenants t
+  LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
+  WHERE t.schema_name = current_schema()
+  LIMIT 1
+), false)`;
+
+/**
+ * Heures d'une séance (`at` = attendances_teacher, `ts` = time_slots) :
+ * 1. validée par le directeur → heures validées ;
+ * 2. en revue ou rejetée → 0 (jamais payable avant décision) ;
+ * 3. heures validées automatiquement au check-out → ces heures ;
+ * 4. heures réelles : durée mesurée ; sans check-out → 0 jusqu'à décision du
+ *    directeur via « scan de fin manquant » (Q-T7c-1) ;
+ * 5. sinon → durée prévue du créneau.
+ */
+export const attendanceHoursSql = (useRealHours: SQL = useRealHoursSql): SQL => sql`
+  CASE
+    WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
+    WHEN at.validation_status IN ('pending', 'rejected') THEN 0
+    WHEN at.validated_hours IS NOT NULL THEN at.validated_hours
+    WHEN ${useRealHours} AND at.actual_minutes BETWEEN 0 AND 1440 THEN at.actual_minutes / 60.0
+    WHEN ${useRealHours} AND at.actual_minutes IS NOT NULL
+      THEN EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
+    WHEN ${useRealHours} THEN 0
+    ELSE EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
+  END
+`;
+
+/** Séances comptées : prof présent, en retard ou excusé, hors occurrence annulée. */
+export const countedAttendanceJoinSql = sql`
+  FROM attendances_teacher at
+  INNER JOIN schedules s ON s.id = at.schedule_id
+  INNER JOIN time_slots ts ON ts.id = s.time_slot_id
+  WHERE at.status IN ('present', 'late', 'excused')
+    AND NOT EXISTS (
+      SELECT 1 FROM schedule_exceptions se
+      WHERE se.schedule_id = at.schedule_id AND se.exception_date = at.date
+    )
+`;
+
+/**
+ * Recalcule les fiches existantes d'un mois (un prof ou tous).
+ *
+ * - Montant : vacataire = heures × taux de la fiche ; permanent = salaire
+ *   actuel tant que rien n'est payé, puis montant figé (F-T7-15).
+ * - Statut : jamais rétrogradé depuis « payé » ni « contesté » (Q-T7c-2 : un
+ *   ajout d'heures sur un mois soldé reste un complément à payer, pas un
+ *   impayé) ; sinon déduit des paiements enregistrés (F-T7-13).
+ */
+export const recomputeSalaryRecords = async (
+  db: QueryExecutor,
+  params: { monthStart: string; monthEnd: string; teacherId?: string }
+): Promise<void> => {
+  const teacherFilter = params.teacherId
+    ? sql`AND sr.teacher_id = ${params.teacherId}::uuid`
+    : sql``;
+  const attendanceTeacherFilter = params.teacherId
+    ? sql`AND at.teacher_id = ${params.teacherId}::uuid`
+    : sql``;
+
+  await db.execute(sql`
+    WITH totals AS (
+      SELECT at.teacher_id, COALESCE(SUM(${attendanceHoursSql()}), 0)::numeric(8,2) AS hours_done
+      ${countedAttendanceJoinSql}
+        AND at.date BETWEEN ${params.monthStart}::date AND ${params.monthEnd}::date
+        ${attendanceTeacherFilter}
+      GROUP BY at.teacher_id
+    ),
+    payments AS (
+      SELECT
+        sp.salary_record_id,
+        COUNT(*)::int AS payments_count,
+        COALESCE(SUM(sp.amount_fcfa), 0)::int AS paid_amount,
+        COALESCE(SUM(sp.hours_paid), 0)::numeric(8,2) AS paid_hours
+      FROM salary_payments sp
+      INNER JOIN salary_records sr ON sr.id = sp.salary_record_id
+      WHERE sr.period_month = ${params.monthStart}::date
+        ${teacherFilter}
+      GROUP BY sp.salary_record_id
+    ),
+    next AS (
+      SELECT
+        sr.id,
+        t.type::text AS teacher_type,
+        COALESCE(totals.hours_done, 0)::numeric(8,2) AS hours_done,
+        COALESCE(p.payments_count, 0) AS payments_count,
+        COALESCE(p.paid_amount, 0) AS paid_amount,
+        COALESCE(p.paid_hours, 0) AS paid_hours,
+        (COALESCE(p.payments_count, 0) > 0 OR sr.paid_at IS NOT NULL OR sr.status = 'paid') AS has_payment,
+        CASE
+          WHEN t.type = 'permanent' THEN
+            CASE
+              WHEN COALESCE(p.payments_count, 0) > 0 OR sr.paid_at IS NOT NULL OR sr.status = 'paid'
+                THEN sr.total_fcfa
+              ELSE COALESCE(t.monthly_salary, sr.total_fcfa)
+            END
+          ELSE ROUND(COALESCE(totals.hours_done, 0) * sr.hourly_rate)::int
+        END AS total_fcfa,
+        sr.status AS current_status
+      FROM salary_records sr
+      INNER JOIN teachers t ON t.id = sr.teacher_id
+      LEFT JOIN totals ON totals.teacher_id = sr.teacher_id
+      LEFT JOIN payments p ON p.salary_record_id = sr.id
+      WHERE sr.period_month = ${params.monthStart}::date
+        ${teacherFilter}
+    )
+    UPDATE salary_records sr
+    SET
+      hours_done = next.hours_done,
+      total_fcfa = next.total_fcfa,
+      status = CASE
+        WHEN next.current_status IN ('paid', 'disputed') THEN next.current_status
+        -- Permanent : soldé si les paiements couvrent le montant (une fiche
+        -- historique marquée payée sans ligne de paiement est soldée).
+        WHEN next.teacher_type = 'permanent'
+          AND (next.paid_amount >= next.total_fcfa OR (next.has_payment AND next.payments_count = 0))
+          THEN 'paid'::salary_status
+        WHEN next.teacher_type <> 'permanent' AND next.hours_done > 0 AND next.paid_hours >= next.hours_done
+          THEN 'paid'::salary_status
+        WHEN next.teacher_type <> 'permanent' AND next.hours_done <= 0 AND NOT next.has_payment
+          THEN 'nothing_to_pay'::salary_status
+        ELSE 'pending'::salary_status
+      END,
+      updated_at = NOW()
+    FROM next
+    WHERE sr.id = next.id
+  `);
+};

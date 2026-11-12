@@ -20,6 +20,22 @@ type ServiceContext = {
   role: string;
 };
 
+/**
+ * Audit F-T7-16 / Q-T7c-3 : les heures créditées par le directeur ne peuvent
+ * pas dépasser la durée du créneau (une faute de frappe de 10 h sur un cours
+ * d'une heure passait).
+ */
+const assertValidatedHoursWithinSlot = (validatedHours: number | undefined, slotHours: number): void => {
+  if (validatedHours === undefined) return;
+  if (validatedHours > slotHours + 0.01) {
+    throw new ValidationModuleError(
+      `Les heures validées (${validatedHours} h) dépassent la durée du cours (${Math.round(slotHours * 100) / 100} h)`,
+      400,
+      'VALIDATED_HOURS_EXCEED_SLOT'
+    );
+  }
+};
+
 export class ValidationsService {
   constructor(private readonly repository: ValidationsRepository) {}
 
@@ -46,6 +62,7 @@ export class ValidationsService {
         throw new ValidationModuleError('Validation not found', 404, 'VALIDATION_NOT_FOUND');
       }
       const fullHours = Number(ctx.schedule_duration_minutes) / 60;
+      assertValidatedHoursWithinSlot(input.validatedHours, fullHours);
       const validatedHours = input.validatedHours ?? fullHours;
       await this.repository.approve(
         { attendanceId: input.attendanceId, validatedHours, validatedBy: context.userId },
@@ -309,6 +326,11 @@ export class ValidationsService {
         409,
         'END_SCAN_ACTION_ALREADY_SET'
       );
+    }
+
+    if (input.action === 'warned' && input.validatedHours !== undefined) {
+      const ctx = await this.repository.findValidationContext(input.attendanceId);
+      assertValidatedHoursWithinSlot(input.validatedHours, Number(ctx?.schedule_duration_minutes ?? 0) / 60);
     }
 
     await this.repository.applyEndScanAction({

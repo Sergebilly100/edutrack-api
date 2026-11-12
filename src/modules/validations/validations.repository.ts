@@ -15,6 +15,7 @@ import type {
 } from './validations.types.js';
 
 import { formatDecimalHours } from "../../shared/utils/time.js";
+import { recomputeSalaryRecords } from '../../shared/salary/salary-recompute.js';
 
 export type QueryExecutor = NodePgDatabase<Record<string, unknown>>;
 
@@ -714,63 +715,13 @@ export class ValidationsRepository {
     `);
   }
 
+  /** Audit T7c : règles de paie uniques (src/shared/salary/salary-recompute.ts). */
   async recomputeTeacherSalaryForMonth(params: {
     teacherId: string;
     monthStart: string;
     monthEnd: string;
   }, tx?: QueryExecutor): Promise<void> {
-    const db = tx ?? this.db;
-    await db.execute(sql`
-      WITH feature_flags AS (
-        SELECT COALESCE(f.use_real_hours, false) AS use_real_hours
-        FROM public.tenants t
-        LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
-        WHERE t.schema_name = current_schema()
-        LIMIT 1
-      ),
-      totals AS (
-        SELECT
-          COALESCE(
-            SUM(
-              CASE
-                WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
-                WHEN at.validation_status IN ('pending', 'rejected') THEN 0
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.actual_minutes IS NOT NULL
-                  THEN at.actual_minutes / 60.0
-                ELSE EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-              END
-            ),
-            0
-          )::numeric(8,2) AS hours_done
-        FROM attendances_teacher at
-        INNER JOIN schedules s ON s.id = at.schedule_id
-        AND NOT EXISTS (
-          SELECT 1 FROM schedule_exceptions se
-          WHERE se.schedule_id = s.id AND se.exception_date = at.date
-        )
-        INNER JOIN time_slots ts ON ts.id = s.time_slot_id
-        WHERE at.teacher_id = ${params.teacherId}
-          AND at.date BETWEEN ${params.monthStart}::date AND ${params.monthEnd}::date
-          AND at.status IN ('present', 'late', 'excused')
-      )
-      UPDATE salary_records sr
-      SET
-        hours_done = totals.hours_done,
-        total_fcfa = CASE
-          WHEN t.type = 'permanent' THEN COALESCE(t.monthly_salary, sr.total_fcfa)
-          ELSE ROUND(totals.hours_done * sr.hourly_rate)::int
-        END,
-        status = CASE
-          WHEN sr.status = 'disputed' THEN sr.status
-          WHEN t.type = 'vacataire' AND totals.hours_done <= 0 THEN 'nothing_to_pay'::salary_status
-          ELSE 'pending'::salary_status
-        END
-      FROM totals, teachers t
-      WHERE sr.teacher_id = ${params.teacherId}
-        AND sr.period_month = ${params.monthStart}::date
-        AND t.id = sr.teacher_id
-    `);
+    await recomputeSalaryRecords(tx ?? this.db, params);
   }
 
   async recomputeForAttendanceDate(teacherId: string, date: string, tx?: QueryExecutor): Promise<void> {
@@ -1046,7 +997,17 @@ export class ValidationsRepository {
         validated_by = NULL,
         validated_at = NULL,
         validated_hours = NULL,
-        status = 'present'::attendance_teacher_status
+        -- Audit F-T7-16 : rétablit « en retard » si le retard dépasse la
+        -- tolérance de l'école (la sanction avait forcé « absent »).
+        status = CASE
+          WHEN checked_in_at IS NULL THEN 'absent'::attendance_teacher_status
+          WHEN COALESCE(late_minutes, 0) > COALESCE((
+            SELECT late_minutes FROM risk_alert_rules
+            WHERE subject_type = 'teacher' AND signal_type = 'lateness'
+            LIMIT 1
+          ), 15) THEN 'late'::attendance_teacher_status
+          ELSE 'present'::attendance_teacher_status
+        END
       WHERE id = ${attendanceId}
     `);
   }

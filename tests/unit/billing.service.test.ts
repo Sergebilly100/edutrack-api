@@ -477,6 +477,40 @@ describe('BillingService', () => {
       const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
       expect(upsertCall[0].status).toBe('disputed');
     });
+
+    // Audit T7c (F-T7-13 / F-T7-15) : une fiche soldée n'est jamais rétrogradée
+    // et garde le montant figé au paiement.
+    it('garde « payé » et le montant figé d\'un permanent après une hausse de salaire', async () => {
+      repository.listTeacherMonthlyMetrics.mockResolvedValue([
+        makePermanentMetricRow({
+          salary_status: 'paid', monthly_salary: 400000, stored_total_fcfa: 350000,
+          paid_amount: '350000', paid_at: '2026-04-15T10:00:00Z', hours_done: '80',
+        }),
+      ]);
+      repository.hasSalaryStatusValue.mockResolvedValue(true);
+      repository.batchUpsertSalaryRecords.mockResolvedValue(1);
+
+      await service.computeSalaryRecords('2026-04');
+
+      const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
+      expect(upsertCall[0]).toMatchObject({ status: 'paid', totalFcfa: 350000 });
+    });
+
+    it('garde « payé » et le taux figé d\'un vacataire quand des heures s\'ajoutent', async () => {
+      repository.listTeacherMonthlyMetrics.mockResolvedValue([
+        makeMetricRow({
+          salary_status: 'paid', hourly_rate: 6000, stored_hourly_rate: 5000,
+          paid_hours: '8', paid_amount: '40000', hours_done: '10',
+        }),
+      ]);
+      repository.hasSalaryStatusValue.mockResolvedValue(true);
+      repository.batchUpsertSalaryRecords.mockResolvedValue(1);
+
+      await service.computeSalaryRecords('2026-04');
+
+      const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
+      expect(upsertCall[0]).toMatchObject({ status: 'paid', hourlyRate: 5000, totalFcfa: 50000 });
+    });
   });
 
   // ── updateSalaryRecordStatus - permanent ─────────────────────────────────

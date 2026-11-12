@@ -563,25 +563,40 @@ export class BillingService {
         continue;
       }
 
-      const totalFcfa =
-        row.teacher_type === 'permanent'
-          ? row.monthly_salary ?? 0
-          : Math.round(hoursDone * (row.hourly_rate ?? 0));
       const currentStatus = row.salary_status;
       const paidHoursFromPayments = BillingRepository.toNumber(row.paid_hours);
       const paidHours = paidHoursFromPayments;
       const paidAmountFromPayments = BillingRepository.toNumber(row.paid_amount);
+      // Audit F-T7-15 : dès qu'un paiement existe, le montant (permanent) et le
+      // taux (vacataire) de la fiche sont figés - une révision ultérieure du
+      // salaire ne réécrit pas un mois déjà engagé.
+      const hasPayment = hasMeaningfulValue(paidAmountFromPayments)
+        || hasMeaningfulValue(paidHours)
+        || Boolean(row.paid_at)
+        || currentStatus === 'paid';
+      const storedHourlyRate = row.stored_hourly_rate ?? null;
+      const storedTotalFcfa = row.stored_total_fcfa ?? null;
+      const hourlyRate = hasPayment && storedHourlyRate !== null
+        ? BillingRepository.toNumber(storedHourlyRate)
+        : row.hourly_rate ?? 0;
+      const totalFcfa =
+        row.teacher_type === 'permanent'
+          ? (hasPayment && storedTotalFcfa !== null ? BillingRepository.toNumber(storedTotalFcfa) : row.monthly_salary ?? 0)
+          : Math.round(hoursDone * hourlyRate);
       const paidAmount =
         hasMeaningfulValue(paidAmountFromPayments) || !row.paid_at ? paidAmountFromPayments : totalFcfa;
 
+      // Audit F-T7-13 / Q-T7c-2 : une fiche soldée (ou contestée) n'est jamais
+      // rétrogradée par un recalcul ; des heures ajoutées après coup restent un
+      // complément à payer, pas un impayé.
       const nextStatus: SalaryRecordStatus =
-        currentStatus === 'disputed'
-          ? 'disputed'
-          : row.teacher_type === 'vacataire' && hoursDone <= HOURS_PRECISION_EPSILON
+        currentStatus === 'disputed' || currentStatus === 'paid'
+          ? currentStatus
+          : row.teacher_type === 'vacataire' && hoursDone <= HOURS_PRECISION_EPSILON && !hasPayment
             ? 'nothing_to_pay'
             : row.teacher_type === 'permanent'
               ? (paidAmount + HOURS_PRECISION_EPSILON >= totalFcfa ? 'paid' : 'pending')
-              : (paidHours + HOURS_PRECISION_EPSILON >= hoursDone ? 'paid' : 'pending');
+              : (hoursDone > HOURS_PRECISION_EPSILON && paidHours + HOURS_PRECISION_EPSILON >= hoursDone ? 'paid' : 'pending');
       const storedStatus =
         nextStatus === 'nothing_to_pay' && !canStoreNothingToPay ? 'pending' : nextStatus;
 
@@ -590,7 +605,7 @@ export class BillingService {
         periodMonth: monthStart,
         hoursPlanned,
         hoursDone,
-        hourlyRate: row.hourly_rate ?? 0,
+        hourlyRate,
         totalFcfa,
         status: storedStatus,
         notes: row.notes,

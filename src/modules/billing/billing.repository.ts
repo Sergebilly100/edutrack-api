@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { attendanceHoursSql, countedAttendanceJoinSql } from '../../shared/salary/salary-recompute.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { db as publicDb } from '../../shared/database/db.js';
@@ -20,6 +21,9 @@ type SalaryMetricRow = {
   salary_record_id: string | null;
   /** Heures figées dans la fiche au dernier calcul (null = fiche absente). */
   stored_hours_done: string | number | null;
+  /** Montant et taux figés dans la fiche (instantané, audit F-T7-15). */
+  stored_total_fcfa: number | null;
+  stored_hourly_rate: number | null;
   salary_status: SalaryRecordStatus | null;
   paid_at: string | null;
   paid_by: string | null;
@@ -134,22 +138,12 @@ export class BillingRepository {
   async listTeacherMonthlyMetrics(monthStart: string, monthEnd: string, teacherId?: string): Promise<SalaryMetricRow[]> {
 
     const result = await this.db.execute<SalaryMetricRow>(sql`
-      -- CTE 1: Récupère le flag use_real_hours depuis public.school_sms_features
-      -- Ce flag détermine si on utilise actual_minutes (durée réelle mesurée) ou la durée planifiée du créneau
-      WITH feature_flags AS (
-        SELECT COALESCE(f.use_real_hours, false) AS use_real_hours
-        FROM public.tenants t
-        LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
-        WHERE t.schema_name = current_schema()
-        LIMIT 1
-      ),
-
-      -- CTE 2: Génère une série de dates pour le mois ciblé (ex: 2026-04-01 à 2026-04-30)
-      month_days AS (
+      -- CTE 1: jours du mois ciblé
+      WITH month_days AS (
         SELECT generate_series(${monthStart}::date, ${monthEnd}::date, interval '1 day')::date AS d
       ),
 
-      -- CTE 3: Calcule les heures PLANIFIÉES en croisant l'EDT (schedules + schedule_periods) avec les créneaux (time_slots)
+      -- CTE 2: Calcule les heures PLANIFIÉES en croisant l'EDT (schedules + schedule_periods) avec les créneaux (time_slots)
       -- On somme la durée de tous les créneaux prévus dans le mois pour chaque professeur
       planned AS (
         SELECT
@@ -175,44 +169,16 @@ export class BillingRepository {
         GROUP BY s.teacher_id
       ),
 
-      -- CTE 4: Calcule les heures EFFECTUÉES (hours_done) selon 4 priorités :
-      --   1. Si validation_status='approved' → utiliser validated_hours (validation manuelle directeur)
-      --   2. Si validation_status IN ('pending','rejected') → 0 (heures rejetées ou en attente = pas comptabilisées)
-      --   3. Si validated_hours est renseigné → utiliser cette valeur (auto-validation du créneau complet)
-      --   4. Si use_real_hours=true ET actual_minutes valide → utiliser actual_minutes / 60
-      --   5. Sinon → utiliser la durée planifiée du créneau (fallback hors heures réelles)
-      -- Seules les présences avec status IN ('present', 'late', 'excused') sont comptées
+      -- CTE 3: heures EFFECTUÉES - règles de paie uniques (audit T7c,
+      -- src/shared/salary/salary-recompute.ts) : séances en revue ou rejetées à 0,
+      -- heures validées prioritaires, occurrences annulées exclues.
       done_hours AS (
         SELECT
-          s.teacher_id,
-          COALESCE(
-            SUM(
-              CASE
-                WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
-                WHEN at.validation_status IN ('pending', 'rejected') THEN 0
-                WHEN at.validated_hours IS NOT NULL THEN at.validated_hours
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.actual_minutes IS NOT NULL
-                  -- Validation: actual_minutes doit être dans [0, 1440]
-                  -- La contrainte DB le garantit, mais on ajoute une sécurité supplémentaire
-                  AND at.actual_minutes >= 0
-                  AND at.actual_minutes <= 1440
-                  THEN at.actual_minutes / 60.0
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.actual_minutes IS NOT NULL
-                  THEN EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false) THEN 0
-                ELSE EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-              END
-            ),
-            0
-          )::numeric(8,2) AS hours_done
-        FROM attendances_teacher at
-        INNER JOIN schedules s ON s.id = at.schedule_id
-        INNER JOIN time_slots ts ON ts.id = s.time_slot_id
-        WHERE at.date BETWEEN ${monthStart}::date AND ${monthEnd}::date
-          AND at.status IN ('present', 'late', 'excused')
-        GROUP BY s.teacher_id
+          at.teacher_id,
+          COALESCE(SUM(${attendanceHoursSql()}), 0)::numeric(8,2) AS hours_done
+        ${countedAttendanceJoinSql}
+          AND at.date BETWEEN ${monthStart}::date AND ${monthEnd}::date
+        GROUP BY at.teacher_id
       )
 
       -- SELECT principal : agrège les données de tous les professeurs avec leurs métriques de salaire
@@ -230,6 +196,8 @@ export class BillingRepository {
         END AS total_fcfa,
         sr.id AS salary_record_id,
         sr.hours_done::numeric(8,2) AS stored_hours_done,
+        sr.total_fcfa AS stored_total_fcfa,
+        sr.hourly_rate AS stored_hourly_rate,
         sr.status::text AS salary_status,
         sr.paid_at::text AS paid_at,
         sr.paid_by,
@@ -256,34 +224,12 @@ export class BillingRepository {
       -- Utilisé pour les vacataires avec paiements partiels : permet de savoir combien d'heures ont été faites depuis le dernier versement
       LEFT JOIN LATERAL (
         SELECT
-          COALESCE(
-            SUM(
-              CASE
-                WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
-                WHEN at.validation_status IN ('pending', 'rejected') THEN 0
-                WHEN at.validated_hours IS NOT NULL THEN at.validated_hours
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.actual_minutes IS NOT NULL
-                  AND at.actual_minutes >= 0
-                  AND at.actual_minutes <= 1440
-                  THEN at.actual_minutes / 60.0
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.actual_minutes IS NOT NULL
-                  THEN EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false) THEN 0
-                ELSE EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-              END
-            ),
-            0
-          )::numeric(8,2) AS hours_done_since_paid
-        FROM attendances_teacher at
-        INNER JOIN schedules s ON s.id = at.schedule_id
-        INNER JOIN time_slots ts ON ts.id = s.time_slot_id
-        WHERE sr.id IS NOT NULL
+          COALESCE(SUM(${attendanceHoursSql()}), 0)::numeric(8,2) AS hours_done_since_paid
+        ${countedAttendanceJoinSql}
+          AND sr.id IS NOT NULL
           AND sr.paid_at IS NOT NULL
           AND at.teacher_id = t.id
           AND at.date BETWEEN ${monthStart}::date AND ${monthEnd}::date
-          AND at.status IN ('present', 'late', 'excused')
           AND ((at.date::timestamp + ts.end_time)::timestamp > sr.paid_at)
       ) done_after_payment ON true
 
@@ -364,14 +310,7 @@ export class BillingRepository {
   ): Promise<TeacherDailyRow[]> {
 
     const result = await this.db.execute<TeacherDailyRow>(sql`
-      WITH feature_flags AS (
-        SELECT COALESCE(f.use_real_hours, false) AS use_real_hours
-        FROM public.tenants t
-        LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
-        WHERE t.schema_name = current_schema()
-        LIMIT 1
-      ),
-      month_days AS (
+      WITH month_days AS (
         SELECT generate_series(${monthStart}::date, ${monthEnd}::date, interval '1 day')::date AS d
       )
       SELECT
@@ -388,21 +327,7 @@ export class BillingRepository {
         at.validation_status::text AS validation_status,
         at.checked_in_at::text,
         COALESCE(at.checked_out_at, at.room_scan_end_at)::text AS room_scan_end_at,
-        CASE
-          WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)::numeric(8,2)
-          WHEN at.validation_status IN ('pending', 'rejected') THEN 0::numeric(8,2)
-          WHEN at.validated_hours IS NOT NULL THEN at.validated_hours::numeric(8,2)
-          WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-            AND at.actual_minutes IS NOT NULL
-            AND at.actual_minutes >= 0
-            AND at.actual_minutes <= 1440
-            THEN (at.actual_minutes / 60.0)::numeric(8,2)
-          WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-            AND at.actual_minutes IS NOT NULL
-            THEN (EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0)::numeric(8,2)
-          WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false) THEN 0::numeric(8,2)
-          ELSE (EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0)::numeric(8,2)
-        END AS hours_done,
+        (${attendanceHoursSql()})::numeric(8,2) AS hours_done,
         at.late_minutes,
         at.room_mismatch,
         rollcall.has_rollcall
