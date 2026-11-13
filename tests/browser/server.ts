@@ -19,6 +19,10 @@ await queryPublic(`INSERT INTO public.school_sms_features (tenant_id, is_enabled
  VALUES ($1, true, true, 1000) ON CONFLICT (tenant_id) DO UPDATE SET is_enabled=true, monetize_parent_alerts=true, sms_unit_price_fcfa=1000`, [tenant!.id]);
 const today = new Date().toISOString().slice(0, 10);
 const year = new Date().getUTCFullYear();
+// Audit F-T11-07 : la période QA entre en révision aujourd'hui (parcours de révision) ; une
+// évaluation datée d'aujourd'hui y est refusée (NEXT_GRADING_PERIOD_REQUIRED), ce qui bloquait
+// le démarrage de la suite chaque jour. Le devoir est donc daté de la veille.
+const dayBeforeReview = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 await queryTenant("UPDATE school_years SET status='closed' WHERE status='active'");
 const [schoolYear] = await queryTenant<{ id: string }>(`INSERT INTO school_years (label, start_date, end_date, end_of_year_review_start_date, status)
  VALUES ($1, $2, $3, $4, 'active') RETURNING id`, [`QA ${year}`, `${year}-01-01`, `${year+1}-12-31`, `${year+1}-11-01`]);
@@ -31,6 +35,8 @@ const [registrationClass] = await queryTenant<{ id: string }>(
   [level!.id, schoolYear!.id]);
 const [klass] = await queryTenant<{ id: string }>("SELECT id FROM classes WHERE name='Classe QA'");
 const [subject] = await queryTenant<{ id: string }>("INSERT INTO subjects (level_id, name, coefficient) VALUES ($1, 'Mathematiques', 4) RETURNING id", [level!.id]);
+// Audit F-T11-07 : la saisie des notes exige désormais une affectation professeur-matière-classe.
+await queryTenant('INSERT INTO teacher_subject_assignments (teacher_id, subject_id, class_id) VALUES ($1, $2, $3)', [context.teacherId, subject!.id, klass!.id]);
 const [period] = await queryTenant<{ id: string }>(`INSERT INTO grading_periods (school_year_id, type, order_index, label, start_date, review_start_date, end_date)
  VALUES ($1, 'trimester', 1, 'Période QA', $2, $3, $4) RETURNING id`, [schoolYear!.id, `${year}-01-01`, today, `${year}-12-31`]);
 const director = await getAuthHeaders('director');
@@ -54,7 +60,7 @@ for (const phone of ['2250700008899', '2250700008898']) {
     VALUES ('Parent QA', $1, $2, true, false) RETURNING id`, [phone, await argon2.hash('ParentQa!2026')]);
   for (const studentId of studentIds) await queryTenant('INSERT INTO parent_student_links (parent_id, student_id) VALUES ($1, $2)', [parent!.id, studentId]);
 }
-const evaluation = await request().post('/api/v1/evaluations').set(teacher).send({ classId: klass!.id, subjectId: subject!.id, gradingPeriodId: period!.id, type: 'scheduled', coefficient: 1, label: 'Devoir QA', evaluationDate: today });
+const evaluation = await request().post('/api/v1/evaluations').set(teacher).send({ classId: klass!.id, subjectId: subject!.id, gradingPeriodId: period!.id, type: 'scheduled', coefficient: 1, label: 'Devoir QA', evaluationDate: dayBeforeReview });
 assertOk(evaluation);
 for (const studentId of studentIds) assertOk(await request().put(`/api/v1/evaluations/${evaluation.body.evaluation.id}/grades`).set(teacher).send({ studentId, score: 16, maxScore: 20 }));
 assertOk(await request().put('/api/v1/class-subject-completion').set(teacher).send({ classId: klass!.id, subjectId: subject!.id, gradingPeriodId: period!.id, status: 'in_progress', calculationStarted: true }));
