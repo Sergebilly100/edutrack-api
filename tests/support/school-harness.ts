@@ -626,4 +626,12 @@ export const stopTestApp = async (): Promise<void> => {
   await pool.query(`DROP SCHEMA IF EXISTS ${quoteIdentifier(TEST_SCHEMA_NAME)} CASCADE`);
   await purgeOrphanTestTenants();
   await pool.end();
+  // Audit F-T12-02 : chaque fichier recharge l'application dans le même processus
+  // (singleFork) ; sans fermeture, ses pools PostgreSQL et Redis s'accumulaient d'un fichier
+  // à l'autre (≈ 1 connexion par fichier) jusqu'à saturer PostgreSQL (CREATE SCHEMA en échec).
+  const [{ closeDbPool }, { closeSharedRedis }] = await Promise.all([
+    import('../../src/shared/database/db.js'),
+    import('../../src/shared/queue/shared-redis.js'),
+  ]);
+  await Promise.allSettled([closeDbPool(), closeSharedRedis()]);
 };

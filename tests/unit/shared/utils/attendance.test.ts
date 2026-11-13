@@ -139,4 +139,39 @@ describe('shared/utils/attendance', () => {
 
     expect(result).toEqual({ valid: true, alertType: null });
   });
+
+  // Audit F-T12-04 (test de mutation) : bornes qui n'étaient vérifiées par aucun test.
+  describe('bornes', () => {
+    const start = new Date('2026-04-14T07:30:00Z');
+    const end = new Date('2026-04-14T09:00:00Z');
+
+    it('pointage exactement à la fin du cours : en retard, pas absent', () => {
+      expect(calculateAttendanceStatus(end, start, end)).toEqual({ status: 'late', lateMinutes: 90 });
+    });
+
+    it('les secondes ne comptent pas : 15 min 59 s de retard reste dans une tolérance de 15 min', () => {
+      expect(calculateAttendanceStatus(new Date('2026-04-14T07:45:59Z'), start, end)).toEqual({ status: 'present', lateMinutes: 15 });
+      expect(calculateAttendanceStatus(new Date('2026-04-14T07:46:00Z'), start, end)).toEqual({ status: 'late', lateMinutes: 16 });
+    });
+
+    it('arrivée en avance : présent, retard nul', () => {
+      expect(calculateAttendanceStatus(new Date('2026-04-14T07:20:00Z'), start, end)).toEqual({ status: 'present', lateMinutes: 0 });
+    });
+
+    it('scan QR à la seconde de fin du cours : encore valide', () => {
+      expect(validateRoomScan({
+        scannedRoomToken: 'room-a', expectedRoomToken: 'room-a', scheduleDate: '2026-04-14',
+        slotStartTime: '07:30:00', slotEndTime: '09:00:00', scanTime: end,
+      })).toEqual({ valid: true, alertType: null });
+    });
+
+    it('scan QR 10 min avant le début : valide ; 10 min et 1 s avant : hors fenêtre', () => {
+      const scan = (scanTime: Date) => validateRoomScan({
+        scannedRoomToken: 'room-a', expectedRoomToken: 'room-a', scheduleDate: '2026-04-14',
+        slotStartTime: '07:30:00', slotEndTime: '09:00:00', scanTime,
+      });
+      expect(scan(new Date('2026-04-14T07:20:00Z')).valid).toBe(true);
+      expect(scan(new Date('2026-04-14T07:19:59Z')).valid).toBe(false);
+    });
+  });
 });

@@ -30,4 +30,11 @@ describe('needsSalaryRecalculation', () => {
     expect(needsSalaryRecalculation(permanent)).toBe(true);
     expect(needsSalaryRecalculation({ ...permanent, hours_planned: 0 })).toBe(false);
   });
+  // Audit F-T12-04 (test de mutation) : cas limites non couverts.
+  it('vacataire sans heure prévue mais avec des heures faites : fiche requise', () => {
+    expect(needsSalaryRecalculation({ ...base, hours_planned: 0, hours_done: 2, salary_record_id: null, stored_hours_done: null })).toBe(true);
+  });
+  it('fiche existante sans heures figées : à recalculer', () => {
+    expect(needsSalaryRecalculation({ ...base, stored_hours_done: null })).toBe(true);
+  });
 });

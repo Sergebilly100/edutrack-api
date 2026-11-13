@@ -290,6 +290,62 @@ describe('BillingService', () => {
       });
     };
 
+    // Audit F-T12-04 (test de mutation) : montants du détail de paie non vérifiés jusqu'ici.
+    describe('montants du détail (bornes)', () => {
+      const pastAbsent = () => makeDailyRow({ date: isoDaysFromNow(-7), attendance_status: 'absent', hours_planned: '2', hours_done: '0' })
+      const pastDone = () => makeDailyRow({ date: isoDaysFromNow(-6), attendance_status: 'present', hours_planned: '2', hours_done: '2', validation_status: 'not_required' })
+      const future = () => makeDailyRow({ date: isoDaysFromNow(7), attendance_status: null, hours_planned: '1.5', hours_done: '0' })
+
+      it('vacataire : absences, gain acquis et gain potentiel au taux horaire (arrondis au franc)', async () => {
+        setupDetails('vacataire', [pastAbsent(), pastDone(), future()])
+        const { summary } = await service.getTeacherSalaryDetails('teacher-1', '2026-04')
+        expect(summary.absenceAmount).toBe(10000)
+        expect(summary.currentEarnedAmount).toBe(10000)
+        expect(summary.remainingPotentialAmount).toBe(7500)
+      })
+
+      it('permanent : ni montant d\'absence ni gain potentiel (salaire forfaitaire)', async () => {
+        setupDetails('permanent', [pastAbsent(), pastDone(), future()])
+        const { summary } = await service.getTeacherSalaryDetails('teacher-1', '2026-04')
+        expect(summary.absenceAmount).toBe(0)
+        expect(summary.remainingPotentialAmount).toBe(0)
+      })
+
+      it('vacataire sans taux : montants inconnus (null), jamais 0', async () => {
+        setupDetails('vacataire', [pastAbsent(), pastDone()])
+        repository.findTeacherById.mockResolvedValue(makeTeacherEntity({ teacher_type: 'vacataire', hourly_rate: null, monthly_salary: null }))
+        const { summary } = await service.getTeacherSalaryDetails('teacher-1', '2026-04')
+        expect(summary.absenceAmount).toBeNull()
+        expect(summary.currentEarnedAmount).toBeNull()
+      })
+
+      it('montants arrondis au franc le plus proche (pas tronqués)', async () => {
+        const absent = makeDailyRow({ date: isoDaysFromNow(-7), attendance_status: 'absent', hours_planned: '1.5', hours_done: '0' })
+        const later = makeDailyRow({ date: isoDaysFromNow(7), attendance_status: null, hours_planned: '1.5', hours_done: '0' })
+        setupDetails('vacataire', [absent, later])
+        repository.findTeacherById.mockResolvedValue(makeTeacherEntity({ teacher_type: 'vacataire', hourly_rate: 3333, monthly_salary: null }))
+        const { summary } = await service.getTeacherSalaryDetails('teacher-1', '2026-04')
+        expect(summary.absenceAmount).toBe(5000) // 1,5 h × 3 333 = 4 999,5
+        expect(summary.remainingPotentialAmount).toBe(5000)
+      })
+
+      it('vacataire avec des heures mais un taux à 0 : rien à payer', async () => {
+        setupDetails('vacataire', [pastDone()])
+        repository.findTeacherById.mockResolvedValue(makeTeacherEntity({ teacher_type: 'vacataire', hourly_rate: 0, monthly_salary: null }))
+        repository.listTeacherMonthlyMetrics.mockResolvedValue([makeMetricRow({ hours_planned: '2', hours_done: '2', salary_record_id: 'rec-1' })])
+        expect((await service.getTeacherSalaryDetails('teacher-1', '2026-04')).summary.status).toBe('nothing_to_pay')
+      })
+
+      it('paiement partiel : vrai si moins d\'heures payées que faites, faux à égalité', async () => {
+        setupDetails('vacataire', [pastDone()])
+        repository.listTeacherMonthlyMetrics.mockResolvedValue([makeMetricRow({ hours_planned: '2', hours_done: '2', salary_record_id: 'rec-1' })])
+        repository.getSalaryPaymentsSummary.mockResolvedValue({ paid_hours: 1, paid_amount: 5000, payments_count: 1, last_paid_at: null })
+        expect((await service.getTeacherSalaryDetails('teacher-1', '2026-04')).summary.isPartiallyPaid).toBe(true)
+        repository.getSalaryPaymentsSummary.mockResolvedValue({ paid_hours: 2, paid_amount: 10000, payments_count: 1, last_paid_at: null })
+        expect((await service.getTeacherSalaryDetails('teacher-1', '2026-04')).summary.isPartiallyPaid).toBe(false)
+      })
+    })
+
     it('permanent : un cours passé à durée réduite ne laisse aucune heure restante', async () => {
       // Cours passé de 2h fait en 30 min (validé) + cours futur de 2h non marqué.
       // Restant attendu = 2h (le futur uniquement), PAS 3.5h.

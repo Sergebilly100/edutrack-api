@@ -109,3 +109,50 @@ describe('finance calculations', () => {
     expect(amountFromCumulativeStep(steps[1]!, steps[0]!)).toBe(66_666.67);
   });
 });
+
+// Audit F-T12-04 (test de mutation) : règles d'argent que les tests ne vérifiaient pas.
+describe('bornes des calculs de scolarité', () => {
+  it('reste à payer = total dû − encaissé, jamais négatif', () => {
+    expect(resolveIndividualFinancialStatus({ totalDue: 250000, cumulativeExpectedAtDate: 100000, confirmedPaid: 150000 }))
+      .toMatchObject({ coveredAmount: 150000, remainingDue: 100000, standing: 'up_to_date' });
+    expect(resolveIndividualFinancialStatus({ totalDue: 250000, cumulativeExpectedAtDate: 100000, confirmedPaid: 300000 }).remainingDue).toBe(0);
+    expect(resolveIndividualFinancialStatus({ totalDue: 250000, cumulativeExpectedAtDate: 100000, confirmedPaid: 99999 }).standing).toBe('late');
+  });
+
+  it('solde annuel et « à échoir » : à échoir = reste annuel − retard à date', () => {
+    expect(calculateAnnualFinancialBalances({ annualTotalDue: 300000, collected: 100000, overdueToDate: 50000 }))
+      .toEqual({ annualRemaining: 200000, upcomingDue: 150000 });
+  });
+
+  it('arrondi monétaire au centime le plus proche (pas une troncature)', () => {
+    expect(calculateStudentTotalDue({ planTotalAmount: 100.005, discountAmount: 0 })).toBe(100.01);
+    expect(amountFromCumulativeStep({ dueDate: '2026-10-01', cumulativeAmountExpected: 50000 })).toBe(50000);
+  });
+
+  describe('validation d\'un échéancier cumulatif', () => {
+    const ok = [
+      { dueDate: '2026-10-01', cumulativeAmountExpected: 100000 },
+      { dueDate: '2027-01-01', cumulativeAmountExpected: 250000 },
+    ];
+    it('accepte un échéancier croissant qui atteint exactement le total', () => {
+      expect(isValidCumulativeSchedule(ok, 250000)).toBe(true);
+    });
+    it('refuse un échéancier vide', () => {
+      expect(isValidCumulativeSchedule([], 0)).toBe(false);
+    });
+    it('refuse une étape à 0 ou négative', () => {
+      expect(isValidCumulativeSchedule([{ dueDate: '2026-10-01', cumulativeAmountExpected: 0 }], 0)).toBe(false);
+      expect(isValidCumulativeSchedule([{ dueDate: '2026-10-01', cumulativeAmountExpected: -5 }, { dueDate: '2026-11-01', cumulativeAmountExpected: 10 }], 10)).toBe(false);
+    });
+    it('refuse deux échéances à la même date', () => {
+      expect(isValidCumulativeSchedule([{ dueDate: '2026-10-01', cumulativeAmountExpected: 100000 }, { dueDate: '2026-10-01', cumulativeAmountExpected: 250000 }], 250000)).toBe(false);
+    });
+    it('refuse un cumul qui stagne ou dépasse le total', () => {
+      expect(isValidCumulativeSchedule([{ dueDate: '2026-10-01', cumulativeAmountExpected: 100000 }, { dueDate: '2026-11-01', cumulativeAmountExpected: 100000 }], 100000)).toBe(false);
+      expect(isValidCumulativeSchedule([{ dueDate: '2026-10-01', cumulativeAmountExpected: 300000 }], 250000)).toBe(false);
+    });
+    it('refuse un échéancier qui n\'atteint pas le total', () => {
+      expect(isValidCumulativeSchedule(ok, 300000)).toBe(false);
+    });
+  });
+});
