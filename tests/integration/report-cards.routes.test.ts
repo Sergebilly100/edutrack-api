@@ -6,7 +6,7 @@ import { ParentPortalRepository } from '../../src/modules/parent-portal/parent-p
 import { ReportCardsRepository } from '../../src/modules/report-cards/report-cards.repository.js';
 import { buildReportCardsService } from '../../src/modules/report-cards/report-cards.service.js';
 import { withTenantSchema } from '../../src/shared/database/db.js';
-import { getAuthHeaders, getSeedContext, queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
+import { enableFreeParentPortal, getAuthHeaders, getSeedContext, queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
 
 const suffix = String(Date.now());
 
@@ -24,6 +24,7 @@ describe('report-cards routes (5c)', () => {
   let subjectFrenchId = '';
   let studentAId = '';
   let studentBId = '';
+  let primaryParentId = '';
 
   const seedAverage = async (
     studentId: string,
@@ -84,9 +85,9 @@ describe('report-cards routes (5c)', () => {
     classId = classes[0]!.id;
 
     const students = await queryTenant<IdRow>(
-      `INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule)
-       VALUES ($1::uuid, 'Awa', 'Bulletin', $2),
-              ($1::uuid, 'Yao', 'Bulletin', $3)
+      `INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule, parent_phone)
+       VALUES ($1::uuid, 'Awa', 'Bulletin', $2, '2250760000077'),
+              ($1::uuid, 'Yao', 'Bulletin', $3, NULL)
        RETURNING id::text`,
       [classId, `RCA-${suffix}`, `RCB-${suffix}`]
     );
@@ -140,9 +141,22 @@ describe('report-cards routes (5c)', () => {
       [studentAId, yearId, context.directorUserId]
     );
 
+    // Audit T12 (C5) : depuis C46, l'accès parent est recalculé à chaque requête à partir d'un
+    // vrai compte parent (contact principal, portail activé) ; le jeton portait l'id du directeur.
+    await enableFreeParentPortal();
+    const parentRows = await queryTenant<IdRow>(
+      `INSERT INTO ${tenantTable('parents')} (full_name, phone, password_hash, is_active, must_change_password)
+       VALUES ('Parent Bulletin', '2250760000077', 'not-used', true, false) RETURNING id::text`
+    );
+    primaryParentId = parentRows[0]!.id;
+    await queryTenant(
+      `INSERT INTO ${tenantTable('parent_student_links')} (parent_id, student_id) VALUES ($1::uuid, $2::uuid)`,
+      [parentRows[0]!.id, studentAId]
+    );
+
     // Token parent rattaché à student-a uniquement
     const parentToken = await signAccessToken({
-      sub: context.directorUserId,
+      sub: parentRows[0]!.id,
       role: 'parent',
       schemaName: TEST_SCHEMA_NAME,
       studentIds: [studentAId],
@@ -500,6 +514,71 @@ describe('report-cards routes (5c)', () => {
     }
   });
 
+
+  // Décision Serge (Q-T12-6) : rang dense conservé (1, 1, 2), rang partagé signalé « ex æquo ».
+  it('signale les rangs ex æquo (général et matière) sans changer le rang dense', async () => {
+    const cards = await queryTenant<{ id: string; student_id: string }>(
+      `SELECT id::text, student_id::text FROM ${tenantTable('report_cards')} WHERE class_id=$1::uuid AND grading_period_id=$2::uuid`,
+      [classId, periodT1]
+    );
+    const cardA = cards.find((card) => card.student_id === studentAId)!;
+    const cardB = cards.find((card) => card.student_id === studentBId)!;
+    const generalB = await queryTenant<{ average: string }>(
+      `SELECT average::text FROM ${tenantTable('student_period_averages')} WHERE student_id=$1::uuid AND grading_period_id=$2::uuid AND subject_id IS NULL`,
+      [studentBId, periodT1]
+    );
+    const generalA = await queryTenant<{ average: string }>(
+      `SELECT average::text FROM ${tenantTable('student_period_averages')} WHERE student_id=$1::uuid AND grading_period_id=$2::uuid AND subject_id IS NULL`,
+      [studentAId, periodT1]
+    );
+    const mathsA = await queryTenant<{ subject_average: string }>(
+      `SELECT subject_average::text FROM ${tenantTable('report_card_lines')} WHERE report_card_id=$1::uuid AND subject_id=$2::uuid`,
+      [cardA.id, subjectMathsId]
+    );
+    const mathsB = await queryTenant<{ subject_average: string }>(
+      `SELECT subject_average::text FROM ${tenantTable('report_card_lines')} WHERE report_card_id=$1::uuid AND subject_id=$2::uuid`,
+      [cardB.id, subjectMathsId]
+    );
+    const list = () => request().get(`/api/v1/report-cards/class/${classId}?grading_period_id=${periodT1}`).set(directorHeaders);
+
+    const distinct = await list();
+    expect(distinct.status).toBe(200);
+    expect(distinct.body.reportCards.map((card: { rankTied: boolean }) => card.rankTied)).toEqual([false, false]);
+
+    try {
+      await queryTenant(
+        `UPDATE ${tenantTable('student_period_averages')} SET average=$3 WHERE student_id=$1::uuid AND grading_period_id=$2::uuid AND subject_id IS NULL`,
+        [studentBId, periodT1, generalA[0]!.average]
+      );
+      await queryTenant(
+        `UPDATE ${tenantTable('report_card_lines')} SET subject_average=$3 WHERE report_card_id=$1::uuid AND subject_id=$2::uuid`,
+        [cardB.id, subjectMathsId, mathsA[0]!.subject_average]
+      );
+      const tied = await list();
+      expect(tied.body.reportCards.map((card: { rank: number; rankTied: boolean }) => [card.rank, card.rankTied]))
+        .toEqual([[1, true], [1, true]]);
+      const detail = await request().get(`/api/v1/students/${studentAId}/report-cards/${cardA.id}`).set(directorHeaders);
+      expect(detail.status, JSON.stringify(detail.body)).toBe(200);
+      expect(detail.body.reportCard).toMatchObject({ rank: 1, rankTied: true });
+      const mathsLine = detail.body.reportCard.lines.find((line: { subjectId: string | null }) => line.subjectId === subjectMathsId);
+      expect(mathsLine).toMatchObject({ rank: 1, rankTied: true });
+      // Onglet « Résultats » de la fiche élève (moyennes de période).
+      const results = await request().get(`/api/v1/students/${studentAId}/academic-years/${yearId}/results`).set(directorHeaders);
+      expect(results.status, JSON.stringify(results.body)).toBe(200);
+      const generalT1 = results.body.averages.find((row: { gradingPeriodId: string; subjectName: string | null }) =>
+        row.gradingPeriodId === periodT1 && row.subjectName === null);
+      expect(generalT1).toMatchObject({ rank: 1, rankTied: true });
+    } finally {
+      await queryTenant(
+        `UPDATE ${tenantTable('student_period_averages')} SET average=$3 WHERE student_id=$1::uuid AND grading_period_id=$2::uuid AND subject_id IS NULL`,
+        [studentBId, periodT1, generalB[0]!.average]
+      );
+      await queryTenant(
+        `UPDATE ${tenantTable('report_card_lines')} SET subject_average=$3 WHERE report_card_id=$1::uuid AND subject_id=$2::uuid`,
+        [cardB.id, subjectMathsId, mathsB[0]!.subject_average]
+      );
+    }
+  });
   it('refuse les lectures classe–période interannées par appel forgé', async () => {
     const otherYearId = (await queryTenant<IdRow>(
       `INSERT INTO ${tenantTable('school_years')} (label, start_date, end_date, end_of_year_review_start_date, status)
@@ -673,8 +752,19 @@ describe('report-cards routes (5c)', () => {
       [studentAId, newClassId, newPeriodId]
     ))[0]!.id;
 
+    // Audit T12 (C5) : accès recalculé sur un vrai parent, contact principal des deux enfants le
+    // temps des vérifications multi-enfants (le jeton portait l'id du directeur).
+    const multiParentId = (await queryTenant<IdRow>(
+      `INSERT INTO ${tenantTable('parents')} (full_name, phone, password_hash, is_active, must_change_password)
+       VALUES ('Parent deux enfants', '2250760000088', 'not-used', true, false) RETURNING id::text`
+    ))[0]!.id;
+    await queryTenant(
+      `INSERT INTO ${tenantTable('parent_student_links')} (parent_id, student_id) VALUES ($1::uuid, $2::uuid), ($1::uuid, $3::uuid)`,
+      [multiParentId, studentAId, studentBId]
+    );
+    await queryTenant(`UPDATE ${tenantTable('students')} SET parent_phone = '2250760000088' WHERE id IN ($1::uuid, $2::uuid)`, [studentAId, studentBId]);
     const multiToken = await signAccessToken({
-      sub: getSeedContext().directorUserId, role: 'parent', schemaName: TEST_SCHEMA_NAME,
+      sub: multiParentId, role: 'parent', schemaName: TEST_SCHEMA_NAME,
       studentIds: [studentAId, studentBId],
     });
     const multiHeaders = { authorization: `Bearer ${multiToken}` };
@@ -703,6 +793,8 @@ describe('report-cards routes (5c)', () => {
     const invalidYear = await request().get(`/api/v1/parent/students/${studentAId}/report-cards`)
       .query({ schoolYearId: 'incorrect' }).set(multiHeaders);
     expect(invalidYear.status).toBe(400);
+    // Retour aux contacts d'origine : le parent principal n'est lié qu'à l'élève A.
+    await queryTenant(`UPDATE ${tenantTable('students')} SET parent_phone = CASE WHEN id = $1::uuid THEN '2250760000077' ELSE NULL END WHERE id IN ($1::uuid, $2::uuid)`, [studentAId, studentBId]);
     const deniedStudent = await request().get(`/api/v1/parent/students/${studentBId}/report-cards`)
       .query({ schoolYearId: oldYearId }).set(parentHeaders);
     expect(deniedStudent.status).toBe(403);
@@ -723,17 +815,9 @@ describe('report-cards routes (5c)', () => {
 
   it('sert uniquement les notes validées du parent et masque la matière rouverte', async () => {
     const context = getSeedContext();
-    const parentId = randomUUID();
-    await queryTenant(
-      `INSERT INTO ${tenantTable('parents')} (id, full_name, phone, password_hash, must_change_password)
-       VALUES ($1::uuid, 'Parent C45', $2, 'not-used-by-test', false)`,
-      [parentId, `22507${Date.now().toString().slice(-8)}`]
-    );
-    await queryTenant(
-      `INSERT INTO ${tenantTable('parent_student_links')} (parent_id, student_id)
-       VALUES ($1::uuid, $2::uuid)`,
-      [parentId, studentAId]
-    );
+    // Audit T12 (C5) : depuis C46, seul le contact principal de l'élève accède au portail gratuit ;
+    // on utilise donc le parent principal de l'élève A créé en préparation.
+    const parentId = primaryParentId;
 
     const periodId = (await queryTenant<IdRow>(
       `INSERT INTO ${tenantTable('grading_periods')}
@@ -774,6 +858,14 @@ describe('report-cards routes (5c)', () => {
               ($1::uuid, $3::uuid, 4, 10, 'Note d’un autre enfant')`,
       [scheduledEvaluationId, studentAId, studentBId]
     );
+    // Audit T12 (C5) : C45 ne montre un devoir aux parents qu'une fois tous les élèves confirmés notés ;
+    // un test précédent du fichier inscrit un troisième élève dans la classe : il est noté aussi.
+    await queryTenant(
+      `INSERT INTO ${tenantTable('evaluation_grades')} (evaluation_id, student_id, score, max_score)
+       SELECT $1::uuid, e.student_id, 5, 10 FROM ${tenantTable('enrollments')} e
+       WHERE e.class_id = $2::uuid AND e.status = 'confirmed' AND e.student_id NOT IN ($3::uuid, $4::uuid)`,
+      [scheduledEvaluationId, classId, studentAId, studentBId]
+    );
     const frenchEvaluationId = (await queryTenant<IdRow>(
       `INSERT INTO ${tenantTable('evaluations')}
        (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label, evaluation_date)
@@ -787,6 +879,12 @@ describe('report-cards routes (5c)', () => {
        VALUES ($1::uuid, $2::uuid, 12, 20, 'Commentaire privé français'),
               ($1::uuid, $3::uuid, 10, 20, 'Note privée autre élève')`,
       [frenchEvaluationId, studentAId, studentBId]
+    );
+    await queryTenant(
+      `INSERT INTO ${tenantTable('evaluation_grades')} (evaluation_id, student_id, score, max_score)
+       SELECT $1::uuid, e.student_id, 10, 20 FROM ${tenantTable('enrollments')} e
+       WHERE e.class_id = $2::uuid AND e.status = 'confirmed' AND e.student_id NOT IN ($3::uuid, $4::uuid)`,
+      [frenchEvaluationId, classId, studentAId, studentBId]
     );
     const incompleteFrenchEvaluationId = (await queryTenant<IdRow>(
       `INSERT INTO ${tenantTable('evaluations')}
@@ -949,7 +1047,9 @@ describe('report-cards routes (5c)', () => {
       .query({ gradingPeriodId: periodId })
       .set(parentAuth);
     expect(revalidated.body.resultsInRevision).toBe(false);
-    expect(revalidated.body.subjects[0].average).toBe(17);
-    expect(revalidated.body.subjects[0].evaluations[0].score).toBe(9);
+    // Audit T12 (C5) : les matières sont triées (Français, puis Maths) : on cible les Maths par id.
+    const revalidatedMaths = revalidated.body.subjects.find((subject: { id: string }) => subject.id === subjectMathsId);
+    expect(revalidatedMaths.average).toBe(17);
+    expect(revalidatedMaths.evaluations[0].score).toBe(9);
   });
 });

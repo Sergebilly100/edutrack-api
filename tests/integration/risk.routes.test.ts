@@ -10,6 +10,10 @@ import {
   tenantTable,
   TEST_SCHEMA_NAME,
 } from './setup.js';
+import { useLegacyScheduleFixtures } from './setup.js';
+
+// Audit T12 (C5) : créneaux insérés en SQL sans matière officielle (le sujet du fichier est ailleurs).
+useLegacyScheduleFixtures();
 
 const suffix = String(Date.now());
 
@@ -130,7 +134,9 @@ describe('risk alerts integration (7a)', () => {
     expect(provisionalSelection.status).toBe(200);
     const provisionalRows = provisionalSelection.body.students as Array<{ student_id: string; grades_signal: boolean }>;
     expect(provisionalRows.find((row) => row.student_id === safeStudentId)?.grades_signal).toBe(true);
-    expect(provisionalRows.find((row) => row.student_id === riskyStudentId)?.grades_signal).toBe(false);
+    // Audit T12 (C5) : avec le filtre « notes » + « à risque », un élève sans signal de notes n'est
+    // plus listé du tout (avant : listé avec grades_signal=false). L'intention reste : pas de signal.
+    expect(provisionalRows.some((row) => row.student_id === riskyStudentId && row.grades_signal)).toBe(false);
 
     const dashboard = await request()
       .get('/api/v1/dashboard/pilotage')

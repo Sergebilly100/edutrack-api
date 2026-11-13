@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import { getAuthHeaders, getSeedContext, queryTenant, request, tenantTable } from './setup.js';
@@ -54,6 +56,8 @@ describe('schedule blocked teacher integration', () => {
         time_slot_id: target?.time_slot_id,
         day_of_week: 1,
         subject: 'Mathématiques',
+        // Audit T12 (C5) : `subject_id` obligatoire ; le blocage est contrôlé avant la matière.
+        subject_id: randomUUID(),
       });
 
     expect(response.status).toBe(409);

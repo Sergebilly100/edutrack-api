@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 import { buildDashboardActionsService } from '../../src/modules/dashboard-actions/dashboard-actions.service.js';
 import { withTenantSchema } from '../../src/shared/database/db.js';
@@ -10,6 +10,10 @@ import {
   tenantTable,
   TEST_SCHEMA_NAME,
 } from './setup.js';
+import { ensureTestTenant } from './setup.js';
+
+// Audit T12 (C5) : ces routes résolvent l'école dans public.tenants ; l'école de test y est déclarée.
+beforeAll(() => ensureTestTenant());
 
 type IdRow = { id: string };
 const shiftDays = (days: number): string => {
@@ -119,25 +123,23 @@ describe('critical path E2E integration', () => {
       .post('/api/v1/payments')
       .set(directorHeaders)
       .send({ studentId, schoolYearId, amount: 15_000, method: 'mobile_money' });
-    expect(additionalPayment.status, JSON.stringify(additionalPayment.body)).toBe(201);
-    expect(additionalPayment.body.financialStatus).toMatchObject({
-      confirmedPaid: 135_000,
-      remainingDue: 0,
-      standing: 'up_to_date',
-    });
+    // Audit T12 (C5) : depuis F-T2-04 (caisse plafonnée), un paiement sur une scolarité soldée est
+    // refusé (avant : trop-perçu de 15 000 F accepté).
+    expect(additionalPayment.status, JSON.stringify(additionalPayment.body)).toBe(409);
+    expect(additionalPayment.body.code).toBe('PAYMENT_NOTHING_DUE');
 
     const financialSummary = await request()
       .get(`/api/v1/finance/financial-summary?school_year_id=${schoolYearId}`)
       .set(directorHeaders);
     expect(financialSummary.status, JSON.stringify(financialSummary.body)).toBe(200);
-    expect(Number(financialSummary.body.school.total_paid)).toBe(135_000);
+    expect(Number(financialSummary.body.school.total_paid)).toBe(120_000);
     expect(financialSummary.body.classes).toEqual(expect.arrayContaining([
       expect.objectContaining({ class_id: classId, total_paid: expect.anything() }),
     ]));
     const classFinancialSummary = financialSummary.body.classes.find(
       (summary: { class_id: string }) => summary.class_id === classId
     ) as { total_paid: string | number };
-    expect(Number(classFinancialSummary.total_paid)).toBe(135_000);
+    expect(Number(classFinancialSummary.total_paid)).toBe(120_000);
 
     const subject = await request()
       .post('/api/v1/subjects')
@@ -178,10 +180,16 @@ describe('critical path E2E integration', () => {
       ORDER BY sort_order
       LIMIT 1
     `, [seededSchedule[0]!.time_slot_id]);
+    // Audit T12 (C5) : créneau avec matière officielle et affectation professeur-matière-classe
+    // (migration 0087 ; une évaluation l'exige).
+    await queryTenant(
+      `INSERT INTO ${tenantTable('teacher_subject_assignments')} (teacher_id, subject_id, class_id) VALUES ($1::uuid, $2::uuid, $3::uuid)`,
+      [context.teacherId, subjectId, classId]
+    );
     const schedules = await queryTenant<IdRow>(`
       INSERT INTO ${tenantTable('schedules')}
-        (schedule_period_id, teacher_id, class_id, room_id, time_slot_id, day_of_week, subject, is_active)
-      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, 'Mathématiques E2E', true)
+        (schedule_period_id, teacher_id, class_id, room_id, time_slot_id, day_of_week, subject, subject_id, is_active)
+      VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, 'Mathématiques E2E', $7::uuid, true)
       RETURNING id::text
     `, [
       seededSchedule[0]!.schedule_period_id,
@@ -190,6 +198,7 @@ describe('critical path E2E integration', () => {
       seededSchedule[0]!.room_id,
       alternateSlots[0]!.id,
       seededSchedule[0]!.day_of_week,
+      subjectId,
     ]);
     const scheduleId = schedules[0]!.id;
 
@@ -222,6 +231,9 @@ describe('critical path E2E integration', () => {
       .send({ classId, subjectId, gradingPeriodId, status: 'in_progress' });
     expect(incomplete.status).toBe(200);
 
+    // Audit T12 (C5) : depuis la tâche 52 (10/11), une classe n'est « bloquée » qu'une fois la révision
+    // de la période ouverte ; les évaluations ayant été saisies avant, la révision est ouverte ici.
+    await queryTenant(`UPDATE ${tenantTable('grading_periods')} SET review_start_date = CURRENT_DATE WHERE id = $1::uuid`, [gradingPeriodId]);
     await withTenantSchema(TEST_SCHEMA_NAME, (tenantDb) =>
       buildDashboardActionsService(tenantDb).generateAll()
     );

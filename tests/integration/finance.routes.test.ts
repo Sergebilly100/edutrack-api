@@ -4,6 +4,7 @@ import argon2 from 'argon2';
 import { buildFinancialCacheService } from '../../src/modules/finance/financial-cache.service.js';
 import { withTenantSchema } from '../../src/shared/database/db.js';
 import {
+  enableFreeParentPortal,
   getAuthHeaders,
   getSeedContext,
   queryPublic,
@@ -92,6 +93,9 @@ const createParentHeaders = async (studentId: string, suffix: string) => {
     INSERT INTO ${tenantTable('parent_student_links')} (subscription_id, parent_id, student_id)
     VALUES (NULL, $1::uuid, $2::uuid)
   `, [parents[0]!.id, studentId]);
+  // Audit T12 (C5) : portail parent activé (C46) ; le parent est le contact principal de l'élève.
+  await queryTenant(`UPDATE ${tenantTable('students')} SET parent_phone = $1 WHERE id = $2::uuid`, [phone, studentId]);
+  await enableFreeParentPortal();
   const login = await request()
     .post('/api/v1/auth/login/parent')
     .set('x-tenant-schema', TEST_SCHEMA_NAME)
@@ -171,7 +175,8 @@ describe('finance routes integration', () => {
       status: 'confirmed',
       schoolReceiptReference: 'CARNET-42',
     });
-    expect(response.body.payment.receiptNumber).toMatch(/^REC-\d{10}$/);
+    // Audit T12 (C5) : numéro de reçu journalier « REC-AAAAMMJJ-NNNN ».
+    expect(response.body.payment.receiptNumber).toMatch(/^REC-\d{8}-\d{4}$/);
     expect(response.body.financialStatus).toMatchObject({
       confirmedPaid: 100_000,
       remainingDue: 0,
@@ -347,7 +352,7 @@ describe('finance routes integration', () => {
       .set(context.headers);
     expect(statement.status, JSON.stringify(statement.body)).toBe(200);
     expect(statement.body.statement.student).toMatchObject({
-      name: 'Awa Finance',
+      name: 'FINANCE Awa', // Audit T12 (C5) : format « NOM Prénom »
       matricule: context.matricule,
     });
     expect(statement.body.statement.movements.map((item: { balanceAfter: number }) => item.balanceAfter)).toEqual([80_000, 65_000, 45_000]);
@@ -389,7 +394,7 @@ describe('finance routes integration', () => {
       expect.objectContaining({
         payment_id: expect.any(String),
         student_id: context.studentId,
-        student_name: 'Awa Finance',
+        student_name: 'FINANCE Awa',
         student_matricule: context.matricule,
         method: 'cash',
       }),

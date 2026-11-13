@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { signAccessToken } from '../../src/modules/auth/auth.service.js';
-import { queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
+import { enableFreeParentPortal, queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
 
 const suffix = String(Date.now());
 
@@ -29,9 +29,9 @@ describe('parent overview integration (17b)', () => {
       [`PO class ${suffix}`, levels[0]!.id, yearId]
     );
     const students = await queryTenant<IdRow>(
-      `INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule)
-       VALUES ($1::uuid, 'Late', 'Kid', $2),
-              ($1::uuid, 'Clean', 'Kid', $3)
+      `INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule, parent_phone)
+       VALUES ($1::uuid, 'Late', 'Kid', $2, '2250760000001'),
+              ($1::uuid, 'Clean', 'Kid', $3, '2250760000001')
        RETURNING id::text`,
       [classes[0]!.id, `PO-L-${suffix}`, `PO-C-${suffix}`]
     );
@@ -68,6 +68,16 @@ describe('parent overview integration (17b)', () => {
                'published', NOW(), NOW(), NULL)`,
       [cleanStudentId, classes[0]!.id, periods[0]!.id]
     );
+    // Audit T12 (C5) : le rang n'est plus lu sur le bulletin mais recalculé à la lecture à partir des
+    // moyennes de période (rang dense, 13/10). Seul élève classé de sa classe : 1er.
+    await queryTenant(
+      `INSERT INTO ${tenantTable('student_period_averages')} (student_id, grading_period_id, subject_id, average)
+       VALUES ($1::uuid, $2::uuid, NULL, 14.5)`,
+      [cleanStudentId, periods[0]!.id]
+    );
+
+    // Audit T12 (C5) : portail parent activé (C46) ; le parent est le contact principal des deux enfants.
+    await enableFreeParentPortal();
 
     // Compte parent réel + liens vers les deux enfants (mécanique DB du portail)
     const parents = await queryTenant<IdRow>(
@@ -112,7 +122,7 @@ describe('parent overview integration (17b)', () => {
     expect(cleanOverview.body.latestPublishedReportCard).toMatchObject({
       periodLabel: 'T1 po',
       generalAverage: 14.5,
-      rank: 3,
+      rank: 1,
       classHeadcount: 24,
     });
 

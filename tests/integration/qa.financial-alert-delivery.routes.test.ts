@@ -2,7 +2,7 @@ import argon2 from 'argon2';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { withTenantSchema } from '../../src/shared/database/db.js';
 import { FinancialAlertsRepository, FinancialAlertsService } from '../../src/modules/finance/financial-alerts.service.js';
-import { getAuthHeaders, getSeedContext, queryPublic, queryTenant, request, TEST_SCHEMA_NAME } from './setup.js';
+import { enableFreeParentPortal, getAuthHeaders, getSeedContext, queryPublic, queryTenant, request, TEST_SCHEMA_NAME } from './setup.js';
 
 const run = (queue?: { add: ReturnType<typeof vi.fn> }) => withTenantSchema(TEST_SCHEMA_NAME, (db) =>
   new FinancialAlertsService(new FinancialAlertsRepository(db), queue).runDailyOnDb(db, TEST_SCHEMA_NAME));
@@ -28,7 +28,9 @@ describe('F21 — livraison des relances dans la boîte des parents', () => {
       "INSERT INTO students(class_id, first_name, last_name, matricule, parent_phone) VALUES ($1, 'Aya', 'Relance QA', 'QA-RELANCE', '2250700088801') RETURNING id", [klass!.id]);
     studentId = student!.id;
     const [otherStudent] = await queryTenant<{ id: string }>(
-      "INSERT INTO students(class_id, first_name, last_name, matricule) VALUES ($1, 'Autre', 'Famille QA', 'QA-AUTRE') RETURNING id", [klass!.id]);
+      "INSERT INTO students(class_id, first_name, last_name, matricule, parent_phone) VALUES ($1, 'Autre', 'Famille QA', 'QA-AUTRE', '2250700088802') RETURNING id", [klass!.id]);
+    // Audit T12 (C5) : portail parent activé (C46) ; chaque parent est le contact principal de son enfant.
+    await enableFreeParentPortal();
     await queryTenant(
       "INSERT INTO enrollments (student_id, class_id, school_year_id, type, status) VALUES ($1,$3,$4,'new_registration','confirmed'),($2,$3,$4,'new_registration','confirmed')",
       [studentId, otherStudent!.id, klass!.id, yearId]
@@ -55,7 +57,7 @@ describe('F21 — livraison des relances dans la boîte des parents', () => {
     const inbox = await request().get('/api/v1/parent/notifications').set(parentHeaders);
     expect(inbox.status).toBe(200);
     expect(inbox.body.unreadCount).toBe(1);
-    expect(inbox.body.notifications).toEqual([expect.objectContaining({ studentId, studentName: 'Aya Relance QA', readAt: null })]);
+    expect(inbox.body.notifications).toEqual([expect.objectContaining({ studentId, studentName: 'RELANCE QA Aya', readAt: null })]);
     const id = inbox.body.notifications[0].id as string;
     const recipients = await queryTenant<{ recipient_id: string }>("SELECT recipient_id FROM notifications_log WHERE related_id=$1 AND channel='in_app'", [studentId]);
     expect(recipients).toEqual([{ recipient_id: parentId }]);
@@ -128,6 +130,10 @@ describe('F21 — livraison des relances dans la boîte des parents', () => {
     expect(balance.status, JSON.stringify(balance.body)).toBe(200);
     expect(balance.body.financialStatus.totalDue).toBe(120000);
     await queryTenant("UPDATE school_years SET status='closed' WHERE id=$1", [yearId]);
-    expect((await request().get('/api/v1/parent/school-config').set(parentHeaders)).body.activeSchoolYear).toBeNull();
+    // Audit T12 (C5) : depuis C46, sans année active le parent n'a plus d'enfant éligible : le
+    // portail lui est fermé (avant : année active vide).
+    const closed = await request().get('/api/v1/parent/school-config').set(parentHeaders);
+    expect(closed.status).toBe(403);
+    expect(closed.body.code).toBe('PARENT_PORTAL_ACCESS_DENIED');
   });
 });

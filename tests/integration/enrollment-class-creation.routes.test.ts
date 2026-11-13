@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { getAuthHeaders, queryTenant, request, tenantTable } from './setup.js';
+import { ensureTestTenant } from './setup.js';
+
+// Audit T12 (C5) : ces routes résolvent l'école dans public.tenants ; l'école de test y est déclarée.
+beforeAll(() => ensureTestTenant());
 
 async function academicContext(suffix: string) {
   const headers = await getAuthHeaders('director');
@@ -71,7 +75,9 @@ describe('C9 création explicite depuis une inscription', () => {
     await queryTenant(`UPDATE ${tenantTable('school_years')} SET status = 'closed' WHERE id = $1`, [yearId]);
     const changedYear = await request().post('/api/v1/enrollments').set(headers).send(payload);
     expect(changedYear.status).toBe(409);
-    expect(changedYear.body.code).toBe('ACTIVE_SCHOOL_YEAR_CHANGED');
+    // Audit T12 (C5) : l'année de la classe étant clôturée, le contrôle « année ouverte » (13/10) répond
+    // avant celui de l'année active attendue ; même statut 409, message explicite.
+    expect(changedYear.body.code).toBe('SCHOOL_YEAR_NOT_OPEN');
     const changedCreation = await request().post('/api/v1/classes').set(headers).send({ name: 'C9 fantôme', levelId, expectedSchoolYearId: yearId });
     expect(changedCreation.status).toBe(409);
     await queryTenant(`UPDATE ${tenantTable('school_years')} SET status = 'active' WHERE id = $1`, [yearId]);

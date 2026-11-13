@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { getAuthHeaders, getSeedContext, queryTenant, request } from './setup.js';
+import { useLegacyScheduleFixtures } from './setup.js';
+
+// Audit T12 (C5) : créneaux insérés en SQL sans matière officielle (le sujet du fichier est ailleurs).
+useLegacyScheduleFixtures();
 
 type ComplianceItem = {
   teacherId: string;

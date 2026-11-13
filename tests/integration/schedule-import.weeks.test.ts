@@ -6,6 +6,7 @@ import { getAuthHeaders, getSeedContext, queryTenant, request } from './setup.js
 let teacherName: string;
 let classId: string;
 let roomId: string;
+let subjectId: string;
 let workbook: Buffer;
 
 const bounds = (offset = 0) => {
@@ -37,6 +38,7 @@ beforeAll(async () => {
   const [subject] = await queryTenant<{ id: string }>("INSERT INTO subjects (level_id,name,coefficient) VALUES ($1,'Mathematiques',1) RETURNING id", [level!.id]);
   const [klass] = await queryTenant<{ id: string }>('UPDATE classes SET level_id=$1,school_year_id=$2 WHERE name=$3 RETURNING id', [level!.id,year!.id,context.className]);
   classId = klass!.id;
+  subjectId = subject!.id;
   await queryTenant('INSERT INTO teacher_subject_assignments (teacher_id,class_id,subject_id) VALUES ($1,$2,$3)', [context.teacherId,classId,subject!.id]);
   const [teacher] = await queryTenant<{ name: string }>('SELECT u.name FROM teachers t JOIN users u ON u.id=t.user_id WHERE t.id=$1', [context.teacherId]);
   teacherName = teacher!.name;
@@ -63,7 +65,8 @@ describe('C11 complete weekly imports, real HTTP and persistence', () => {
       const date = new Date(`${period.start}T00:00:00.000Z`); date.setUTCDate(date.getUTCDate() + week * 7 + day - 1);
       const added = await request().post('/api/v1/schedule').set(headers).send({
         schedule_period_id: created!.id, teacher_id: getSeedContext().teacherId, class_id: classId, room_id: roomId,
-        day_of_week: day, subject: 'Mathematiques', start_time: '14:00', end_time: '15:00',
+        // Audit T12 (C5) : matière officielle obligatoire.
+        day_of_week: day, subject: 'Mathematiques', subject_id: subjectId, start_time: '14:00', end_time: '15:00',
         recurrence: 'one_shot', effective_from: date.toISOString().slice(0, 10),
       });
       expect(added.status, JSON.stringify(added.body)).toBe(201);
@@ -99,6 +102,9 @@ describe('C11 complete weekly imports, real HTTP and persistence', () => {
     const context = getSeedContext();
     if (state === 'blocked') await queryTenant('UPDATE teachers SET is_blocked=true WHERE id=$1',[context.teacherId]);
     if (state === 'inactive') await queryTenant('UPDATE users SET is_active=false WHERE id=$1',[context.teacherUserId]);
+    // Audit T12 (C5) : une affectation utilisée par des créneaux actifs n'est plus supprimable (garde en
+    // base) ; les créneaux du professeur sont désactivés le temps du cas « non affecté », puis restaurés.
+    const pausedSchedules = state === 'unassigned' ? await queryTenant<{ id: string }>('UPDATE schedules SET is_active=false WHERE teacher_id=$1 AND is_active RETURNING id',[context.teacherId]) : [];
     const savedAssignments = state === 'unassigned' ? await queryTenant<{ subject_id: string }>('DELETE FROM teacher_subject_assignments WHERE teacher_id=$1 RETURNING subject_id',[context.teacherId]) : [];
     try {
       const rejected = await importEdt('confirm',period.start,period.end);
@@ -108,6 +114,7 @@ describe('C11 complete weekly imports, real HTTP and persistence', () => {
       await queryTenant('UPDATE teachers SET is_blocked=false WHERE id=$1',[context.teacherId]);
       await queryTenant('UPDATE users SET is_active=true WHERE id=$1',[context.teacherUserId]);
       for (const item of savedAssignments) await queryTenant('INSERT INTO teacher_subject_assignments (teacher_id,class_id,subject_id) VALUES ($1,$2,$3)',[context.teacherId,classId,item.subject_id]);
+      if (pausedSchedules.length > 0) await queryTenant('UPDATE schedules SET is_active=true WHERE id = ANY($1::uuid[])',[pausedSchedules.map((row) => row.id)]);
     }
   });
 
@@ -196,7 +203,7 @@ describe('C11 complete weekly imports, real HTTP and persistence', () => {
     );
     const payload = {
       schedule_period_id: createdPeriod!.id, teacher_id: getSeedContext().teacherId,
-      class_id: classId, room_id: roomId, day_of_week: 1, subject: 'Mathematiques',
+      class_id: classId, room_id: roomId, day_of_week: 1, subject: 'Mathematiques', subject_id: subjectId,
       recurrence: 'one_shot', effective_from: period.start,
     };
     const overlapping = await request().post('/api/v1/schedule').set(headers)

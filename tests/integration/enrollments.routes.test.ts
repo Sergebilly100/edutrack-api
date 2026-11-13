@@ -34,6 +34,14 @@ const openReEnrollmentCycle = async (academic: Awaited<ReturnType<typeof createA
   await queryTenant(`UPDATE ${tenantTable('school_years')} SET status = 'active' WHERE id = $1::uuid`, [academic.targetYearId]);
 };
 
+// Audit T12 (C5) : plans de tarifs, paiements et inscriptions exigent désormais une année ouverte
+// (SCHOOL_YEAR_NOT_OPEN, 13/10). L'année précédente est donc préparée pendant qu'elle est active, puis
+// le cycle de réinscription est ouvert (précédente clôturée, cible active).
+const openPreviousYear = async (academic: Awaited<ReturnType<typeof createAcademicContext>>) => {
+  await queryTenant(`UPDATE ${tenantTable('school_years')} SET status = 'closed' WHERE status = 'active'`);
+  await queryTenant(`UPDATE ${tenantTable('school_years')} SET status = 'active' WHERE id = $1::uuid`, [academic.previousYearId]);
+};
+
 describe('enrollments integration', () => {
   it('C12 : contexte serveur, droits et reprise seulement après configuration de la bonne année et du bon niveau', async () => {
     await queryPublic(`INSERT INTO public.tenants (name, subdomain, schema_name, plan, status, max_users, onboarding_completed)
@@ -41,6 +49,7 @@ describe('enrollments integration', () => {
       ON CONFLICT (schema_name) DO NOTHING`, [TEST_SCHEMA_NAME.replaceAll('_', '-'), TEST_SCHEMA_NAME]);
     const director = await getAuthHeaders('director');
     const academic = await createAcademicContext('c12-recovery');
+    await openReEnrollmentCycle(academic);
     const students = await queryTenant<{ id: string }>(`
       INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule)
       VALUES ($1::uuid, 'Test', 'C12', 'C12-001') RETURNING id
@@ -116,6 +125,7 @@ describe('enrollments integration', () => {
     const headers = await getAuthHeaders('director');
     const context = getSeedContext();
     const academic = await createAcademicContext('enrollment-new');
+    await openReEnrollmentCycle(academic);
     const students = await queryTenant<{ id: string }>(`
       INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule)
       VALUES ($1::uuid, 'Aya', 'Yao', 'ENR-NEW-001') RETURNING id
@@ -277,7 +287,7 @@ describe('enrollments integration', () => {
   it('confirme une réinscription malgré un dossier incomplet', async () => {
     const headers = await getAuthHeaders('director');
     const academic = await createAcademicContext('enrollment-renew');
-    await openReEnrollmentCycle(academic);
+    await openPreviousYear(academic);
     const students = await queryTenant<{ id: string }>(`
       INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule, parent_phone)
       VALUES ($1::uuid, 'Mariam', 'Kouassi', 'ENR-RENEW-001', '2250700000009') RETURNING id
@@ -297,6 +307,7 @@ describe('enrollments integration', () => {
       method: 'cash',
     });
     expect(previousPayment.status).toBe(201);
+    await openReEnrollmentCycle(academic);
     const tuitionPlan = await request()
       .put(`/api/v1/tuition-plans/levels/${academic.targetLevelId}`)
       .set(headers)
@@ -403,7 +414,7 @@ describe('enrollments integration', () => {
   it('calcule l’impayé antérieur côté serveur puis débloque après règlement', async () => {
     const headers = await getAuthHeaders('director');
     const academic = await createAcademicContext('enr-unpaid');
-    await openReEnrollmentCycle(academic);
+    await openPreviousYear(academic);
     const students = await queryTenant<{ id: string }>(`
       INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule)
       VALUES ($1::uuid, 'Jean', 'Nguessan', 'ENR-UNPAID-001') RETURNING id
@@ -415,6 +426,7 @@ describe('enrollments integration', () => {
     await request().put(`/api/v1/tuition-plans/levels/${academic.currentLevelId}`).set(headers).send({
       schoolYearId: academic.previousYearId, totalAmount: 50000, currency: 'FCFA', scheduleSteps: [],
     });
+    await openReEnrollmentCycle(academic);
     await request().put(`/api/v1/tuition-plans/levels/${academic.targetLevelId}`).set(headers).send({
       schoolYearId: academic.targetYearId, totalAmount: 70000, currency: 'FCFA', scheduleSteps: [],
     });
@@ -511,7 +523,7 @@ describe('enrollments integration', () => {
   it('ne bloque pas une réinscription quand une remise réduit la dette antérieure à zéro', async () => {
     const headers = await getAuthHeaders('director');
     const academic = await createAcademicContext('enr-discount');
-    await openReEnrollmentCycle(academic);
+    await openPreviousYear(academic);
     const students = await queryTenant<{ id: string }>(`
       INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule)
       VALUES ($1::uuid, 'Aya', 'Remise', 'ENR-DISCOUNT-001') RETURNING id
@@ -523,6 +535,7 @@ describe('enrollments integration', () => {
     await request().put(`/api/v1/tuition-plans/levels/${academic.currentLevelId}`).set(headers).send({
       schoolYearId: academic.previousYearId, totalAmount: 50_000, currency: 'FCFA', scheduleSteps: [],
     });
+    await openReEnrollmentCycle(academic);
     await request().put(`/api/v1/tuition-plans/levels/${academic.targetLevelId}`).set(headers).send({
       schoolYearId: academic.targetYearId, totalAmount: 70_000, currency: 'FCFA', scheduleSteps: [],
     });

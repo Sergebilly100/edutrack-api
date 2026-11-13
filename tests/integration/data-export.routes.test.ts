@@ -1,7 +1,17 @@
 import ExcelJS from 'exceljs';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { getAuthHeaders, queryPublic, request, TEST_SCHEMA_NAME } from './setup.js';
+import { getAuthHeaders, queryPublic, queryTenant, request, TEST_SCHEMA_NAME } from './setup.js';
+import { ensureTestTenant } from './setup.js';
+
+// Audit T12 (C5) : ces routes résolvent l'école dans public.tenants (école de test déclarée) et
+// exportent l'année active (créée si absente).
+beforeAll(async () => {
+  await ensureTestTenant();
+  await queryTenant(`INSERT INTO school_years (label, start_date, end_date, status)
+    SELECT 'Export année active', CURRENT_DATE - 30, CURRENT_DATE + 300, 'active'
+    WHERE NOT EXISTS (SELECT 1 FROM school_years WHERE status = 'active')`);
+});
 
 const binary = (response: import('superagent').Response, callback: (error: Error | null, body: Buffer) => void) => {
   const chunks: Buffer[] = [];

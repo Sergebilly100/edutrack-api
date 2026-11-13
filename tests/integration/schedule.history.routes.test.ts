@@ -68,6 +68,23 @@ const ensureTeachingAssignment = async (teacherId: string, classId: string, name
   }
 };
 
+// Audit T12 (C5) : la création et la modification d'un créneau exigent `subject_id` (matière
+// officielle). Crée la matière au besoin, SANS affectation du professeur.
+const ensureSubjectId = async (classId: string, name: string): Promise<string> => {
+  await queryTenant(`INSERT INTO levels (name,order_index,is_exam_class)
+    SELECT 'Schedule history level', 998, false WHERE NOT EXISTS (SELECT 1 FROM levels WHERE name = 'Schedule history level')`);
+  await queryTenant(`UPDATE classes SET level_id = (SELECT id FROM levels WHERE name = 'Schedule history level')
+    WHERE id = $1::uuid AND level_id IS NULL`, [classId]);
+  await queryTenant(`INSERT INTO subjects (level_id,name,coefficient)
+    SELECT level_id, $2, 1 FROM classes WHERE id = $1::uuid
+    ON CONFLICT (level_id,name) DO NOTHING`, [classId, name]);
+  const rows = await queryTenant<{ id: string }>(`SELECT subject.id FROM subjects subject
+    JOIN classes class ON class.level_id = subject.level_id WHERE class.id = $1::uuid AND subject.name = $2`, [classId, name]);
+  return rows[0]!.id;
+};
+
+let fixtureCount = 0;
+
 const createScheduleFixture = async (input: {
   teacherId: string;
   classId: string;
@@ -102,10 +119,12 @@ const createScheduleFixture = async (input: {
   const timeSlots = await queryTenant<{ id: string }>(
     `
       INSERT INTO ${tenantTable('time_slots')} (label, start_time, end_time, sort_order)
-      VALUES ($1, '08:00:00'::time, '09:00:00'::time, 100)
+      VALUES ($1, make_time($2::int, 0, 0), make_time($2::int + 1, 0, 0), 100)
       RETURNING id
     `,
-    [`fixture-slot-${suffix}`]
+    // Audit T12 (C5) : une heure distincte par créneau de test. Depuis F-T7-04, les conflits se
+    // détectent par chevauchement horaire : deux fixtures 8 h-9 h du même professeur se gênaient.
+    [`fixture-slot-${suffix}`, 6 + (fixtureCount++ % 14)]
   );
   const timeSlotId = timeSlots[0]?.id;
   if (!timeSlotId) {
@@ -122,10 +141,15 @@ const createScheduleFixture = async (input: {
         time_slot_id,
         day_of_week,
         subject,
+        subject_id,
         end_date,
         is_active
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::date, true)
+      -- Audit T12 (C5) : matière officielle obligatoire (migration 0087).
+      VALUES ($1, $2, $3, $4, $5, $6, $7::text,
+        (SELECT subject.id FROM subjects subject JOIN classes class ON class.level_id = subject.level_id
+          WHERE class.id = $3::uuid AND subject.name = $7::text),
+        $8::date, true)
       RETURNING id
     `,
     [
@@ -163,6 +187,13 @@ describe('schedule history protection integration', () => {
     );
     const classId = classRows[0]?.class_id;
     expect(classId).toBeTruthy();
+    // Audit T12 (C5) : l'EDT hebdomadaire ne montre que les cours de l'année active ; l'école de
+    // test n'en a aucune. Année active créée et classe rattachée, niveau laissé vide (objet du test).
+    await queryTenant(`INSERT INTO school_years (label, start_date, end_date, status)
+      SELECT 'Schedule history year', '2000-09-01', '2100-06-30', 'active'
+      WHERE NOT EXISTS (SELECT 1 FROM school_years WHERE status = 'active')`);
+    await queryTenant(`UPDATE classes SET school_year_id = (SELECT id FROM school_years WHERE status = 'active' LIMIT 1)
+      WHERE id = $1::uuid`, [classId]);
     const date = toIsoDate(new Date());
     const readWeekly = () => request().get(`/api/v1/schedule/weekly?date=${date}`).set(headers);
 
@@ -275,6 +306,7 @@ describe('schedule history protection integration', () => {
         time_slot_id: timeSlotId,
         day_of_week: isoDayOfWeek(effectiveFrom!),
         subject: subjectName,
+        subject_id: await ensureSubjectId(classId!, subjectName),
         effective_from: effectiveFrom,
         recurrence: 'recurring',
         is_active: true,
@@ -293,6 +325,7 @@ describe('schedule history protection integration', () => {
         time_slot_id: timeSlotId,
         day_of_week: isoDayOfWeek(effectiveFrom!),
         subject: subjectName,
+        subject_id: await ensureSubjectId(classId!, subjectName),
         effective_from: effectiveFrom,
         recurrence: 'recurring',
         is_active: true,
@@ -425,6 +458,7 @@ describe('schedule history protection integration', () => {
         time_slot_id: fixture.timeSlotId,
         day_of_week: fixture.dayOfWeek,
         subject: 'Physique',
+        subject_id: await ensureSubjectId(classId as string, 'Physique'),
         is_active: true,
       });
 
@@ -551,6 +585,7 @@ describe('schedule history protection integration', () => {
         time_slot_id: fixture.timeSlotId,
         day_of_week: fixture.dayOfWeek,
         subject: 'Espagnol',
+        subject_id: await ensureSubjectId(classId as string, 'Espagnol'),
         is_active: true,
       });
 
@@ -678,6 +713,7 @@ describe('schedule history protection integration', () => {
         time_slot_id: fixture.timeSlotId,
         day_of_week: fixture.dayOfWeek,
         subject: 'Sciences physiques',
+        subject_id: await ensureSubjectId(classId as string, 'Sciences physiques'),
         effective_from: effectiveFrom,
         is_active: true,
       });
@@ -706,7 +742,7 @@ describe('schedule history protection integration', () => {
       `,
       [newScheduleId]
     );
-    expect(newRows[0]?.subject).toBe('Sciences Physiques');
+    expect(newRows[0]?.subject).toBe('Sciences physiques') // Audit T12 (C5) : nom officiel du catalogue de matières;
     expect(newRows[0]?.start_date).toBe(effectiveFrom);
     expect(newRows[0]?.end_date).toBeNull();
   });
@@ -739,6 +775,7 @@ describe('schedule history protection integration', () => {
         time_slot_id: base[0]?.time_slot_id,
         day_of_week: base[0]?.day_of_week,
         subject: 'Test verrou passé',
+        subject_id: await ensureSubjectId(base[0]!.class_id, 'Test verrou passé'),
         effective_from: yesterday,
         is_active: true,
       });

@@ -344,6 +344,9 @@ describe('import integration - schedule', () => {
     );
     expect(assignments[0]?.count).toBe(1);
     // Restore the shared class's level so later tests retain valid subject dependencies.
+    // Audit T12 (C5) : un créneau actif rattaché à une matière du niveau courant interdit de changer le
+    // niveau de la classe (garde 0087) ; le créneau importé par ce test est désactivé d'abord.
+    await queryTenant('UPDATE schedules SET is_active = false WHERE class_id = $1 AND subject_id = $2', [classId, subjectId]);
     await queryTenant('UPDATE classes SET level_id = $1 WHERE id = $2', [classes[0].level_id, classId]);
   });
 

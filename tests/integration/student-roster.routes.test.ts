@@ -2,6 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { POPULATION_DIAGNOSTIC_QUERY } from '../../src/shared/database/population-diagnostic.query.js';
 import { getAuthHeaders, getSeedContext, queryPublic, queryTenant, request, TEST_SCHEMA_NAME } from './setup.js';
+import { useLegacyScheduleFixtures } from './setup.js';
+
+// Audit T12 (C5) : créneaux insérés en SQL sans matière officielle (le sujet du fichier est ailleurs).
+useLegacyScheduleFixtures();
 
 describe('school roster and reusable profiles', () => {
   let headers: Record<string, string>;

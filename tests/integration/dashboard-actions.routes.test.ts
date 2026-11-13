@@ -3,6 +3,10 @@ import { describe, expect, it } from 'vitest';
 import { withTenantSchema } from '../../src/shared/database/db.js';
 import { buildDashboardActionsService } from '../../src/modules/dashboard-actions/dashboard-actions.service.js';
 import { getAuthHeaders, getSeedContext, queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
+import { useLegacyScheduleFixtures } from './setup.js';
+
+// Audit T12 (C5) : créneaux insérés en SQL sans matière officielle (le sujet du fichier est ailleurs).
+useLegacyScheduleFixtures();
 
 const suffix = String(Date.now());
 

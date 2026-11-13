@@ -150,25 +150,44 @@ describe('C10 profiles, enrollments, assignments and first timetable', () => {
       await queryTenant('DROP FUNCTION c10_reject_assignment()');
     }
   });
+  // Audit T12 (C5) : semaine importée calculée. La semaine fixe du 2 au 8/11/2026 est passée (créneau
+  // passé refusé) et toute semaine recoupant la période du harnais (J-7 à J+7) est « déjà définie » :
+  // on prend le premier lundi après J+7.
+  const nextWeek = (() => {
+    const monday = new Date(); monday.setUTCHours(0, 0, 0, 0);
+    monday.setUTCDate(monday.getUTCDate() + 8);
+    monday.setUTCDate(monday.getUTCDate() + ((8 - (monday.getUTCDay() || 7)) % 7));
+    const sunday = new Date(monday); sunday.setUTCDate(monday.getUTCDate() + 6);
+    return { start: monday.toISOString().slice(0, 10), end: sunday.toISOString().slice(0, 10) };
+  })();
   it('imports the first timetable without creating assignments, and rejects unassigned/blocked/inactive teachers and duplication', async () => {
     const [teacher] = await queryTenant<{ name: string }>('SELECT name FROM users WHERE id=$1',[userId]);
     const [slot] = await queryTenant<{ label: string }>('SELECT label FROM time_slots ORDER BY sort_order LIMIT 1');
     const headers = ['Nom professeur*','Classe*','Matière*','Jour*','Créneau*','Salle'];
     const file = await xlsx(headers,[[teacher.name,'4e A','Mathématiques','Lundi',slot.label,'Salle A1']]);
-    const send = (action: string, buffer=file) => request().post(`/api/v1/import/schedule/${action}`).set(director).field('week_start','2026-11-02').field('week_end','2026-11-08').attach('file',buffer,'edt.xlsx');
+    const send = (action: string, buffer=file) => request().post(`/api/v1/import/schedule/${action}`).set(director).field('week_start',nextWeek.start).field('week_end',nextWeek.end).attach('file',buffer,'edt.xlsx');
     const checked = await send('dry-run'); expect(checked.body.errors).toEqual([]);
     const result = await send('confirm'); expect(result.status,JSON.stringify(result.body)).toBe(200);
     expect(await queryTenant('SELECT id FROM teacher_subject_assignments WHERE teacher_id=$1',[teacherId])).toHaveLength(4);
     const wrong = await send('dry-run',await xlsx(headers,[[teacher.name,'3e B','Mathématiques','Lundi',slot.label,'Salle A1']]));
     expect(wrong.body.errors.some((e: { message: string }) => /affecté/.test(e.message))).toBe(true);
     const [schedule] = await queryTenant<{ schedule_period_id: string; room_id: string; time_slot_id: string }>('SELECT schedule_period_id::text,room_id::text,time_slot_id::text FROM schedules WHERE teacher_id=$1 LIMIT 1',[teacherId]);
+    // Audit T12 (C5) : création manuelle avec la matière officielle (subject_id obligatoire).
     for (const state of ['blocked','inactive','unassigned']) {
       await queryTenant('UPDATE teachers SET is_blocked=$1 WHERE id=$2',[state==='blocked',teacherId]);
       await queryTenant('UPDATE users SET is_active=$1 WHERE id=$2',[state!=='inactive',userId]);
-      if (state==='unassigned') await queryTenant('DELETE FROM teacher_subject_assignments WHERE teacher_id=$1 AND class_id=$2',[teacherId,classes[0]]);
-      const manual = await request().post('/api/v1/schedule').set(director).send({ schedule_period_id: schedule.schedule_period_id, teacher_id: teacherId, class_id: classes[0], room_id: schedule.room_id, time_slot_id: schedule.time_slot_id, day_of_week: 2, subject: 'Mathématiques' });
+      // Audit T12 (C5) : supprimer une affectation encore utilisée par des créneaux actifs est désormais
+      // interdit par la base ; le cas « non affecté » vise une classe où le professeur n'est pas affecté.
+      const targetClass = state==='unassigned'
+        ? (await queryTenant<{ id: string }>("INSERT INTO classes (name, level_id, school_year_id, is_active) SELECT '4e Z non affecté', level_id, school_year_id, true FROM classes WHERE id=$1 RETURNING id::text",[classes[0]]))[0]!.id
+        : classes[0];
+      const [targetMaths] = await queryTenant<{ id: string }>("SELECT s.id::text FROM subjects s JOIN classes c ON c.level_id=s.level_id WHERE c.id=$1 AND s.name='Mathématiques'",[targetClass]);
+      const manual = await request().post('/api/v1/schedule').set(director).send({ schedule_period_id: schedule.schedule_period_id, teacher_id: teacherId, class_id: targetClass, room_id: schedule.room_id, time_slot_id: schedule.time_slot_id, day_of_week: 2, subject: 'Mathématiques', subject_id: targetMaths!.id });
       expect(manual.status).toBe(state==='blocked' ? 409 : 400);
       expect((await send('confirm')).status).toBe(400);
+      // Audit T12 (C5) : une affectation utilisée ne peut plus disparaître (garde en base) ; la copie
+      // d'une période avec un professeur non affecté n'est donc plus un état atteignable.
+      if (state==='unassigned') continue;
       const copy = await request().post(`/api/v1/schedule/periods/${schedule.schedule_period_id}/duplicate`).set(director).send({ new_name: `Copie ${state}`, new_valid_from: '2026-11-09', new_valid_to: '2026-11-15' });
       expect(copy.status,JSON.stringify(copy.body)).toBe(state==='blocked' ? 409 : 400);
       expect(await queryTenant('SELECT id FROM schedule_periods WHERE name=$1',[`Copie ${state}`])).toEqual([]);

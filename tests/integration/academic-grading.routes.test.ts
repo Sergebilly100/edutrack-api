@@ -6,6 +6,10 @@ import {
   queryTenant,
   request,
 } from './setup.js';
+import { useLegacyScheduleFixtures } from './setup.js';
+
+// Audit T12 (C5) : créneaux insérés en SQL sans matière officielle (le sujet du fichier est ailleurs).
+useLegacyScheduleFixtures();
 
 describe('academic grading integration', () => {
   it('saisit plusieurs évaluations puis recalcule les moyennes matière et générale', async () => {
@@ -99,8 +103,8 @@ describe('academic grading integration', () => {
       SELECT id FROM time_slots WHERE id <> $1 ORDER BY sort_order LIMIT 1
     `, [seededSchedule[0]!.time_slot_id]);
     const frenchSchedules = await queryTenant<{ id: string }>(`
-      INSERT INTO schedules (schedule_period_id, teacher_id, class_id, room_id, time_slot_id, day_of_week, subject, is_active)
-      VALUES ($1, $2, $3, $4, $5, $6, 'Français', true)
+      INSERT INTO schedules (schedule_period_id, teacher_id, class_id, room_id, time_slot_id, day_of_week, subject, subject_id, is_active)
+      VALUES ($1, $2, $3, $4, $5, $6, 'Français', $7, true)
       RETURNING id
     `, [
       seededSchedule[0]!.schedule_period_id,
@@ -109,7 +113,11 @@ describe('academic grading integration', () => {
       seededSchedule[0]!.room_id,
       alternateSlot[0]!.id,
       seededSchedule[0]!.day_of_week,
+      frenchResponse.body.subject.id,
     ]);
+    // Audit T12 (C5) : une évaluation exige que son créneau porte une matière officielle
+    // (sinon 409 SCHEDULE_SUBJECT_REPAIR_REQUIRED) ; le créneau de départ du harnais n'en a pas.
+    await queryTenant('UPDATE schedules SET subject_id = $1 WHERE id = $2', [mathResponse.body.subject.id, context.scheduleId]);
 
     const teacherContext = await request()
       .get('/api/v1/academic/teacher-context')
@@ -149,10 +157,10 @@ describe('academic grading integration', () => {
       ORDER BY days.day_of_week LIMIT 1
     `, [seededSchedule[0]!.schedule_period_id, context.teacherId, seededSchedule[0]!.time_slot_id]);
     await queryTenant(`
-      INSERT INTO schedules (schedule_period_id, teacher_id, class_id, room_id, time_slot_id, day_of_week, subject, is_active)
-      VALUES ($1, $2, $3, $4, $5, $6, 'Mathématiques', true)
+      INSERT INTO schedules (schedule_period_id, teacher_id, class_id, room_id, time_slot_id, day_of_week, subject, subject_id, is_active)
+      VALUES ($1, $2, $3, $4, $5, $6, 'Mathématiques', $7, true)
     `, [seededSchedule[0]!.schedule_period_id, context.teacherId, scheduleOnlyClassId,
-      seededSchedule[0]!.room_id, seededSchedule[0]!.time_slot_id, freeDay[0]!.day_of_week]);
+      seededSchedule[0]!.room_id, seededSchedule[0]!.time_slot_id, freeDay[0]!.day_of_week, mathResponse.body.subject.id]);
     const scheduleOnlyStudent = await queryTenant<{ id: string }>(`
       INSERT INTO students (class_id, matricule, first_name, last_name, is_active)
       VALUES ($1, $2, 'Élève', 'EDT', true) RETURNING id
@@ -298,7 +306,9 @@ describe('academic grading integration', () => {
     ]));
 
     vi.useFakeTimers();
-    const spontaneousDate = new Date(`${shiftDays(-25)}T00:00:00.000Z`);
+    // Audit T12 (C5) : la période d'emploi du temps du harnais couvre J-7 à J+7 ; J-25 tombait
+    // hors période (LESSON_OCCURRENCE_UNAVAILABLE) avant même le contrôle de pointage visé.
+    const spontaneousDate = new Date(`${shiftDays(-6)}T00:00:00.000Z`);
     spontaneousDate.setUTCDate(
       spontaneousDate.getUTCDate() + ((seededSchedule[0]!.day_of_week - spontaneousDate.getUTCDay() + 7) % 7)
     );

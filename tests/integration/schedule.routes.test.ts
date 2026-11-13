@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   findSchedulePeriodById: vi.fn(),
   createSchedule: vi.fn(),
   assertTeacherCanBeScheduled: vi.fn(),
+  resolveScheduleSubject: vi.fn(),
 }));
 
 vi.mock('../../src/shared/middleware/auth.middleware.js', () => ({
@@ -44,6 +45,10 @@ vi.mock('../../src/modules/schedule/schedule.service.js', async () => {
     hasFutureOccurrenceInPeriod: vi.fn().mockResolvedValue(false),
     computeOneShotEndDate: vi.fn().mockReturnValue('2026-05-31'),
     assertTeacherCanBeScheduled: mocks.assertTeacherCanBeScheduled,
+    // Audit T12 (C5) : le professeur bloqué et l'affectation professeur-matière-classe sont
+    // désormais contrôlés par resolveScheduleSubject (matière officielle obligatoire).
+    resolveScheduleSubject: mocks.resolveScheduleSubject,
+    assertScheduleWithinActiveYear: vi.fn().mockResolvedValue(undefined),
     resolveTimeSlotId: vi.fn().mockResolvedValue('timeslot-id'),
     createPeriodFromInput: vi.fn().mockResolvedValue({ id: 'period-id', name: 'T1' }),
   };
@@ -65,6 +70,8 @@ vi.mock('../../src/modules/schedule/schedule.repository.js', async () => ({
   addScheduleException: vi.fn().mockResolvedValue({}),
   closeScheduleAtDate: vi.fn().mockResolvedValue({}),
   updateSchedulePeriod: vi.fn().mockResolvedValue({}),
+  // Audit T12 (C5) : la route hebdomadaire renvoie aussi l'année scolaire affichée.
+  findScheduleDisplaySchoolYear: vi.fn().mockResolvedValue(null),
 }));
 
 import scheduleController from '../../src/modules/schedule/schedule.controller.js';
@@ -98,6 +105,7 @@ const buildApp = async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.resolveScheduleSubject.mockResolvedValue({ id: 'subject-id', name: 'Mathématiques' });
 
   mocks.authenticateRequest.mockImplementation(
     async (request: { user?: unknown; claims?: unknown }, _reply: unknown, done: () => void) => {
@@ -363,6 +371,7 @@ describe('POST /api/v1/schedule - couverture de période', () => {
     time_slot_id: validUuid('4'),
     day_of_week: 2,
     subject: 'Mathématiques',
+    subject_id: validUuid('5'),
   };
 
   it('refuse un créneau dont la date est hors de la période → 400 SCHEDULE_DATE_OUTSIDE_PERIOD', async () => {
@@ -387,7 +396,7 @@ describe('POST /api/v1/schedule - couverture de période', () => {
   });
 
   it('refuse l’ajout d’un créneau à un professeur bloqué → 409 TEACHER_BLOCKED', async () => {
-    mocks.assertTeacherCanBeScheduled.mockRejectedValueOnce(
+    mocks.resolveScheduleSubject.mockRejectedValueOnce(
       new Error('Teacher is blocked and cannot be scheduled')
     );
 

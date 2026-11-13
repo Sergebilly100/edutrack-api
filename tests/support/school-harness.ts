@@ -420,6 +420,36 @@ const seedTenantData = async (): Promise<SeedContext> => {
   }
 };
 
+/**
+ * Audit T12 (C5) : depuis C46, le portail parent n'est ouvert que si la fonctionnalité est
+ * activée pour l'école ; en mode gratuit, seul le contact principal de l'élève
+ * (`students.parent_phone`) y accède. Déclare l'école de test et active le mode gratuit.
+ */
+/** Audit T12 (C5) : déclare l'école de test dans public.tenants (routes qui résolvent l'école). */
+export const ensureTestTenant = async (): Promise<void> => {
+  await queryPublic(
+    `INSERT INTO public.tenants (name, subdomain, schema_name, plan, status, max_users, onboarding_completed)
+     VALUES ('École de test', $1, $2, 'pro', 'active', 50, true)
+     ON CONFLICT (schema_name) DO NOTHING`,
+    [TEST_SCHEMA_NAME.replaceAll('_', '-'), TEST_SCHEMA_NAME]
+  );
+};
+
+export const enableFreeParentPortal = async (): Promise<void> => {
+  await ensureTestTenant();
+  await queryPublic(
+    `INSERT INTO public.school_sms_features (tenant_id, is_enabled, monetize_parent_alerts)
+     SELECT id, true, false FROM public.tenants WHERE schema_name = $1
+     ON CONFLICT (tenant_id) DO UPDATE SET is_enabled = true, monetize_parent_alerts = false`,
+    [TEST_SCHEMA_NAME]
+  );
+};
+
+/** Active ou désactive le contrôle « matière officielle » des créneaux (voir setup.ts). */
+export const setScheduleSubjectCheck = async (enabled: boolean): Promise<void> => {
+  await queryTenant(`ALTER TABLE ${tenantTable('schedules')} ${enabled ? 'ENABLE' : 'DISABLE'} TRIGGER validate_schedule_subject_scope`);
+};
+
 export const truncateAttendanceTables = async (): Promise<void> => {
   await pool.query(
     `

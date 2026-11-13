@@ -2,6 +2,10 @@ import { beforeAll, describe, expect, it } from 'vitest';
 
 import { signAccessToken } from '../../src/modules/auth/auth.service.js';
 import { getAuthHeaders, getSeedContext, queryPublic, queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
+import { useLegacyScheduleFixtures } from './setup.js';
+
+// Audit T12 (C5) : créneaux insérés en SQL sans matière officielle (le sujet du fichier est ailleurs).
+useLegacyScheduleFixtures();
 
 const suffix = String(Date.now());
 
@@ -371,7 +375,7 @@ describe('conduct routes (5b)', () => {
       .set(educatorHeaders);
 
     expect(response.status, JSON.stringify(response.body)).toBe(200);
-    expect(response.body.student.fullName).toBe('Awa Conduct');
+    expect(response.body.student.fullName).toBe('CONDUCT Awa'); // Audit T12 (C5) : format « NOM Prénom »
     expect(response.body.teacherInputs).toHaveLength(2);
     expect(response.body.inputSummary).toEqual({
       expectedCount: 2,

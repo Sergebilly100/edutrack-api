@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 
 import { getAuthHeaders, getSeedContext, queryTenant, request, tenantTable } from './setup.js';
+import { useLegacyScheduleFixtures } from './setup.js';
+
+// Audit T12 (C5) : créneaux insérés en SQL sans matière officielle (le sujet du fichier est ailleurs).
+useLegacyScheduleFixtures();
 
 // Helper : insert une présence du prof seed pour le mois courant
 // Utilise un UPDATE pour éviter les problèmes de cast de type enum hors search_path

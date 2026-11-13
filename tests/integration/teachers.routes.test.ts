@@ -2,6 +2,10 @@ import argon2 from 'argon2';
 import { describe, expect, it } from 'vitest';
 
 import { getAuthHeaders, getSeedContext, queryTenant, request, tenantTable } from './setup.js';
+import { useLegacyScheduleFixtures } from './setup.js';
+
+// Audit T12 (C5) : créneaux insérés en SQL sans matière officielle (le sujet du fichier est ailleurs).
+useLegacyScheduleFixtures();
 
 // Insère un prof directement en DB (contourne la vérification de plan qui nécessite public.tenants)
 const seedTeacher = async (overrides: Record<string, unknown> = {}): Promise<{ teacherId: string; userId: string }> => {
