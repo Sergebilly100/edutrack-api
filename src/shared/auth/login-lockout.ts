@@ -1,6 +1,7 @@
 import type { Redis } from 'ioredis';
 
 import { createRequestPathRedis } from '../cache/request-redis.js';
+import { logSwallowed } from '../observability/logger.js';
 
 
 let _redis: Redis | null = null;
@@ -41,7 +42,8 @@ export const isLoginLocked = async (
       return { locked: true, remainingSeconds: ttl };
     }
     return { locked: false, remainingSeconds: 0 };
-  } catch {
+  } catch (error) {
+    logSwallowed('login-lockout.read', error);
     return { locked: false, remainingSeconds: 0 };
   }
 };
@@ -68,7 +70,8 @@ export const recordFailedLogin = async (
     }
 
     return { count, lockedSeconds };
-  } catch {
+  } catch (error) {
+    logSwallowed('login-lockout.record', error);
     return { count: 0, lockedSeconds: 0 };
   }
 };
@@ -80,7 +83,8 @@ export const clearFailedLogins = async (
   try {
     const redis = getRedis();
     await redis.del(failKey(schema, identifier), lockKey(schema, identifier));
-  } catch {
+  } catch (error) {
+    logSwallowed('login-lockout.clear', error);
     // best-effort cleanup
   }
 };

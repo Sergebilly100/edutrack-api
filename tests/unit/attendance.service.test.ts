@@ -490,8 +490,54 @@ describe('attendance.service', () => {
     expect(repository.bulkUpsertStudentAttendance).not.toHaveBeenCalled();
   });
 
+  // Décision Serge (Q-T10-2) : appel au plus tard 15 min après la fin du cours (09:00 → 09:15).
+  describe('fenêtre d\'appel de 15 min après la fin du cours', () => {
+    const arrange = (now: string) => {
+      vi.setSystemTime(new Date(now));
+      repository.findTeacherByUserId.mockResolvedValue({ id: 'teacher-1' });
+      repository.findScheduleContextForTeacher.mockResolvedValue({
+        scheduleId: 'schedule-1', teacherId: 'teacher-1', teacherName: 'Teacher 1', classId: 'class-1',
+        className: '3eme A', subject: 'Maths', plannedRoomId: 'room-1', plannedRoomName: 'A1',
+        plannedRoomToken: 'expected-token', timeSlotId: 'slot-1', slotLabel: '07h30-09h00',
+        slotStartTime: '07:30:00', slotEndTime: '09:00:00',
+      });
+      repository.listStudentsByClass.mockResolvedValue([{ id: 'student-1' }]);
+      repository.bulkUpsertStudentAttendance.mockResolvedValue({ upsertedCount: 1 });
+      repository.listStudentAbsenceNotificationCandidates.mockResolvedValue([]);
+      return new AttendanceService(repository as never);
+    };
+    const context = { schemaName: 'school_sainte_marie', userId: 'user-1' };
+
+    it('accepte un appel en ligne 14 min après la fin', async () => {
+      const service = arrange('2026-04-14T09:14:00.000Z');
+      await expect(service.submitStudentAttendance({ scheduleId: 'schedule-1', date: '2026-04-14', absentStudentIds: [] }, context))
+        .resolves.toMatchObject({ upsertedCount: 1 });
+    });
+
+    it('refuse un appel en ligne 16 min après la fin : il est considéré comme non fait', async () => {
+      const service = arrange('2026-04-14T09:16:00.000Z');
+      await expect(service.submitStudentAttendance({ scheduleId: 'schedule-1', date: '2026-04-14', absentStudentIds: [] }, context))
+        .rejects.toMatchObject({ code: 'ROLLCALL_WINDOW_CLOSED', statusCode: 409 });
+      expect(repository.bulkUpsertStudentAttendance).not.toHaveBeenCalled();
+    });
+
+    it('accepte un appel fait hors ligne à temps (09:10) et synchronisé à 11:00', async () => {
+      const service = arrange('2026-04-14T11:00:00.000Z');
+      await expect(service.submitStudentAttendance(
+        { scheduleId: 'schedule-1', date: '2026-04-14', absentStudentIds: [], clientTimestamp: '2026-04-14T09:10:00.000Z' }, context
+      )).resolves.toMatchObject({ upsertedCount: 1 });
+    });
+
+    it('refuse un appel hors ligne fait trop tard (09:20), même synchronisé aussitôt', async () => {
+      const service = arrange('2026-04-14T09:21:00.000Z');
+      await expect(service.submitStudentAttendance(
+        { scheduleId: 'schedule-1', date: '2026-04-14', absentStudentIds: [], clientTimestamp: '2026-04-14T09:20:00.000Z' }, context
+      )).rejects.toMatchObject({ code: 'ROLLCALL_WINDOW_CLOSED' });
+    });
+  });
+
   it('submitStudentAttendance() lève ROLLCALL_WINDOW_CLOSED si délai dépassé', async () => {
-    // Temps fixé APRÈS la grâce offline de 7 jours suivant la fin du créneau.
+    // Temps fixé une semaine après le cours : bien au-delà des 15 min (Q-T10-2).
     vi.setSystemTime(new Date('2026-04-21T09:01:00.000Z'));
     repository.findTeacherByUserId.mockResolvedValue({ id: 'teacher-1' });
     repository.findScheduleContextForTeacher.mockResolvedValue({

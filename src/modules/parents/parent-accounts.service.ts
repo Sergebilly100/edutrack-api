@@ -10,6 +10,7 @@ import {
   type ParentAccessRecord,
   type TemporaryCredentials,
 } from './parent-accounts.repository.js';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 type SmsQueue = {
   add: (name: string, data: NotificationJobData, options?: Record<string, unknown>) => Promise<{ remove?: () => Promise<void> } | unknown>;
@@ -287,7 +288,8 @@ export class ParentAccountsService {
       try {
         await this.resetAccess({ schemaName: input.schemaName, parentId: parent.id, actorUserId: input.actorUserId ?? null, channels: ['sms'] });
         items.push({ parentId, status: 'queued' });
-      } catch {
+      } catch (error) {
+        logSwallowed('parents.access-sms', error);
         // Un échec SMS ne bloque pas les autres parents du lot. access_sent_at
         // reste NULL et l'envoi peut être redéclenché sans ambiguïté.
         items.push({ parentId, status: 'failed' });

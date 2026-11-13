@@ -36,7 +36,7 @@ import {
   AdminModuleError,
 } from './admin.types.js';
 import { withTenantSchema, type TenantDb } from '../../shared/database/db.js';
-import { logger } from '../../shared/observability/logger.js';
+import { logger, logSwallowed } from '../../shared/observability/logger.js';
 import { createTenantSchema } from '../../shared/database/tenant-init.js';
 import { emit } from '../../shared/events/event-bus.js';
 import { SubscriptionsRepository } from '../subscriptions/subscriptions.repository.js';
@@ -709,7 +709,8 @@ const getSchoolUsageMetrics = async (
       studentsCount: parseNumeric(row?.students_count),
       attendanceRecords30d: parseNumeric(row?.attendance_records_30d),
     };
-  } catch {
+  } catch (error) {
+    logSwallowed('admin.tenant-metrics', error);
     // Keep admin school listing resilient when a tenant schema is partially provisioned or corrupted.
     return {
       nbUsers: 0,
@@ -742,7 +743,8 @@ const getSchoolConnectionHistory30d = async (
       date: row.date,
       uniqueUsers: parseNumeric(row.unique_users),
     }));
-  } catch {
+  } catch (error) {
+    logSwallowed('admin.daily-active-users', error);
     return [];
   }
 };
@@ -765,7 +767,8 @@ const getSchoolLastPaymentReminderAt = async (
 
     const row = getRows<{ sent_at: string | null; created_at: string | null }>(result)[0];
     return row?.sent_at ?? row?.created_at ?? null;
-  } catch {
+  } catch (error) {
+    logSwallowed('admin.last-payment-reminder', error);
     return null;
   }
 };
@@ -824,7 +827,8 @@ const getTenantDauLast7d = async (
       date: row.date,
       uniqueUsers: parseNumeric(row.unique_users),
     }));
-  } catch {
+  } catch (error) {
+    logSwallowed('admin.daily-active-users', error);
     return [];
   }
 };
@@ -2480,7 +2484,8 @@ export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardR
           LIMIT 20
         `));
         history.push(...getRows<SmsHistoryRow>(historyResult));
-      } catch {
+      } catch (error) {
+        logSwallowed('admin.sms-stats', error);
         bySchool.push({
           tenant_id: tenant.id,
           school: tenant.name,
@@ -3569,7 +3574,8 @@ export const getSmsFeatureGlobalStats = async (
           is_overdue: metrics.commission_remaining_fcfa > 0,
           last_payment_at: lastPaymentAt,
         };
-      } catch {
+      } catch (error) {
+        logSwallowed('admin.commission-metrics', error);
         return null;
       }
     })

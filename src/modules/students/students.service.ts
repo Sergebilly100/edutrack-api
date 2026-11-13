@@ -18,7 +18,6 @@ import type {
   AbsenceStatsQuery,
   AttendanceHistoryQuery,
   AttendanceStudentRecord,
-  BulkAttendanceInput,
   CreateStudentInput,
   ExcuseAbsenceInput,
   ExcusedAbsenceRecord,
@@ -35,6 +34,7 @@ import type {
   TodayAbsenceGroup,
   UpdateStudentInput,
 } from './students.types.js';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 export class StudentsModuleError extends Error {
   constructor(
@@ -89,8 +89,6 @@ const visibleStudentDetail = (student: StudentDetailRecord, visibility: StudentP
   ...(!visibility.attendance ? { absenceSummary: { total: 0, excused: 0, thisMonth: 0, thisWeek: 0 }, recentAbsences: [], parentSms: [] } : {}),
   ...(!visibility.documents ? { documents: [] } : {}),
 });
-
-const deduplicateAbsences = (ids: string[]): string[] => Array.from(new Set(ids));
 
 export const STUDENT_EXPORT_COLUMNS: readonly ExportColumn[] = [
   { header: 'Matricule', key: 'matricule', width: 16 },
@@ -215,7 +213,8 @@ export class StudentsService {
             phone: parent.phone,
             temporaryPassword: parent.temporaryPassword,
           });
-        } catch {
+        } catch (error) {
+          logSwallowed('students.parent-access-sms', error);
           // La création élève/parent est validée même si le fournisseur ou la
           // file SMS est indisponible. access_sent_at reste NULL pour un retry.
         }
@@ -261,7 +260,8 @@ export class StudentsService {
             phone: parent.phone,
             temporaryPassword: parent.temporaryPassword,
           });
-        } catch {
+        } catch (error) {
+          logSwallowed('students.parent-access-sms', error);
           // Non-bloquant : le compte reste identifiable par access_sent_at NULL.
         }
       }
@@ -356,75 +356,6 @@ export class StudentsService {
       throw new StudentsModuleError('Absence already excused', 409, 'ALREADY_EXCUSED');
     }
     return excused;
-  }
-
-  async bulkMarkAbsences(
-    input: BulkAttendanceInput,
-    context: { userId: string; schemaName: string }
-  ): Promise<{ createdAttendances: number; emittedEvents: number }> {
-    const schedule = await this.repository.findScheduleById(input.scheduleId);
-    if (!schedule) {
-      throw new StudentsModuleError('Schedule not found', 404, 'SCHEDULE_NOT_FOUND');
-    }
-
-    const distinctAbsences = deduplicateAbsences(input.absences);
-    if (distinctAbsences.length === 0) {
-      return { createdAttendances: 0, emittedEvents: 0 };
-    }
-
-    const absentStudents = await this.repository.findStudentsForAbsence(
-      schedule.classId,
-      distinctAbsences
-    );
-
-    if (absentStudents.length !== distinctAbsences.length) {
-      throw new StudentsModuleError(
-        'One or more student IDs are invalid or inactive for this class',
-        400,
-        'INVALID_ABSENCE_STUDENT_IDS'
-      );
-    }
-
-    // FIX B5: resolve tenant before upsert so a failure doesn't leave orphaned DB records
-    const tenantId = await this.repository.getTenantIdBySchemaName(context.schemaName);
-    if (!tenantId) {
-      throw new StudentsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
-    }
-
-    const createdAttendances = await this.repository.upsertStudentAbsences({
-      scheduleId: input.scheduleId,
-      date: input.date,
-      studentIds: distinctAbsences,
-      markedBy: context.userId,
-    });
-
-    const schoolPhone =
-      (await this.repository.getSchoolPhone()) ?? this.deps.defaultSchoolPhone;
-
-    let emittedEvents = 0;
-    for (const student of absentStudents) {
-      // FIX L8: catch per-event errors so a single failure doesn't silence the rest
-      try {
-        await this.deps.eventEmitter('student.absent', {
-          tenantId,
-          schemaName: context.schemaName,
-          studentId: student.id,
-          scheduleId: input.scheduleId,
-          studentFirstName: student.firstName,
-          parentPhone: student.parentPhone ?? student.parentPhone2 ?? '',
-          parentPhone2: student.parentPhone2,
-          parentEmail: student.parentEmail,
-          subject: schedule.subject,
-          date: input.date,
-          schoolPhone,
-        });
-        emittedEvents += 1;
-      } catch {
-        // Log but do not abort - remaining SMS must still be enqueued
-      }
-    }
-
-    return { createdAttendances, emittedEvents };
   }
 
   async listAttendanceHistory(query: AttendanceHistoryQuery): Promise<{

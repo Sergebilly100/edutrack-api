@@ -171,8 +171,13 @@ const resolveActualOccurredAt = (clientTimestamp: string | undefined): Date => {
   return parsed;
 };
 
-/** Grâce métier après la fin du cours pendant laquelle le prof peut soumettre ou synchroniser l'appel. */
-const ROLLCALL_SUBMISSION_GRACE_AFTER_END_MS = 7 * 24 * 60 * 60 * 1000; // 7 jours
+/**
+ * Décision Serge (Q-T10-2) : l'appel se fait au plus tard 15 min après la fin du cours ; au-delà,
+ * il est considéré comme non fait. Jugé sur l'heure où l'appel a été FAIT : heure de réception en
+ * ligne, heure déclarée par le téléphone pour un appel fait hors ligne et synchronisé plus tard
+ * (bornée par resolveActualOccurredAt : 7 jours au plus, jamais dans le futur).
+ */
+export const ROLLCALL_SUBMISSION_GRACE_AFTER_END_MS = 15 * 60 * 1000; // 15 minutes
 
 /** Délai après la fin du cours avant d'envoyer les notifications SMS parents. */
 const ABSENT_NOTIF_DELAY_AFTER_END_MS = 20 * 60 * 1000; // 20 minutes
@@ -853,12 +858,12 @@ export class AttendanceService {
     }
     await this.assertScheduleHeldOn(schedule.scheduleId, input.date);
 
-    // Audit F-T7-08 : délai jugé sur l'heure de réception. La grâce de 7 jours
-    // après le cours couvre déjà la synchronisation hors ligne (7 jours) ;
-    // l'heure déclarée par le téléphone l'aurait portée à 14 jours.
-    if (Date.now() >= rollcallDeadline) {
+    // Q-T10-2 : appel fait au plus tard 15 min après la fin du cours. Un appel fait à temps hors
+    // ligne et synchronisé ensuite reste valable (heure déclarée, bornée à 7 jours).
+    const rollcallDoneAt = resolveActualOccurredAt(input.clientTimestamp).getTime();
+    if (rollcallDoneAt > rollcallDeadline) {
       throw new AttendanceModuleError(
-        'Rollcall submission window has closed',
+        'L’appel devait être fait au plus tard 15 minutes après la fin du cours : il est considéré comme non fait.',
         409,
         'ROLLCALL_WINDOW_CLOSED'
       );

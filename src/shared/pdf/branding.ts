@@ -6,6 +6,7 @@ import { toPdfEmbeddable } from '../image/image-processing.js';
 import { SafeFetchError, safeFetchBuffer } from '../image/safe-fetch.js';
 
 import type { DocumentBranding, LoadedLogo } from './builder.js';
+import { logSwallowed } from '../observability/logger.js';
 
 const LOGO_FETCH_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -58,7 +59,8 @@ const parseDataUri = (value: string): { contentType: string; data: Uint8Array } 
   const [, contentType, base64Body] = match;
   try {
     return { contentType, data: Uint8Array.from(Buffer.from(base64Body, 'base64')) };
-  } catch {
+  } catch (error) {
+    logSwallowed('pdf.branding-data-url', error);
     return null;
   }
 };

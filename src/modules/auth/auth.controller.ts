@@ -33,6 +33,7 @@ import {
   isLoginLocked,
   recordFailedLogin,
 } from '../../shared/auth/login-lockout.js';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 const loginSchema = z.object({
   identifier: z.string().trim().min(4).max(255),
@@ -168,7 +169,8 @@ const resolveTenantStatusBySchema = async (
       LIMIT 1
     `);
     return getRows<TenantStatusRow>(result)[0] ?? null;
-  } catch {
+  } catch (error) {
+    logSwallowed('auth.tenant-status', error);
     return null;
   }
 };

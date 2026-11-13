@@ -117,8 +117,8 @@ const repository = {
   listPaymentsForRecord: vi.fn(),
   getSalaryPaymentsSummary: vi.fn(),
   upsertSalaryRecord: vi.fn(),
-  batchUpsertSalaryRecords: vi.fn(),
-  hasSalaryStatusValue: vi.fn(),
+  upsertSalaryRecordFrames: vi.fn(),
+  recomputeMonth: vi.fn(),
   updateSalaryStatus: vi.fn(),
   updateSalaryRecordAfterPayment: vi.fn(),
   createSalaryPayment: vi.fn(),
@@ -354,162 +354,53 @@ describe('BillingService', () => {
 
   // ── computeSalaryRecords ──────────────────────────────────────────────────
 
+  // Audit F-T10-03 : le calcul du mois crée le cadre des fiches puis délègue heures, montants
+  // et statuts à la règle commune (recomputeSalaryRecords, couverte par salaries.audit-t7c).
   describe('computeSalaryRecords', () => {
-    it('ne recalcule pas un vacataire sans heures et sans planification', async () => {
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makeMetricRow({ hours_planned: '0', hours_done: '0' }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(0);
-
+    const run = async (rows: unknown[]) => {
+      repository.listTeacherMonthlyMetrics.mockResolvedValue(rows);
+      repository.upsertSalaryRecordFrames.mockResolvedValue(rows.length);
+      repository.recomputeMonth.mockResolvedValue(undefined);
       await service.computeSalaryRecords('2026-04');
+      return repository.upsertSalaryRecordFrames.mock.calls[0]?.[0];
+    };
 
-      expect(repository.batchUpsertSalaryRecords).toHaveBeenCalledWith([]);
+    it('ne crée pas de fiche pour un vacataire sans heures et sans planification', async () => {
+      expect(await run([makeMetricRow({ hours_planned: '0', hours_done: '0' })])).toEqual([]);
     });
 
     it('ignore un permanent sans heures planifiées (pas en service ce mois)', async () => {
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makePermanentMetricRow({ hours_planned: '0', hours_done: '0' }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(0);
-
-      await service.computeSalaryRecords('2026-04');
-
-      expect(repository.batchUpsertSalaryRecords).toHaveBeenCalledWith([]);
-    });
-
-    it('crée une fiche permanent dès que des heures sont planifiées', async () => {
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makePermanentMetricRow({ hours_planned: '6', hours_done: '0' }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(1);
-
-      await service.computeSalaryRecords('2026-04');
-
-      const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
-      expect(upsertCall).toHaveLength(1);
-      expect(upsertCall[0].totalFcfa).toBe(350000);
+      expect(await run([makePermanentMetricRow({ hours_planned: '0', hours_done: '0' })])).toEqual([]);
     });
 
     it('ignore un vacataire sans taux horaire', async () => {
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makeMetricRow({ hourly_rate: null }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(0);
-
-      await service.computeSalaryRecords('2026-04');
-
-      expect(repository.batchUpsertSalaryRecords).toHaveBeenCalledWith([]);
+      expect(await run([makeMetricRow({ hourly_rate: null })])).toEqual([]);
     });
 
-    it('préserve le statut paid lors du recalcul (bug 1)', async () => {
-      // Simule un enregistrement déjà payé : paidHours couvre toutes les heures faites
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makeMetricRow({
-          salary_status: 'paid',
-          paid_hours: '10',
-          paid_amount: '50000',
-          paid_at: '2026-04-15T10:00:00Z',
-          hours_done: '10',
-          total_fcfa: '50000',
-        }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(1);
-
-      await service.computeSalaryRecords('2026-04');
-
-      const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
-      expect(upsertCall).toHaveLength(1);
-      expect(upsertCall[0].status).toBe('paid');
+    it('crée le cadre d\'une fiche permanent dès que des heures sont planifiées', async () => {
+      const frames = await run([makePermanentMetricRow({ hours_planned: '6', hours_done: '0' })]);
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toMatchObject({ periodMonth: '2026-04-01', hoursPlanned: 6 });
     });
 
-    it('calcule status=pending quand des heures restent à payer (vacataire)', async () => {
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makeMetricRow({
-          salary_status: 'pending',
-          paid_hours: '5',
-          paid_amount: '25000',
-          hours_done: '10',
-          total_fcfa: '50000',
-        }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(1);
-
-      await service.computeSalaryRecords('2026-04');
-
-      const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
-      expect(upsertCall[0].status).toBe('pending');
+    it('délègue heures, montants et statuts au recalcul commun du mois', async () => {
+      await run([makeMetricRow()]);
+      expect(repository.recomputeMonth).toHaveBeenCalledWith('2026-04-01', '2026-04-30');
+      expect(repository.upsertSalaryRecordFrames.mock.invocationCallOrder[0])
+        .toBeLessThan(repository.recomputeMonth.mock.invocationCallOrder[0]!);
     });
 
-    it('calcule status=paid pour un permanent dont le montant est couvert', async () => {
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makePermanentMetricRow({
-          salary_status: 'pending',
-          paid_amount: '350000',
-          paid_at: '2026-04-15T10:00:00Z',
-          hours_done: '80',
-        }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(1);
-
-      await service.computeSalaryRecords('2026-04');
-
-      const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
-      expect(upsertCall[0].status).toBe('paid');
-      expect(upsertCall[0].totalFcfa).toBe(350000);
+    it('garde le taux de la fiche d\'un vacataire déjà payé (F-T7-15)', async () => {
+      const frames = await run([makeMetricRow({
+        salary_status: 'paid', hourly_rate: 6000, stored_hourly_rate: 5000,
+        paid_hours: '8', paid_amount: '40000', hours_done: '10',
+      })]);
+      expect(frames[0]).toMatchObject({ hourlyRate: 5000 });
     });
 
-    it('ne touche pas au statut disputed lors du recalcul', async () => {
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makeMetricRow({ salary_status: 'disputed', paid_hours: '0', hours_done: '10' }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(1);
-
-      await service.computeSalaryRecords('2026-04');
-
-      const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
-      expect(upsertCall[0].status).toBe('disputed');
-    });
-
-    // Audit T7c (F-T7-13 / F-T7-15) : une fiche soldée n'est jamais rétrogradée
-    // et garde le montant figé au paiement.
-    it('garde « payé » et le montant figé d\'un permanent après une hausse de salaire', async () => {
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makePermanentMetricRow({
-          salary_status: 'paid', monthly_salary: 400000, stored_total_fcfa: 350000,
-          paid_amount: '350000', paid_at: '2026-04-15T10:00:00Z', hours_done: '80',
-        }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(1);
-
-      await service.computeSalaryRecords('2026-04');
-
-      const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
-      expect(upsertCall[0]).toMatchObject({ status: 'paid', totalFcfa: 350000 });
-    });
-
-    it('garde « payé » et le taux figé d\'un vacataire quand des heures s\'ajoutent', async () => {
-      repository.listTeacherMonthlyMetrics.mockResolvedValue([
-        makeMetricRow({
-          salary_status: 'paid', hourly_rate: 6000, stored_hourly_rate: 5000,
-          paid_hours: '8', paid_amount: '40000', hours_done: '10',
-        }),
-      ]);
-      repository.hasSalaryStatusValue.mockResolvedValue(true);
-      repository.batchUpsertSalaryRecords.mockResolvedValue(1);
-
-      await service.computeSalaryRecords('2026-04');
-
-      const upsertCall = repository.batchUpsertSalaryRecords.mock.calls[0]?.[0];
-      expect(upsertCall[0]).toMatchObject({ status: 'paid', hourlyRate: 5000, totalFcfa: 50000 });
+    it('prend le taux actuel tant que rien n\'est payé', async () => {
+      const frames = await run([makeMetricRow({ hourly_rate: 6000, stored_hourly_rate: 5000, salary_status: 'pending' })]);
+      expect(frames[0]).toMatchObject({ hourlyRate: 6000 });
     });
   });
 

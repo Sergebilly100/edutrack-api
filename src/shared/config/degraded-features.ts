@@ -21,9 +21,6 @@ const isProduction = (): boolean => process.env.NODE_ENV === 'production';
 
 export const R2_VARIABLES = ['R2_ACCOUNT_ID', 'R2_ACCESS_KEY', 'R2_SECRET_KEY', 'R2_BUCKET'] as const;
 
-/** Stockage des documents (R2) configuré ? Sinon dépôts et téléchargements de documents indisponibles. */
-export const isDocumentStorageConfigured = (): boolean => R2_VARIABLES.every(isSet);
-
 /** Fonctions dégradées pour la configuration courante (calcul pur, relu à chaque appel). */
 export const listDegradedFeatures = (): DegradedFeature[] => {
   const degraded: DegradedFeature[] = [];

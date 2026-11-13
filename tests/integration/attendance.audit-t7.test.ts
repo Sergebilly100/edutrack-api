@@ -107,15 +107,34 @@ const enrollStudentInSeedClass = async (suffix: string) => {
 };
 
 describe('F-T7-02 - l\'appel du professeur ne doit pas effacer une absence justifiée', () => {
+  // Décision Serge (Q-T10-2) : appel au plus tard 15 min après la fin du cours ; sinon non fait.
+  it('refuse un appel envoyé en ligne le lendemain du cours (hors des 15 min)', async () => {
+    const context = getSeedContext();
+    const teacher = await getAuthHeaders('teacher');
+    const response = await request()
+      .post('/api/v1/attendance/students/bulk')
+      .set(teacher)
+      .send({ schedule_id: context.scheduleId, date: daysAgo(1), absent_student_ids: [] });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe('ROLLCALL_WINDOW_CLOSED');
+  });
+
   it('un élève excusé reste excusé quand le professeur renvoie l\'appel', async () => {
     const context = getSeedContext();
     const teacher = await getAuthHeaders('teacher');
     const studentId = await enrollStudentInSeedClass(`ex${Date.now()}`);
     const date = daysAgo(1);
+    // Q-T10-2 : appel au plus tard 15 min après la fin du cours. L'appel d'hier est déclaré fait
+    // 5 min après la fin (appel hors ligne synchronisé ensuite).
+    const [slot] = await queryTenant<{ end_time: string }>(
+      `SELECT ts.end_time::text AS end_time FROM ${tenantTable('schedules')} s
+       JOIN ${tenantTable('time_slots')} ts ON ts.id = s.time_slot_id WHERE s.id = $1::uuid`, [context.scheduleId]
+    );
+    const doneAt = new Date(new Date(`${date}T${slot!.end_time}Z`).getTime() + 5 * 60_000).toISOString();
     const mark = (ids: string[]) => request()
       .post('/api/v1/attendance/students/bulk')
       .set(teacher)
-      .send({ schedule_id: context.scheduleId, date, absent_student_ids: ids });
+      .send({ schedule_id: context.scheduleId, date, absent_student_ids: ids, client_timestamp: doneAt });
 
     expect((await mark([studentId])).status).toBe(200);
     // La vie scolaire justifie l'absence (même effet que la route d'excuse).

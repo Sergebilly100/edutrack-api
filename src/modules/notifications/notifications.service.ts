@@ -7,7 +7,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { db, withTenantSchema } from '../../shared/database/db.js';
 import { isParentStudentEligible } from '../../shared/auth/parent-eligibility.js';
 import { off as defaultOff, on as defaultOn } from '../../shared/events/event-bus.js';
-import { logger } from '../../shared/observability/logger.js';
+import { logger, logSwallowed } from '../../shared/observability/logger.js';
 import {
   monthKeyInBusinessTimezone,
 } from '../../shared/utils/business-time.js';
@@ -180,7 +180,8 @@ const resolveSmsTemplateMessage = async (
     `);
 
     return templateResult.rows?.[0]?.message_template ?? fallbackTemplate;
-  } catch {
+  } catch (error) {
+    logSwallowed('notifications.sms-template', error);
     return fallbackTemplate;
   }
 };
@@ -195,7 +196,8 @@ const resolveTenantStudentLabel = async (schemaName: string): Promise<string> =>
     `);
     const label = result.rows?.[0]?.student_label;
     return label && label.trim().length > 0 ? label : DEFAULT_STUDENT_LABEL;
-  } catch {
+  } catch (error) {
+    logSwallowed('notifications.student-label', error);
     return DEFAULT_STUDENT_LABEL;
   }
 };
@@ -1889,7 +1891,8 @@ export class NotificationsService {
             }
           );
           smsQueued = true;
-        } catch {
+        } catch (error) {
+          logSwallowed('notifications.enqueue-sms', error);
           await this.deps.repository.updateNotificationLogStatus(tenantDb, {
             queueRef,
             status: 'failed',

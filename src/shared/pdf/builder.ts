@@ -2,6 +2,7 @@ import { PDFDocument, rgb, type PDFImage, type PDFPage, type RGB, type PDFFont }
 
 import { embedFonts, type PdfFonts } from './fonts.js';
 import { buildTheme, type PdfTheme } from './theme.js';
+import { logSwallowed } from '../observability/logger.js';
 
 /**
  * Logo déjà décodé (format + octets), tel que produit par le chargeur de branding.
@@ -110,7 +111,8 @@ export class PdfBuilder {
           branding.logo.format === 'png'
             ? await builder.pdf.embedPng(branding.logo.bytes)
             : await builder.pdf.embedJpg(branding.logo.bytes);
-      } catch {
+      } catch (error) {
+        logSwallowed('pdf.logo', error);
         builder.logoImage = null;
       }
     }
@@ -730,7 +732,8 @@ export class PdfBuilder {
             image.format === 'png'
               ? await this.pdf.embedPng(image.bytes)
               : await this.pdf.embedJpg(image.bytes);
-        } catch {
+        } catch (error) {
+          logSwallowed('pdf.image', error);
           embedded = null;
         }
       }

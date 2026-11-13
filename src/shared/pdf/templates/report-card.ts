@@ -17,6 +17,7 @@ import {
   formatText,
 } from '../report-card-format.js';
 import type { BulletinSeals } from '../school-seal.js';
+import { logSwallowed } from '../../observability/logger.js';
 
 /**
  * Bulletin scolaire : A4 portrait, noir / gris / blanc uniquement, sans graphique.
@@ -295,7 +296,8 @@ const embedImage = async (pdf: PDFDocument, image: LoadedLogo | null | undefined
   if (!image) return null;
   try {
     return image.format === 'png' ? await pdf.embedPng(image.bytes) : await pdf.embedJpg(image.bytes);
-  } catch {
+  } catch (error) {
+    logSwallowed('pdf.report-card-image', error);
     // Une image illisible ne fait jamais échouer le bulletin ; aucune donnée personnelle journalisée.
     logger?.warn('[pdf] Unable to embed bulletin image', { kind });
     return null;

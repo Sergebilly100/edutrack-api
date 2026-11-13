@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
     getStudentDetail: vi.fn(),
     updateStudent: vi.fn(),
     softDeleteStudent: vi.fn(),
-    bulkMarkAbsences: vi.fn(),
     listAttendanceHistory: vi.fn(),
     listTodayAbsences: vi.fn(),
     getAbsenceStats: vi.fn(),
@@ -134,7 +133,6 @@ beforeEach(() => {
   });
   mocks.service.updateStudent.mockResolvedValue({ id: 'student-1', isActive: true });
   mocks.service.softDeleteStudent.mockResolvedValue({ id: 'student-1', isActive: false });
-  mocks.service.bulkMarkAbsences.mockResolvedValue({ createdAttendances: 3, emittedEvents: 3 });
   mocks.service.listAttendanceHistory.mockResolvedValue({
     data: [], pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
   });
@@ -577,40 +575,6 @@ describe('PATCH /api/v1/students/absences/:attendanceId/excuse', () => {
 });
 
 // ─── POST /attendance/students/bulk ───────────────────────────────────────────
-
-describe('POST /api/v1/attendance/students/bulk', () => {
-  it('appelle le service bulk', async () => {
-    const app = await buildApp();
-    const response = await app.inject({
-      method: 'POST', url: '/api/v1/attendance/students/bulk',
-      headers: { authorization: 'Bearer token' },
-      payload: {
-        scheduleId: 'd81cecfb-6544-4651-a420-84e7ca2419c7',
-        date: '2026-04-13',
-        absences: [
-          '66f048d8-d053-48e2-b4a8-7fce3ebc3ed8',
-          '50049931-f1cd-4e3b-8f7f-a20567e85e77',
-        ],
-      },
-    });
-    expect(response.statusCode).toBe(200);
-    expect(mocks.service.bulkMarkAbsences).toHaveBeenCalledTimes(1);
-    await app.close();
-  });
-
-  it('retourne 400 si scheduleId invalide', async () => {
-    const app = await buildApp();
-    const response = await app.inject({
-      method: 'POST', url: '/api/v1/attendance/students/bulk',
-      headers: { authorization: 'Bearer token' },
-      payload: { scheduleId: 'not-a-uuid', date: '2026-04-13', absences: [] },
-    });
-    expect(response.statusCode).toBe(400);
-    await app.close();
-  });
-});
-
-// ─── GET /attendance/students ─────────────────────────────────────────────────
 
 describe('GET /api/v1/attendance/students', () => {
   it('transmet les filtres au service', async () => {

@@ -122,3 +122,22 @@ describe('F-T9-07 - rotation des clés JWT', () => {
     expect(() => verifyJwtRs256WithAnyKey({ token: 'pas.un.jeton', publicKeysPem: [newPair.publicKey, oldPair.publicKey] })).toThrow();
   });
 });
+
+describe('F-T10-07 - erreurs absorbées tracées sans inonder les journaux', () => {
+  it('une ligne par contexte et par minute, avec le nombre d\'occurrences masquées', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-12T08:00:00Z'));
+    const { logger, logSwallowed } = await import('../../src/shared/observability/logger.js');
+    const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    for (let index = 0; index < 500; index += 1) logSwallowed('test.redis-down', new Error('ECONNREFUSED'));
+    expect(warn).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(new Date('2026-11-12T08:01:01Z'));
+    logSwallowed('test.redis-down', new Error('ECONNREFUSED'));
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn.mock.calls[1]![0]).toMatchObject({ context: 'test.redis-down', suppressedSinceLast: 499 });
+    logSwallowed('test.autre-contexte', new Error('x'));
+    expect(warn).toHaveBeenCalledTimes(3);
+    warn.mockRestore();
+    vi.useRealTimers();
+  });
+});

@@ -1078,8 +1078,7 @@ export class AttendanceRepository {
       ON CONFLICT (student_id, schedule_id, date)
       DO UPDATE SET
         -- Audit F-T7-02 : une absence justifiée par la vie scolaire reste
-        -- justifiée quand le professeur renvoie son appel (même règle que
-        -- StudentsRepository.upsertStudentAbsences).
+        -- justifiée quand le professeur renvoie son appel.
         status    = CASE
           WHEN attendances_student.status = 'excused' THEN attendances_student.status
           ELSE EXCLUDED.status

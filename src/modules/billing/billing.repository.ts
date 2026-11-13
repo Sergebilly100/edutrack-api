@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { attendanceHoursSql, countedAttendanceJoinSql } from '../../shared/salary/salary-recompute.js';
+import { attendanceHoursSql, countedAttendanceJoinSql, recomputeSalaryRecords } from '../../shared/salary/salary-recompute.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { db as publicDb } from '../../shared/database/db.js';
@@ -500,26 +500,23 @@ export class BillingRepository {
     return row;
   }
 
-  async batchUpsertSalaryRecords(records: Array<{
+  /**
+   * Audit F-T10-03 : crée ou rafraîchit le cadre des fiches du mois (heures prévues, taux,
+   * notes) sans toucher aux heures faites, montants ni statuts, calculés ensuite par la règle
+   * commune `recomputeSalaryRecords`. Le taux d'une fiche payée reste figé.
+   */
+  async upsertSalaryRecordFrames(frames: Array<{
     teacherId: string;
     periodMonth: string;
     hoursPlanned: number;
-    hoursDone: number;
     hourlyRate: number;
-    totalFcfa: number;
-    status: SalaryRecordStatus;
     notes: string | null;
   }>): Promise<number> {
-    if (records.length === 0) return 0;
-
+    if (frames.length === 0) return 0;
     const values = sql.join(
-      records.map(
-        (r) =>
-          sql`(${r.teacherId}, ${r.periodMonth}::date, ${r.hoursPlanned}::numeric, ${r.hoursDone}::numeric, ${r.hourlyRate}, ${r.totalFcfa}, ${r.status}::salary_status, ${r.notes})`
-      ),
+      frames.map((frame) => sql`(${frame.teacherId}, ${frame.periodMonth}::date, ${frame.hoursPlanned}::numeric, 0, ${frame.hourlyRate}, 0, 'pending'::salary_status, ${frame.notes})`),
       sql`, `
     );
-
     const result = await this.db.execute(sql`
       INSERT INTO salary_records (
         teacher_id, period_month, hours_planned, hours_done, hourly_rate, total_fcfa, status, notes
@@ -528,40 +525,19 @@ export class BillingRepository {
       ON CONFLICT (teacher_id, period_month)
       DO UPDATE SET
         hours_planned = EXCLUDED.hours_planned,
-        hours_done = EXCLUDED.hours_done,
         hourly_rate = CASE
           WHEN salary_records.status = 'paid' THEN salary_records.hourly_rate
           ELSE EXCLUDED.hourly_rate
         END,
-        total_fcfa = CASE
-          WHEN salary_records.status = 'paid' THEN salary_records.total_fcfa
-          ELSE EXCLUDED.total_fcfa
-        END,
-        status = CASE
-          WHEN salary_records.status = 'disputed' THEN 'disputed'::salary_status
-          WHEN salary_records.status = 'paid' THEN 'paid'::salary_status
-          ELSE EXCLUDED.status
-        END,
         notes = COALESCE(EXCLUDED.notes, salary_records.notes),
         updated_at = NOW()
     `);
-
-    return (result as QueryResult).rowCount ?? records.length;
+    return (result as QueryResult).rowCount ?? frames.length;
   }
 
-  async hasSalaryStatusValue(status: SalaryRecordStatus): Promise<boolean> {
-    const result = await this.db.execute<{ exists: boolean }>(sql`
-      SELECT EXISTS (
-        SELECT 1
-        FROM pg_type t
-        INNER JOIN pg_enum e ON e.enumtypid = t.oid
-        WHERE t.typname = 'salary_status'
-          AND t.typnamespace = current_schema()::regnamespace
-          AND e.enumlabel = ${status}
-      ) AS exists
-    `);
-
-    return result.rows[0]?.exists === true;
+  /** Heures faites, montants et statuts du mois : règle commune (shared/salary/salary-recompute.ts). */
+  async recomputeMonth(monthStart: string, monthEnd: string): Promise<void> {
+    await recomputeSalaryRecords(this.db, { monthStart, monthEnd });
   }
 
   async updateSalaryStatus(input: {

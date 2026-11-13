@@ -14,6 +14,7 @@ import {
   type DocumentRow,
   type DocumentType,
 } from './documents.repository.js';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 const ALLOWED_DOCUMENT_TYPES = new Set<DocumentType>([
   'diplome',
@@ -507,7 +508,8 @@ export class DocumentsService {
     // en erreur côté utilisateur.
     try {
       await this.deleteObject(current.r2_key);
-    } catch {
+    } catch (error) {
+      logSwallowed('documents.delete-replaced-object', error);
       // Nettoyage différé par le cycle de rétention du stockage.
     }
 

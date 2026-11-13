@@ -5,6 +5,7 @@ import { FinancialCacheRepository } from './financial-cache.repository.js';
 import { FinancialCacheService } from './financial-cache.service.js';
 import { FinanceModuleError } from './finance.service.js';
 import { MAX_TUITION_COPY_TARGETS, type TuitionPlanCopyInput } from './finance.types.js';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 /**
  * Copie du plan de scolarité d'un niveau vers d'autres niveaux de la même année.
@@ -149,7 +150,8 @@ export class TuitionPlanCopyService {
         await this.db.transaction(async (tx) => {
           await new FinancialCacheService(new FinancialCacheRepository(tx as FinanceDb)).recalcAll(input.schoolYearId);
         });
-      } catch {
+      } catch (error) {
+        logSwallowed('finance.tuition-plan-copy-cache', error);
         cacheRefreshed = false;
       }
     }

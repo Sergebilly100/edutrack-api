@@ -76,7 +76,6 @@ import { StudentsModuleError, buildStudentsService } from './students.service.js
 import {
   absenceStatsQuerySchema,
   attendanceHistoryQuerySchema,
-  bulkAttendanceBodySchema,
   createStudentBodySchema,
   excuseAbsenceBodySchema,
   excuseAbsenceParamsSchema,
@@ -627,29 +626,9 @@ export default async function studentsController(
 
   // ─── Attendance routes (guard against duplicate registration) ───────────────
 
-  if (!app.hasRoute({ method: 'POST', url: '/api/v1/attendance/students/bulk' })) {
-    app.post(
-      '/api/v1/attendance/students/bulk',
-      { preHandler: requirePermission('attendance.mark_students') },
-      async (request, reply) => {
-        try {
-          const claims = request.claims!;
-          const body = bulkAttendanceBodySchema.parse(request.body ?? {});
-
-          const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-            return buildStudentsService(tenantDb).bulkMarkAbsences(body, {
-              userId: claims.sub,
-              schemaName: claims.schemaName,
-            });
-          });
-
-          return reply.send({ data: result });
-        } catch (error) {
-          return handleError(reply, error);
-        }
-      }
-    );
-  }
+  // Audit F-T10-04 (F-T7-29) : l'appel des élèves est servi par le module pointage
+  // (`attendance.controller.ts`), seule version active en production (enregistrée avant).
+  // L'ancienne version dupliquée ici envoyait les SMS sans délai et avalait les échecs.
 
   if (!app.hasRoute({ method: 'GET', url: '/api/v1/attendance/students' })) {
     app.get(

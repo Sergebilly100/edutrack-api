@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { createHash } from 'node:crypto';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 export type QueryExecutor = {
   execute: (query: ReturnType<typeof sql>) => Promise<unknown>;
@@ -430,7 +431,8 @@ export const revokeAllUserRefreshTokens = async (
       WHERE user_id = ${userId}::uuid
         AND is_active = true
     `);
-  } catch {
+  } catch (error) {
+    logSwallowed('auth.revoke-refresh-tokens', error);
     // refresh_tokens table may not exist on all tenants - fail silently.
   }
 };

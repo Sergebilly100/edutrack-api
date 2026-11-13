@@ -93,12 +93,6 @@ export const updateStudentBodySchema = z
 
 // ─── Attendance / absences ────────────────────────────────────────────────────
 
-export const bulkAttendanceBodySchema = z.object({
-  scheduleId: z.uuid(),
-  date: civilDateSchema,
-  absences: z.array(z.uuid()).default([]),
-});
-
 export const attendanceHistoryQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -350,7 +344,6 @@ export type StudentAbsenceDetailRecord = {
 
 // ─── Inferred input types ─────────────────────────────────────────────────────
 
-export type BulkAttendanceInput = z.infer<typeof bulkAttendanceBodySchema>;
 export type StudentsExportQuery = z.infer<typeof studentsExportQuerySchema>;
 export type StudentsListQuery = z.infer<typeof studentsListQuerySchema>;
 export type CreateStudentInput = z.infer<typeof createStudentBodySchema>;

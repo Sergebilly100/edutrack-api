@@ -11,6 +11,7 @@ import {
   todayInBusinessTimezone,
 } from '../../shared/utils/business-time.js';
 import type { NotificationChannel, SubscriptionStatus } from './subscriptions.types.js';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 type TenantDb = NodePgDatabase<Record<string, unknown>>;
 
@@ -1002,7 +1003,8 @@ export class SubscriptionsRepository {
         ORDER BY created_at DESC
       `);
       return result.rows;
-    } catch {
+    } catch (error) {
+      logSwallowed('subscriptions.list-fallback-query', error);
       const fallback = await this.tenantDb.execute<SubscriptionRow>(sql`
         SELECT
           id::text,

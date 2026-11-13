@@ -121,6 +121,16 @@ describe('billing integration (real db)', () => {
       .post(`/api/v1/billing/salary/compute?month=${currentMonth}`)
       .set(headers);
     expect(recompute.status).toBe(200);
+
+    // Audit F-T10-03 (golden master) : même règle que les validations. La fiche reste
+    // « payée », son taux reste figé, et le montant suit les heures comptées (un écart avec
+    // le payé est un complément, Q-T7c-2), au lieu d'un total figé incohérent avec les heures.
+    const after = await queryTenant<{ status: string; hourly_rate: number; hours_done: string; total_fcfa: number }>(
+      `SELECT status::text, hourly_rate, hours_done, total_fcfa FROM ${tenantTable('salary_records')} WHERE id = $1`,
+      [recordId]
+    );
+    expect(after[0]).toMatchObject({ status: 'paid', hourly_rate: 5000 });
+    expect(after[0]?.total_fcfa).toBe(Math.round(Number(after[0]?.hours_done) * 5000));
   });
 
   it('permanent: paie mensuelle avec note et historique visible', async () => {

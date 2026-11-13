@@ -526,98 +526,38 @@ export class BillingService {
     };
   }
 
+  /**
+   * Génère les fiches de paie du mois (POST /billing/salary/compute).
+   * Audit F-T10-03 : cette route avait sa propre règle de statut, en parallèle de la règle
+   * commune utilisée par les validations et les salaires. Elle crée désormais seulement le
+   * cadre des fiches (professeurs éligibles, heures prévues, taux) puis délègue heures faites,
+   * montants et statuts à `recomputeSalaryRecords`. Validé par golden master
+   * (archives/audit-prod/golden-master/salary-compute-2026-10.txt).
+   */
   async computeSalaryRecords(month: string) {
     const { monthStart, monthEnd } = monthToBounds(month);
     const rows = await this.repository.listTeacherMonthlyMetrics(monthStart, monthEnd);
-    const canStoreNothingToPay = await this.repository.hasSalaryStatusValue('nothing_to_pay');
-
-    const recordsToUpsert: Array<{
-      teacherId: string;
-      periodMonth: string;
-      hoursPlanned: number;
-      hoursDone: number;
-      hourlyRate: number;
-      totalFcfa: number;
-      status: SalaryRecordStatus;
-      notes: string | null;
-    }> = [];
-
-    for (const row of rows) {
+    const frames = rows.flatMap((row) => {
       const hoursPlanned = roundHours(BillingRepository.toNumber(row.hours_planned));
       const hoursDone = roundHours(BillingRepository.toNumber(row.hours_done));
-
-      // skip vacataire sans taux horaire
-      if (row.teacher_type !== 'permanent' && row.hourly_rate === null) {
-        continue;
-      }
-
-      // Skip vacataire avec 0 heure faite ET 0 heure prévue = ce mois n'existe pas pour lui
-      if (row.teacher_type !== 'permanent' && hoursPlanned <= 0 && hoursDone <= 0) {
-        continue;
-      }
-
-      // Skip permanent sans aucune heure planifiée = il n'était pas en service ce mois-là.
-      // Le forfait mensuel n'est dû que si le prof avait un emploi du temps actif.
-      // Évite des fiches "fantômes" non soldées sur des mois sans activité.
-      if (row.teacher_type === 'permanent' && hoursPlanned <= 0) {
-        continue;
-      }
-
-      const currentStatus = row.salary_status;
-      const paidHoursFromPayments = BillingRepository.toNumber(row.paid_hours);
-      const paidHours = paidHoursFromPayments;
-      const paidAmountFromPayments = BillingRepository.toNumber(row.paid_amount);
-      // Audit F-T7-15 : dès qu'un paiement existe, le montant (permanent) et le
-      // taux (vacataire) de la fiche sont figés - une révision ultérieure du
-      // salaire ne réécrit pas un mois déjà engagé.
-      const hasPayment = hasMeaningfulValue(paidAmountFromPayments)
-        || hasMeaningfulValue(paidHours)
+      // Mêmes règles d'éligibilité qu'avant : vacataire sans taux, vacataire sans aucune heure,
+      // permanent sans emploi du temps actif ce mois-là → pas de fiche.
+      if (row.teacher_type !== 'permanent' && row.hourly_rate === null) return [];
+      if (row.teacher_type !== 'permanent' && hoursPlanned <= 0 && hoursDone <= 0) return [];
+      if (row.teacher_type === 'permanent' && hoursPlanned <= 0) return [];
+      // Audit F-T7-15 : après un paiement, le taux de la fiche est figé.
+      const hasPayment = hasMeaningfulValue(BillingRepository.toNumber(row.paid_amount))
+        || hasMeaningfulValue(BillingRepository.toNumber(row.paid_hours))
         || Boolean(row.paid_at)
-        || currentStatus === 'paid';
-      const storedHourlyRate = row.stored_hourly_rate ?? null;
-      const storedTotalFcfa = row.stored_total_fcfa ?? null;
-      const hourlyRate = hasPayment && storedHourlyRate !== null
-        ? BillingRepository.toNumber(storedHourlyRate)
+        || row.salary_status === 'paid';
+      const hourlyRate = hasPayment && row.stored_hourly_rate !== null && row.stored_hourly_rate !== undefined
+        ? BillingRepository.toNumber(row.stored_hourly_rate)
         : row.hourly_rate ?? 0;
-      const totalFcfa =
-        row.teacher_type === 'permanent'
-          ? (hasPayment && storedTotalFcfa !== null ? BillingRepository.toNumber(storedTotalFcfa) : row.monthly_salary ?? 0)
-          : Math.round(hoursDone * hourlyRate);
-      const paidAmount =
-        hasMeaningfulValue(paidAmountFromPayments) || !row.paid_at ? paidAmountFromPayments : totalFcfa;
-
-      // Audit F-T7-13 / Q-T7c-2 : une fiche soldée (ou contestée) n'est jamais
-      // rétrogradée par un recalcul ; des heures ajoutées après coup restent un
-      // complément à payer, pas un impayé.
-      const nextStatus: SalaryRecordStatus =
-        currentStatus === 'disputed' || currentStatus === 'paid'
-          ? currentStatus
-          : row.teacher_type === 'vacataire' && hoursDone <= HOURS_PRECISION_EPSILON && !hasPayment
-            ? 'nothing_to_pay'
-            : row.teacher_type === 'permanent'
-              ? (paidAmount + HOURS_PRECISION_EPSILON >= totalFcfa ? 'paid' : 'pending')
-              : (hoursDone > HOURS_PRECISION_EPSILON && paidHours + HOURS_PRECISION_EPSILON >= hoursDone ? 'paid' : 'pending');
-      const storedStatus =
-        nextStatus === 'nothing_to_pay' && !canStoreNothingToPay ? 'pending' : nextStatus;
-
-      recordsToUpsert.push({
-        teacherId: row.teacher_id,
-        periodMonth: monthStart,
-        hoursPlanned,
-        hoursDone,
-        hourlyRate,
-        totalFcfa,
-        status: storedStatus,
-        notes: row.notes,
-      });
-    }
-
-    const updatedCount = await this.repository.batchUpsertSalaryRecords(recordsToUpsert);
-
-    return {
-      month,
-      updatedCount,
-    };
+      return [{ teacherId: row.teacher_id, periodMonth: monthStart, hoursPlanned, hourlyRate, notes: row.notes }];
+    });
+    const updatedCount = await this.repository.upsertSalaryRecordFrames(frames);
+    await this.repository.recomputeMonth(monthStart, monthEnd);
+    return { month, updatedCount };
   }
 
   async getPastUnpaidSalaryAlerts(referenceMonth: string) {

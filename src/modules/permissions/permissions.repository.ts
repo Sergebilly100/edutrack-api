@@ -3,6 +3,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { QueryResult, QueryResultRow } from 'pg';
 
 import type { PermissionKey } from '../../shared/types/index.js';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 type QueryExecutor = NodePgDatabase<Record<string, unknown>>;
 
@@ -614,7 +615,8 @@ export class PermissionsRepository {
         WHERE user_id = ${userId}::uuid
           AND is_active = true
       `);
-    } catch {
+    } catch (error) {
+      logSwallowed('permissions.revoke-refresh-tokens', error);
       // refresh_tokens table may not exist on all tenants - fail silently.
     }
   }

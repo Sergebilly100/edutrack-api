@@ -44,3 +44,22 @@ export const logger = pino({
   ...loggerOptions,
   base: { service: 'edutrack-api' },
 });
+
+/**
+ * Audit F-T10-07 : trace d'une erreur volontairement absorbée (repli sans effet pour
+ * l'utilisateur). Une ligne `warn` par contexte et par minute au plus, avec le nombre
+ * d'occurrences masquées : une panne (Redis, base) ne noie pas les journaux.
+ */
+const SWALLOWED_LOG_INTERVAL_MS = 60_000;
+const swallowedState = new Map<string, { lastAt: number; suppressed: number }>();
+
+export const logSwallowed = (context: string, error: unknown, details: Record<string, unknown> = {}): void => {
+  const now = Date.now();
+  const state = swallowedState.get(context);
+  if (state && now - state.lastAt < SWALLOWED_LOG_INTERVAL_MS) {
+    state.suppressed += 1;
+    return;
+  }
+  logger.warn({ err: error, context, suppressedSinceLast: state?.suppressed ?? 0, ...details }, `[swallowed] ${context}`);
+  swallowedState.set(context, { lastAt: now, suppressed: 0 });
+};

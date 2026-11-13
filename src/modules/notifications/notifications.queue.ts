@@ -14,6 +14,7 @@ import {
   buildTeacherDailySummarySms,
 } from './notifications.sms.js';
 import { workerRunOptions } from '../../shared/queue/process-role.js';
+import { logger, logSwallowed } from '../../shared/observability/logger.js';
 
 export const NOTIFICATIONS_QUEUE_NAME = 'notifications-sms';
 
@@ -293,10 +294,7 @@ const processTeacherDailySummaryJob = async (
     });
     },
     (tenant, error) => {
-      console.error(
-        `[notifications] teacher daily summary failed for tenant ${tenant.schemaName}:`,
-        error
-      );
+      logger.error({ err: error, schemaName: tenant.schemaName }, '[notifications] teacher daily summary failed');
     }
   );
 };
@@ -446,10 +444,7 @@ const processValidationDailySummaryJob = async (
     });
     },
     (tenant, error) => {
-      console.error(
-        `[notifications] validation daily summary failed for tenant ${tenant.schemaName}:`,
-        error
-      );
+      logger.error({ err: error, schemaName: tenant.schemaName }, '[notifications] validation daily summary failed');
     }
   );
 };
@@ -524,7 +519,8 @@ export const processNotificationJob = async (
             result = data.type === 'send-sms'
               ? await deps.smsSender({ to: data.to, message: data.message, type: data.notificationType, schemaName: data.schemaName })
               : await deps.emailSender({ to: data.to, subject: data.subject, text: data.text, type: data.notificationType, schemaName: data.schemaName });
-          } catch {
+          } catch (error) {
+            logSwallowed('notifications.send', error);
             result = { status: 'failed' };
           }
           if (result.status !== 'sent') {

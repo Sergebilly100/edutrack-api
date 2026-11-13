@@ -1,6 +1,7 @@
 import type { Redis } from 'ioredis';
 
 import { createRequestPathRedis } from './request-redis.js';
+import { logSwallowed } from '../observability/logger.js';
 
 /**
  * Fail-open Redis cache wrapper.
@@ -27,7 +28,8 @@ export const cacheGet = async <T>(key: string): Promise<T | undefined> => {
     const raw = await getRedis().get(key);
     if (raw === null) return undefined;
     return JSON.parse(raw) as T;
-  } catch {
+  } catch (error) {
+    logSwallowed('redis-cache.get', error);
     return undefined;
   }
 };
@@ -35,7 +37,8 @@ export const cacheGet = async <T>(key: string): Promise<T | undefined> => {
 export const cacheSet = async <T>(key: string, value: T, ttlSeconds: number): Promise<void> => {
   try {
     await getRedis().set(key, JSON.stringify(value), 'EX', ttlSeconds);
-  } catch {
+  } catch (error) {
+    logSwallowed('redis-cache.set', error);
     // swallow - cache write failure must not break the request path
   }
 };
@@ -44,7 +47,8 @@ export const cacheDel = async (...keys: string[]): Promise<void> => {
   if (keys.length === 0) return;
   try {
     await getRedis().del(...keys);
-  } catch {
+  } catch (error) {
+    logSwallowed('redis-cache.del', error);
     // swallow
   }
 };

@@ -14,7 +14,6 @@ import type {
   AbsenceStatsQuery,
   AttendanceHistoryQuery,
   AttendanceStudentRecord,
-  BulkAttendanceInput,
   CreateStudentInput,
   ExcusedAbsenceRecord,
   StudentAbsenceDetailRecord,
@@ -97,20 +96,6 @@ type ExistingStudentRow = {
   is_active: boolean;
   is_assigned: boolean | null;
   lifecycle_status: 'active' | 'expelled' | 'transferred';
-};
-
-type ScheduleRow = {
-  id: string;
-  class_id: string;
-  subject: string;
-};
-
-type StudentAbsenceSourceRow = {
-  id: string;
-  first_name: string;
-  parent_phone: string | null;
-  parent_phone_2: string | null;
-  parent_email: string | null;
 };
 
 type AttendanceRow = {
@@ -379,8 +364,6 @@ const makeWhereClause = (conditions: SQL[]): SQL => {
   if (conditions.length === 0) return sql``;
   return sql`WHERE ${sql.join(conditions, sql` AND `)}`;
 };
-
-const deduplicateIds = (ids: string[]): string[] => Array.from(new Set(ids));
 
 const runInTransaction = async <T>(
   db: TransactionalQueryExecutor,
@@ -1150,107 +1133,6 @@ export class StudentsRepository {
     return getRows<{ confirmed: boolean }>(result)[0]?.confirmed === true;
   }
 
-  async findScheduleById(
-    scheduleId: string
-  ): Promise<{ id: string; classId: string; subject: string } | null> {
-    const result = await this.db.execute(sql`
-      SELECT id, class_id, subject
-      FROM schedules
-      WHERE id = ${scheduleId}
-      LIMIT 1
-    `);
-
-    const row = getRows<ScheduleRow>(result)[0];
-    if (!row) return null;
-    return { id: row.id, classId: row.class_id, subject: row.subject };
-  }
-
-  async findStudentsForAbsence(
-    classId: string,
-    studentIds: string[]
-  ): Promise<
-    Array<{
-      id: string;
-      firstName: string;
-      parentPhone: string | null;
-      parentPhone2: string | null;
-      parentEmail: string | null;
-    }>
-  > {
-    const ids = deduplicateIds(studentIds);
-    if (ids.length === 0) return [];
-
-    const placeholders = sql.join(
-      ids.map((id) => sql`${id}`),
-      sql`, `
-    );
-
-    const result = await this.db.execute(sql`
-      SELECT
-        st.id,
-        st.first_name,
-        st.parent_phone,
-        st.parent_phone_2,
-        parent_contact.email AS parent_email
-      FROM students st
-      INNER JOIN classes c ON c.id = ${classId}::uuid
-      LEFT JOIN LATERAL (
-        SELECT p.email
-        FROM parent_student_links psl
-        INNER JOIN parent_subscriptions ps ON ps.id = psl.subscription_id
-        INNER JOIN parents p ON p.id = psl.parent_id
-        WHERE psl.student_id = st.id
-          AND ps.status = 'active'
-          AND p.email IS NOT NULL
-        ORDER BY ps.ends_at DESC
-        LIMIT 1
-      ) parent_contact ON true
-      WHERE ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
-        AND st.id IN (${placeholders})
-    `);
-
-    return getRows<StudentAbsenceSourceRow>(result).map((row) => ({
-      id: row.id,
-      firstName: row.first_name,
-      parentPhone: row.parent_phone,
-      parentPhone2: row.parent_phone_2,
-      parentEmail: row.parent_email,
-    }));
-  }
-
-  async upsertStudentAbsences(input: {
-    scheduleId: BulkAttendanceInput['scheduleId'];
-    date: BulkAttendanceInput['date'];
-    studentIds: string[];
-    markedBy: string;
-  }): Promise<number> {
-    const ids = deduplicateIds(input.studentIds);
-    if (ids.length === 0) return 0;
-
-    const values = sql.join(
-      ids.map(
-        (id) => sql`(${id}, ${input.scheduleId}, ${input.date}, 'absent', ${input.markedBy})`
-      ),
-      sql`, `
-    );
-
-    // FIX B4: preserve 'excused' status - never downgrade it back to 'absent'
-    const result = await this.db.execute(sql`
-      INSERT INTO attendances_student (student_id, schedule_id, date, status, marked_by)
-      VALUES ${values}
-      ON CONFLICT (student_id, schedule_id, date)
-      DO UPDATE SET
-        status = CASE
-          WHEN attendances_student.status = 'excused' THEN 'excused'
-          ELSE EXCLUDED.status
-        END,
-        marked_by = EXCLUDED.marked_by
-      RETURNING id
-    `);
-
-    return getRows<{ id: string }>(result).length;
-  }
-
   async findAbsenceById(attendanceId: string): Promise<{
     id: string;
     studentId: string;
@@ -1324,19 +1206,6 @@ export class StudentsRepository {
       excuseReason: row.excuse_reason,
       excusedAt: row.excused_at,
     };
-  }
-
-  async getSchoolPhone(): Promise<string | null> {
-    const result = await this.db.execute(sql`
-      SELECT phone
-      FROM users
-      WHERE role = 'director'
-        AND phone IS NOT NULL
-      ORDER BY created_at ASC
-      LIMIT 1
-    `);
-
-    return getRows<{ phone: string | null }>(result)[0]?.phone ?? null;
   }
 
   async listAttendanceHistory(

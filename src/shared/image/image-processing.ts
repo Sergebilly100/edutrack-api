@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import { logSwallowed } from '../observability/logger.js';
 
 /**
  * Traitement d'images partagé (logo, cachet et signature du chef de l'établissement).
@@ -195,7 +196,8 @@ export const toPdfEmbeddable = async (
       .png()
       .toBuffer();
     return { bytes: png, format: 'png' };
-  } catch {
+  } catch (error) {
+    logSwallowed('image.logo-processing', error);
     return null;
   }
 };
