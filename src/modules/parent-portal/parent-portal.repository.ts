@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { visibleReportCardRank } from '../../shared/database/report-card-visible-rank.js';
+import { visibleReportCardRank, visibleReportCardRankTied } from '../../shared/database/report-card-visible-rank.js';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { todayInBusinessTimezone } from '../../shared/utils/business-time.js';
@@ -619,6 +619,7 @@ export class ParentPortalRepository {
       schoolYearLabel: string;
       generalAverage: number;
       rank: number;
+      rankTied: boolean;
       classHeadcount: number;
       publishedAt: string;
     } | null;
@@ -651,11 +652,13 @@ export class ParentPortalRepository {
       school_year_label: string;
       general_average: string;
       rank: number;
+      rank_tied: boolean;
       class_headcount: number;
       published_at: string;
     }>(sql`
       SELECT rc.id::text, gp.label AS period_label, sy.label AS school_year_label,
-             rc.general_average::text, ${visibleReportCardRank} AS rank, rc.class_headcount, rc.published_at::text
+             rc.general_average::text, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied,
+             rc.class_headcount, rc.published_at::text
       FROM report_cards rc
       INNER JOIN grading_periods gp ON gp.id = rc.grading_period_id
       INNER JOIN school_years sy ON sy.id = gp.school_year_id
@@ -684,6 +687,7 @@ export class ParentPortalRepository {
             schoolYearLabel: cardRow.school_year_label,
             generalAverage: Number(cardRow.general_average),
             rank: cardRow.rank,
+            rankTied: cardRow.rank_tied === true,
             classHeadcount: cardRow.class_headcount,
             publishedAt: cardRow.published_at,
           }

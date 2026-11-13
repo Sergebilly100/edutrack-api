@@ -30,6 +30,8 @@ export type ReportCardLinePayload = {
   average: number;
   coefficient: number;
   rank: number | null;
+  /** Rang partagé avec un autre élève (affiché « ex æquo », décision Q-T12-6). */
+  rankTied?: boolean;
   isConduct?: boolean;
   /** Professeurs déjà formatés (« M. Koffi A. »), deux premiers affichés. */
   teachers?: string[];
@@ -58,6 +60,7 @@ export type ReportCardPdfPayload = {
   schoolYearLabel: string;
   generalAverage: number;
   generalRank: number;
+  generalRankTied?: boolean;
   classHeadcount: number;
   classAverage: number;
   classMinAverage: number;
@@ -139,7 +142,7 @@ export const buildReportCardView = (branding: DocumentBranding, payload: ReportC
       coefficient: formatCoefficient(line.coefficient),
       average: formatDecimal(line.average),
       classAverage: formatDecimal(line.classAverage),
-      rank: formatBulletinRank(line.rank),
+      rank: formatBulletinRank(line.rank, line.rankTied),
       teacher: line.isConduct ? 'Vie scolaire' : formatTeachersCell(line.teachers ?? []),
       appreciation: formatText(line.appreciation),
     } satisfies Record<ColumnKey, string>,
@@ -147,7 +150,7 @@ export const buildReportCardView = (branding: DocumentBranding, payload: ReportC
 
   const totalCoefficient = payload.lines.reduce((sum, line) => sum + line.coefficient, 0);
   const headcount = payload.classHeadcount > 0 ? payload.classHeadcount : null;
-  const rankLabel = formatBulletinRank(payload.generalRank);
+  const rankLabel = formatBulletinRank(payload.generalRank, payload.generalRankTied);
 
   return {
     schoolName: branding.schoolName,
@@ -169,7 +172,8 @@ export const buildReportCardView = (branding: DocumentBranding, payload: ReportC
     ],
     summary: [
       { label: 'Moyenne générale', value: `${formatDecimal(payload.generalAverage)} / 20` },
-      { label: 'Rang', value: rankLabel === EMPTY_VALUE ? EMPTY_VALUE : headcount ? `${rankLabel} / ${headcount}` : rankLabel },
+      // Ex æquo : « 12e ex » seul (l'effectif est déjà dans l'en-tête ; « 12e ex / 124 » ne tient pas).
+      { label: 'Rang', value: rankLabel === EMPTY_VALUE ? EMPTY_VALUE : headcount && !payload.generalRankTied ? `${rankLabel} / ${headcount}` : rankLabel },
       { label: 'Moyenne de la classe', value: formatDecimal(payload.classAverage) },
       { label: 'Plus forte moyenne', value: formatDecimal(payload.classMaxAverage) },
       { label: 'Plus faible moyenne', value: formatDecimal(payload.classMinAverage) },

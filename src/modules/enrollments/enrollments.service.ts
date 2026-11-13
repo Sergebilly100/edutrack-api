@@ -382,7 +382,7 @@ export class EnrollmentsService {
       })),
       averages: result.averages.map((row) => ({
         id: row.id, gradingPeriodId: row.grading_period_id, periodLabel: row.period_label,
-        subjectName: row.subject_name, average: row.average, rank: row.rank,
+        subjectName: row.subject_name, average: row.average, rank: row.rank, rankTied: row.rank_tied === true,
       })),
       conduct: result.conduct.map((row) => ({
         id: row.id, gradingPeriodId: row.grading_period_id, periodLabel: row.period_label,

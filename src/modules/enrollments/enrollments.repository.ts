@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
-import { currentGeneralRank } from '../../shared/database/report-card-visible-rank.js';
+import { currentGeneralRank, periodAverageTied } from '../../shared/database/report-card-visible-rank.js';
 import type { EnrollmentStatus, EnrollmentType, StudentDocumentStatus } from './enrollments.types.js';
 
 type Db = NodePgDatabase<Record<string, unknown>>;
@@ -74,7 +74,7 @@ type StudentYearEvaluationRow = {
 };
 type StudentYearAverageRow = {
   id: string; grading_period_id: string; period_label: string; subject_name: string | null;
-  average: string; rank: number | null;
+  average: string; rank: number | null; rank_tied: boolean;
 };
 type StudentYearConductRow = { id: string; grading_period_id: string; period_label: string; note: string; coefficient: string };
 
@@ -384,7 +384,14 @@ export class EnrollmentsRepository {
                  WHEN student_enrollment.class_id IS NOT NULL THEN
                    ${currentGeneralRank(sql`spa.student_id`, sql`student_enrollment.class_id`, sql`gp.id`)}
                  ELSE NULL
-               END AS rank
+               END AS rank,
+               -- Ex æquo (Q-T12-6) : même moyenne arrondie qu'un autre élève confirmé de la classe.
+               CASE
+                 WHEN student_enrollment.class_id IS NULL THEN false
+                 WHEN spa.subject_id IS NOT NULL THEN
+                   ${periodAverageTied(sql`spa.student_id`, sql`student_enrollment.class_id`, sql`gp.id`, sql`spa.subject_id`)}
+                 ELSE ${periodAverageTied(sql`spa.student_id`, sql`student_enrollment.class_id`, sql`gp.id`)}
+               END AS rank_tied
         FROM student_period_averages spa
         INNER JOIN grading_periods gp ON gp.id = spa.grading_period_id
         LEFT JOIN subjects sub ON sub.id = spa.subject_id

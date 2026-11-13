@@ -1,6 +1,11 @@
 import { sql } from 'drizzle-orm';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
-import { visibleReportCardRank, visibleReportCardSubjectRank } from '../../shared/database/report-card-visible-rank.js';
+import {
+  visibleReportCardRank,
+  visibleReportCardRankTied,
+  visibleReportCardSubjectRank,
+  visibleReportCardSubjectRankTied,
+} from '../../shared/database/report-card-visible-rank.js';
 
 import type { TenantDb } from '../../shared/database/db.js';
 
@@ -681,18 +686,19 @@ export class ReportCardsRepository {
   }
 
   async listCardsOfClass(classId: string, gradingPeriodId: string): Promise<
-    Array<{ id: string; studentName: string; generalAverage: number; rank: number; status: 'generated' | 'published' }>
+    Array<{ id: string; studentName: string; generalAverage: number; rank: number; rankTied: boolean; status: 'generated' | 'published' }>
   > {
     const result = await this.db.execute<{
       id: string;
       student_name: string;
       general_average: string;
       rank: number;
+      rank_tied: boolean;
       status: string;
     }>(sql`
       SELECT rc.id::text,
              format_person_name(s.first_name, s.last_name) AS student_name,
-             rc.general_average::text, ${visibleReportCardRank} AS rank, rc.status::text
+             rc.general_average::text, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied, rc.status::text
       FROM report_cards rc
       INNER JOIN students s ON s.id = rc.student_id
       INNER JOIN classes c ON c.id = rc.class_id
@@ -708,12 +714,14 @@ export class ReportCardsRepository {
       student_name: string;
       general_average: string;
       rank: number;
+      rank_tied: boolean;
       status: string;
     }>(result).map((row) => ({
       id: row.id,
       studentName: row.student_name,
       generalAverage: Number(row.general_average),
       rank: row.rank,
+      rankTied: row.rank_tied === true,
       status: row.status as 'generated' | 'published',
     }));
   }
@@ -843,12 +851,14 @@ export class ReportCardsRepository {
       class_name: string;
       general_average: string;
       rank: number;
+      rank_tied: boolean;
       class_headcount: number;
       published_at: string;
     }>(sql`
       SELECT rc.id::text, gp.label AS period_label, sy.id::text AS school_year_id,
              sy.label AS school_year_label, c.name AS class_name,
-             rc.general_average::text, ${visibleReportCardRank} AS rank, rc.class_headcount, rc.published_at::text
+             rc.general_average::text, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied,
+             rc.class_headcount, rc.published_at::text
       FROM report_cards rc
       INNER JOIN grading_periods gp ON gp.id = rc.grading_period_id
       INNER JOIN school_years sy ON sy.id = gp.school_year_id
@@ -870,6 +880,7 @@ export class ReportCardsRepository {
       class_name: string;
       general_average: string;
       rank: number;
+      rank_tied: boolean;
       class_headcount: number;
       published_at: string;
     }>(result).map((row) => ({
@@ -880,6 +891,7 @@ export class ReportCardsRepository {
       className: row.class_name,
       generalAverage: Number(row.general_average),
       rank: row.rank,
+      rankTied: row.rank_tied === true,
       classHeadcount: row.class_headcount,
       publishedAt: row.published_at,
     }));
@@ -897,6 +909,7 @@ export class ReportCardsRepository {
       school_year_label: string;
       general_average: string;
       rank: number;
+      rank_tied: boolean;
       class_average: string;
       class_min_average: string;
       class_max_average: string;
@@ -910,7 +923,7 @@ export class ReportCardsRepository {
              format_person_name(s.first_name, s.last_name) AS student_name,
              rc.class_id::text, c.name AS class_name,
              rc.grading_period_id::text, gp.label AS period_label, sy.label AS school_year_label,
-             rc.general_average::text, ${visibleReportCardRank} AS rank,
+             rc.general_average::text, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied,
              rc.class_average::text, rc.class_min_average::text, rc.class_max_average::text,
              rc.class_headcount, rc.status::text, rc.generated_at::text, rc.published_at::text,
              cd.final_decision::text AS decision
@@ -940,6 +953,7 @@ export class ReportCardsRepository {
       school_year_label: string;
       general_average: string;
       rank: number;
+      rank_tied: boolean;
       class_average: string;
       class_min_average: string;
       class_max_average: string;
@@ -961,10 +975,11 @@ export class ReportCardsRepository {
       subject_average: string;
       subject_coefficient: string;
       subject_rank: number | null;
+      subject_rank_tied: boolean;
     }>(sql`
       SELECT rcl.id::text, rcl.subject_id::text, sub.name AS subject_name,
              rcl.line_type::text, rcl.subject_average::text, rcl.subject_coefficient::text,
-             ${visibleReportCardSubjectRank} AS subject_rank
+             ${visibleReportCardSubjectRank} AS subject_rank, ${visibleReportCardSubjectRankTied} AS subject_rank_tied
       FROM report_card_lines rcl
       INNER JOIN report_cards rc ON rc.id = rcl.report_card_id
       LEFT JOIN subjects sub ON sub.id = rcl.subject_id
@@ -979,6 +994,7 @@ export class ReportCardsRepository {
       subject_average: string;
       subject_coefficient: string;
       subject_rank: number | null;
+      subject_rank_tied: boolean;
     }>(result);
   }
   /** Identité de l'élève pour le PDF du bulletin (lecture seule ; redoublant = inscription de l'année du bulletin). */

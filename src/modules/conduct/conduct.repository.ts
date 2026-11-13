@@ -161,7 +161,9 @@ export class ConductRepository {
       FROM grading_periods gp INNER JOIN classes c ON c.school_year_id = gp.school_year_id AND c.id IN (${ids})
       INNER JOIN school_years sy ON sy.id = gp.school_year_id
       LEFT JOIN grading_period_class_closures gcc ON gcc.grading_period_id = gp.id AND gcc.class_id = c.id
-      GROUP BY gp.id ORDER BY gp.review_start_date DESC
+      -- Audit T12 (C5) : sy.status est lu hors agrégat ; sans sy.id dans le GROUP BY, PostgreSQL
+      -- refusait la requête (500 sur GET /conduct/decision-students depuis le 15/10).
+      GROUP BY gp.id, sy.id ORDER BY gp.review_start_date DESC
     `);
     return getRows<{ id: string; label: string; school_year_id: string; review_open: boolean; closed_class_ids: string[] }>(result)
       .map(row => ({ id: row.id, label: row.label, schoolYearId: row.school_year_id,

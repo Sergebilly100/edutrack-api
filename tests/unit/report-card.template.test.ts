@@ -116,6 +116,10 @@ describe('report-card-format', () => {
   it('écrit les rangs 1er, 2e, 3e… et « — » sans rang', () => {
     expect([1, 2, 3, 12].map(formatBulletinRank)).toEqual(['1er', '2e', '3e', '12e']);
     expect(formatBulletinRank(null)).toBe('—');
+    // Q-T12-6 : rang dense, partagé → « ex æquo » ; l'index passé par map n'est jamais pris pour un ex æquo.
+    expect(formatBulletinRank(1, true)).toBe('1er ex');
+    expect(formatBulletinRank(2, true)).toBe('2e ex');
+    expect(formatBulletinRank(null, true)).toBe('—');
     expect(formatBulletinRank(0)).toBe('—');
   });
 

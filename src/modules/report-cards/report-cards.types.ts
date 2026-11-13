@@ -62,6 +62,8 @@ export type ReportCardLineItem = {
   average: number;
   coefficient: number;
   rank: number | null;
+  /** Rang partagé avec un autre élève de la classe (« ex æquo », Q-T12-6). */
+  rankTied: boolean;
 };
 
 export type ReportCardDetail = {
@@ -75,6 +77,7 @@ export type ReportCardDetail = {
   schoolYearLabel: string;
   generalAverage: number;
   rank: number;
+  rankTied: boolean;
   classAverage: number;
   classMinAverage: number;
   classMaxAverage: number;

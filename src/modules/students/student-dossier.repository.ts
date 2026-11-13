@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
-import { visibleReportCardRank } from '../../shared/database/report-card-visible-rank.js';
+import { visibleReportCardRank, visibleReportCardRankTied } from '../../shared/database/report-card-visible-rank.js';
 import { formatStudentRankWithHeadcount } from '../../shared/utils/format-student-rank.js';
 
 import type { TenantDb } from '../../shared/database/db.js';
@@ -97,7 +97,7 @@ export class StudentDossierRepository {
   }): Promise<DossierEvent[]> {
     const result = await this.db.execute<{
       type: DossierEvent['type']; date: string; label: string; detail: string | null;
-      schoolYearId: string | null; rank: number | null; classHeadcount: number | null;
+      schoolYearId: string | null; rank: number | null; classHeadcount: number | null; rankTied: boolean | null;
     }>(sql`
       WITH events AS (
         SELECT e.enrolled_at::date AS date,
@@ -105,7 +105,7 @@ export class StudentDossierRepository {
                concat('Inscription ',  ' · ', COALESCE(sy.label, '')) AS label,
                NULL::text AS detail,
                e.school_year_id::text AS "schoolYearId",
-               NULL::integer AS rank, NULL::integer AS "classHeadcount"
+               NULL::integer AS rank, NULL::integer AS "classHeadcount", NULL::boolean AS "rankTied"
         FROM enrollments e
         LEFT JOIN school_years sy ON sy.id = e.school_year_id
         WHERE e.student_id = ${studentId}::uuid
@@ -118,7 +118,7 @@ export class StudentDossierRepository {
                concat('Paiement ', p.amount::text, ' FCFA'),
                concat_ws(' - ', p.method::text, p.provider_reference),
                p.school_year_id::text,
-               NULL::integer, NULL::integer
+               NULL::integer, NULL::integer, NULL::boolean
         FROM payments p
         WHERE p.student_id = ${studentId}::uuid AND p.status = 'confirmed'
           AND ${visibility.payments}
@@ -130,7 +130,7 @@ export class StudentDossierRepository {
                concat('Bulletin publié · ', gp.label),
                concat('Moyenne ', rc.general_average::text, '/20'),
                gp.school_year_id::text,
-               ${visibleReportCardRank}, rc.class_headcount
+               ${visibleReportCardRank}, rc.class_headcount, ${visibleReportCardRankTied}
         FROM report_cards rc
         INNER JOIN grading_periods gp ON gp.id = rc.grading_period_id
         WHERE rc.student_id = ${studentId}::uuid AND rc.status = 'published'
@@ -143,7 +143,7 @@ export class StudentDossierRepository {
                COALESCE(rdt.name, 'Document'),
                CASE WHEN sd.file_url IS NOT NULL THEN 'fourni' ELSE 'manquant' END,
                NULL::text,
-               NULL::integer, NULL::integer
+               NULL::integer, NULL::integer, NULL::boolean
         FROM student_documents sd
         LEFT JOIN required_document_types rdt ON rdt.id = sd.document_type_id
         WHERE sd.student_id = ${studentId}::uuid
@@ -156,19 +156,19 @@ export class StudentDossierRepository {
                d.name,
                'fourni',
                NULL::text,
-               NULL::integer, NULL::integer
+               NULL::integer, NULL::integer, NULL::boolean
         FROM documents d
         WHERE d.entity_type = 'student'::document_entity_type
           AND d.entity_id = ${studentId}::uuid
           AND ${visibility.profileDocuments}
           AND (${teacherId}::uuid IS NULL)
       )
-      SELECT type, date::text, label, detail, "schoolYearId", rank, "classHeadcount"
+      SELECT type, date::text, label, detail, "schoolYearId", rank, "classHeadcount", "rankTied"
       FROM events ORDER BY date DESC LIMIT 200
     `);
-    return (result.rows ?? []).map(({ rank, classHeadcount, ...event }) => {
+    return (result.rows ?? []).map(({ rank, classHeadcount, rankTied, ...event }) => {
       if (event.type !== 'report_card') return event;
-      const rankLabel = formatStudentRankWithHeadcount(rank, classHeadcount);
+      const rankLabel = formatStudentRankWithHeadcount(rank, classHeadcount, rankTied === true);
       return { ...event, detail: `${event.detail ?? ''}, rang ${rankLabel ?? 'non renseigné'}` };
     });
   }

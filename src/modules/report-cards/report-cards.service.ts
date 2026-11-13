@@ -483,6 +483,7 @@ export class ReportCardsService {
       average: line.average,
       coefficient: line.coefficient,
       rank: line.rank,
+      rankTied: line.rankTied,
       isConduct: line.lineType === 'conduct',
       teachers: line.subjectId ? teachersBySubject.get(line.subjectId) ?? [] : [],
       classAverage: null,
@@ -496,6 +497,7 @@ export class ReportCardsService {
       schoolYearLabel: card.schoolYearLabel,
       generalAverage: card.generalAverage,
       generalRank: card.rank,
+      generalRankTied: card.rankTied,
       classHeadcount: card.classHeadcount,
       classAverage: card.classAverage,
       classMinAverage: card.classMinAverage,
@@ -563,6 +565,7 @@ export class ReportCardsService {
       schoolYearLabel: card.school_year_label,
       generalAverage: Number(card.general_average),
       rank: card.rank,
+      rankTied: card.rank_tied === true,
       classAverage: Number(card.class_average),
       classMinAverage: Number(card.class_min_average),
       classMaxAverage: Number(card.class_max_average),
@@ -580,6 +583,7 @@ export class ReportCardsService {
         average: Number(line.subject_average),
         coefficient: Number(line.subject_coefficient),
         rank: line.subject_rank,
+        rankTied: line.subject_rank_tied === true,
       })),
     };
   }

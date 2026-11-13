@@ -24,9 +24,13 @@ export const formatCoefficient = (value: number | null | undefined): string => {
 };
 
 /** `1er`, `2e`, `3e`… ; « — » sans rang. */
-export const formatBulletinRank = (rank: number | null | undefined): string => {
+/**
+ * Rang dense ; un rang partagé est suivi de « ex » (abréviation usuelle d'« ex æquo » sur les
+ * bulletins, la colonne Rang est étroite ; décision Serge, Q-T12-6).
+ */
+export const formatBulletinRank = (rank: number | null | undefined, tied = false): string => {
   if (typeof rank !== 'number' || !Number.isSafeInteger(rank) || rank < 1) return EMPTY_VALUE;
-  return rank === 1 ? '1er' : `${rank}e`;
+  return `${rank === 1 ? '1er' : `${rank}e`}${tied === true ? ' ex' : ''}`;
 };
 
 const FR_DATE = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
