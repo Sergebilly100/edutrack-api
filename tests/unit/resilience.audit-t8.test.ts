@@ -141,3 +141,16 @@ describe('F-T10-07 - erreurs absorbées tracées sans inonder les journaux', () 
     vi.useRealTimers();
   });
 });
+
+// Audit T12 : la cause d'une erreur Drizzle (erreur PostgreSQL) reste dans les journaux, paramètres masqués.
+describe('safeErrorSerializer : cause conservée', () => {
+  it('sérialise la cause et y masque les paramètres SQL', async () => {
+    const { safeErrorSerializer } = await import('../../src/shared/observability/logger.js');
+    const cause = Object.assign(new Error('timeout exceeded when trying to connect'), { params: ['2250700000000'] });
+    const error = Object.assign(new Error('Failed query: select 1\nparams: 2250700000000'), { cause });
+    const serialized = safeErrorSerializer(error) as { message: string; cause?: { message?: string; params?: unknown } };
+    expect(serialized.cause?.message).toBe('timeout exceeded when trying to connect');
+    expect(serialized.cause?.params).toBe('[masqués]');
+    expect(serialized.message).not.toContain('2250700000000');
+  });
+});

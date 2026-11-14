@@ -35,12 +35,14 @@ describe('configuration: adresse et contrats API', () => {
     expect(update.body.school.address).toBe('');
     expect(update.body).not.toHaveProperty('users');
     expect(update.body).not.toHaveProperty('positions');
+    // Audit T12 (C5) : le logo passe par le téléversement (identité de l'école) ; une URL arbitraire est
+    // refusée par la configuration (seul `null` est accepté), et rien n'est modifié.
     const logo = await request().patch('/api/v1/permissions/config/school').set(headers)
       .send({ logoUrl: 'https://example.test/c15-logo.png' });
-    expect(logo.status, JSON.stringify(logo.body)).toBe(200);
+    expect(logo.status, JSON.stringify(logo.body)).toBe(400);
     const [after] = await queryPublic<{ name: string; city: string; address: string | null; logo_url: string | null }>(
       'SELECT name, city, address, logo_url FROM public.tenants WHERE id=$1', [tenantId]);
-    expect(after).toEqual({ ...original, logo_url: 'https://example.test/c15-logo.png' });
+    expect(after).toEqual(original);
   });
 
   it('enregistre et relit l’adresse depuis onboarding, paramètres et super administration', async () => {
@@ -137,6 +139,8 @@ describe('configuration: adresse et contrats API', () => {
       matricule: 'REVIEW-P001', username: context.teacherUsername, firstName: 'Integration', lastName: 'Teacher',
       phone: null, email: 'teacher.review@example.test', type: 'vacataire', subjects: ['Mathématiques'],
       hourlyRate: 6000, monthlySalary: null,
+      // Audit T12 (C5) : champs d'identité ajoutés à TeacherImportRow (null quand absents, comme le service).
+      birthDate: null, sex: null, nationality: null, birthPlace: null,
     }, { displayName: 'Integration Teacher', passwordHash: 'unused-on-update' }));
     expect(result).toBe('updated');
     const [teacher] = await queryTenant<{ hourly_rate: string; email: string }>(

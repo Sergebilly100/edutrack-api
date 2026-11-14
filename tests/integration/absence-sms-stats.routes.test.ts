@@ -55,10 +55,11 @@ describe('F-T4-02 - rattachement des SMS d\'absence', () => {
        VALUES ($1, $2, $3, 'new_registration', 'confirmed')`,
       [student!.id, klass!.id, year!.id]
     );
+    // Audit T12 (C5) : jour décalé dans 1..6 (contrainte schedules_day_of_week_range) ; `% 7` donnait 7 le samedi.
     const [schedule] = await queryTenant<{ id: string }>(
       `WITH src AS (SELECT * FROM ${tenantTable('schedules')} WHERE id = $1::uuid)
        INSERT INTO ${tenantTable('schedules')} (schedule_period_id, teacher_id, class_id, room_id, time_slot_id, day_of_week, subject, subject_id, is_active)
-       SELECT schedule_period_id, teacher_id, $2::uuid, room_id, time_slot_id, (day_of_week % 7) + 1, subject, subject_id, true FROM src
+       SELECT schedule_period_id, teacher_id, $2::uuid, room_id, time_slot_id, (day_of_week % 6) + 1, subject, subject_id, true FROM src
        RETURNING id`,
       [context.scheduleId, klass!.id]
     ).catch(async () => {
@@ -68,7 +69,7 @@ describe('F-T4-02 - rattachement des SMS d\'absence', () => {
         return await queryTenant<{ id: string }>(
           `WITH src AS (SELECT * FROM ${tenantTable('schedules')} WHERE id = $1::uuid)
            INSERT INTO ${tenantTable('schedules')} (schedule_period_id, teacher_id, class_id, room_id, time_slot_id, day_of_week, subject, is_active)
-           SELECT schedule_period_id, teacher_id, $2::uuid, room_id, time_slot_id, (day_of_week % 7) + 1, subject, true FROM src
+           SELECT schedule_period_id, teacher_id, $2::uuid, room_id, time_slot_id, (day_of_week % 6) + 1, subject, true FROM src
            RETURNING id`,
           [context.scheduleId, klass!.id]
         );

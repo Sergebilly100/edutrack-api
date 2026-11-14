@@ -71,9 +71,10 @@ describe('C30 tenant migration', () => {
         const teacher = (await tx.execute<{ id: string }>(sql`
           INSERT INTO teachers (user_id, username, type) VALUES (${teacherUser}::uuid, 'prof-c30', 'permanent') RETURNING id::text
         `)).rows[0]!.id;
+        // Audit T12 (C5) : une année « brouillon » refuse les corrections (SCHOOL_YEAR_NOT_OPEN, 13/10).
         const year = (await tx.execute<{ id: string }>(sql`
-          INSERT INTO school_years (label, start_date, end_date, end_of_year_review_start_date)
-          VALUES ('C30 test', '2026-09-01', '2027-07-01', '2027-06-01') RETURNING id::text
+          INSERT INTO school_years (label, start_date, end_date, end_of_year_review_start_date, status)
+          VALUES ('C30 test', '2026-09-01', '2027-07-01', '2027-06-01', 'active') RETURNING id::text
         `)).rows[0]!.id;
         const level = (await tx.execute<{ id: string }>(sql`
           INSERT INTO levels (name, order_index) VALUES ('6e C30', 1) RETURNING id::text
@@ -134,7 +135,8 @@ describe('C30 tenant migration', () => {
           reason: 'Une note publiée est incorrecte',
         });
         expect(await cards.listClaims({ classId: klass, studentId: students[0] })).toMatchObject([
-          { id: claimId, student_id: students[0], student_name: 'Awa Test' },
+          // Audit T12 (C5) : nom au format « NOM Prénom » (format_person_name, 0102).
+          { id: claimId, student_id: students[0], student_name: 'TEST Awa' },
         ]);
         await expect(cards.decideClaim({ claimId, decision: 'approved', userId: delegatedStaff,
           reason: 'Erreur confirmée après vérification', canPublish: true, canCorrectPublished: false }))

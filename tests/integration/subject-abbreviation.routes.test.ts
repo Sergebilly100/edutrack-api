@@ -106,6 +106,14 @@ describe('subject abbreviation integration', () => {
       UPDATE ${tenantTable('classes')} SET level_id = $1
       WHERE id = (SELECT class_id FROM ${tenantTable('schedules')} WHERE id = $2)
     `, [levels[0]!.id, scheduleId]);
+    // Audit T12 (C5) : l'EDT hebdomadaire ne montre que les cours de l'année active (aucune dans l'école de test).
+    await queryTenant(`INSERT INTO ${tenantTable('school_years')} (label, start_date, end_date, status)
+      SELECT 'Abréviations', CURRENT_DATE - 30, CURRENT_DATE + 300, 'active'
+      WHERE NOT EXISTS (SELECT 1 FROM ${tenantTable('school_years')} WHERE status = 'active')`);
+    await queryTenant(`
+      UPDATE ${tenantTable('classes')} SET school_year_id = (SELECT id FROM ${tenantTable('school_years')} WHERE status = 'active' LIMIT 1)
+      WHERE id = (SELECT class_id FROM ${tenantTable('schedules')} WHERE id = $1)
+    `, [scheduleId]);
 
     const other = await request().post('/api/v1/subjects').set(headers).send({
       levelId: levels[1]!.id, name: 'Mathématiques', coefficient: 3, abbreviation: 'Autre',
@@ -115,6 +123,11 @@ describe('subject abbreviation integration', () => {
       levelId: levels[0]!.id, name: 'Mathématiques', coefficient: 4, abbreviation: 'Maths',
     });
     expect(own.status, JSON.stringify(own.body)).toBe(201);
+    // Audit T12 (C5) : l'abréviation vient de la matière officielle liée au créneau (subject_id), plus d'un
+    // rapprochement par nom ; le créneau est relié à la matière de SON niveau (affectation comprise).
+    await queryTenant(`INSERT INTO ${tenantTable('teacher_subject_assignments')} (teacher_id, subject_id, class_id)
+      SELECT teacher_id, $1::uuid, class_id FROM ${tenantTable('schedules')} WHERE id = $2::uuid ON CONFLICT DO NOTHING`, [own.body.subject.id, scheduleId]);
+    await queryTenant(`UPDATE ${tenantTable('schedules')} SET subject_id = $1::uuid WHERE id = $2::uuid`, [own.body.subject.id, scheduleId]);
 
     const today = new Date().toISOString().slice(0, 10);
     const weekly = await request().get('/api/v1/schedule/weekly').query({ date: today }).set(headers);

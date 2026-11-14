@@ -66,4 +66,28 @@ describe('missing tuition context', () => {
     expect(repository.getAmountDueContext).toHaveBeenCalledWith('student', 'old-year', false, true);
     expect(repository.getExpectedAtDate).toHaveBeenCalledWith('student', 'old-year', expect.any(String), true);
   });
+
+  // Audit F-T12-13 : la caisse doit pouvoir lire et solder la dette d'une année clôturée qui bloque une
+  // réinscription ; une année brouillon reste fermée.
+  it.each([
+    ['closed', true],
+    ['draft', false],
+    ['active', false],
+  ])('lit la situation d’une année %s en historique = %s', async (status, historical) => {
+    const repository = {
+      getSchoolYearStatus: vi.fn().mockResolvedValue(status),
+      hasConfirmedEnrollment: vi.fn().mockResolvedValue(true),
+      getAmountDueContext: vi.fn().mockResolvedValue({
+        student_id: 'student', student_name: 'Awa', student_matricule: null,
+        class_id: 'class', class_name: '6e', school_year_id: 'year', plan_id: 'plan',
+        plan_total_amount: '50000', currency: 'FCFA', override_total_amount: null, discount_amount: null,
+      }),
+      listMandatorySubscriptionPlans: vi.fn().mockResolvedValue([]),
+      getConfirmedPaid: vi.fn().mockResolvedValue(0),
+      getExpectedAtDate: vi.fn().mockResolvedValue(50000),
+    };
+    const service = new FinanceService(repository as unknown as FinanceRepository);
+    await expect(service.getFinancialStatusForYear('student', 'year')).resolves.toMatchObject({ remainingDue: 50000 });
+    expect(repository.getAmountDueContext).toHaveBeenCalledWith('student', 'year', false, historical);
+  });
 })

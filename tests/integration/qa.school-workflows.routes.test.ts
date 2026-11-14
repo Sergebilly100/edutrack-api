@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { eventBus } from '../../src/shared/events/event-bus.js';
-import { getAuthHeaders, getSeedContext, queryPublic, queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
+import { getAuthHeaders, getSeedContext, queryPublic, queryTenant, request, setScheduleSubjectCheck, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
 
 describe('F01–F07/F30/F34/F35 — parcours école avec persistance', () => {
   beforeAll(async () => {
@@ -43,12 +43,14 @@ describe('F01–F07/F30/F34/F35 — parcours école avec persistance', () => {
     const staff = await getAuthHeaders('staff');
     const today = new Date().toISOString().slice(0, 10);
     const [schedule] = await queryTenant<{ class_id: string }>(`SELECT class_id FROM ${tenantTable('schedules')} WHERE id=$1`, [context.scheduleId]);
-    const student = await request().post('/api/v1/students').set(director).send({ class_id: schedule!.class_id, first_name: 'Aya', last_name: 'Appel', parent_phone: '2250700001111' });
-    expect(student.status).toBe(201);
-    const studentId = student.body.data.id as string;
+    // Audit T12 (C5) : un élève ne peut être créé que dans une classe d'année ouverte : l'année active est
+    // créée et la classe rattachée AVANT la création de l'élève.
     const yearId = (await queryTenant<{ id: string }>(`INSERT INTO ${tenantTable('school_years')}
       (label,start_date,end_date,status) VALUES ('QA appel','2026-09-01','2027-06-30','active') RETURNING id`))[0]!.id;
     await queryTenant(`UPDATE ${tenantTable('classes')} SET school_year_id=$1::uuid WHERE id=$2::uuid`, [yearId, schedule!.class_id]);
+    const student = await request().post('/api/v1/students').set(director).send({ class_id: schedule!.class_id, first_name: 'Aya', last_name: 'Appel', parent_phone: '2250700001111' });
+    expect(student.status).toBe(201);
+    const studentId = student.body.data.id as string;
     await queryTenant(`INSERT INTO ${tenantTable('enrollments')} (student_id,class_id,school_year_id,type,status)
       VALUES ($1::uuid,$2::uuid,$3::uuid,'new_registration','confirmed')`, [studentId, schedule!.class_id, yearId]);
     expect((await request().post('/api/v1/attendance/check-in').set(teacher).send({ schedule_id: context.scheduleId, date: today })).status).toBe(200);
@@ -137,11 +139,19 @@ describe('F01–F07/F30/F34/F35 — parcours école avec persistance', () => {
       'SELECT schedule_period_id, teacher_id, class_id, room_id, time_slot_id FROM schedules WHERE id=$1', [getSeedContext().scheduleId]);
     // C10: duplication requires an exact assignment in the active school year.
     const [initialClass] = await queryTenant<{ level_id: string | null; school_year_id: string | null }>('SELECT level_id, school_year_id FROM classes WHERE id=$1', [source!.class_id]);
-    const [year] = await queryTenant<{ id: string }>("INSERT INTO school_years (label,start_date,end_date,status) VALUES ('F06 QA','2094-09-01','2096-06-30','active') RETURNING id");
+    // Audit T12 (C5) : un créneau (et donc sa copie) n'est valide que dans une année déjà commencée
+    // (déclencheur 0087) ; une seule année active à la fois.
+    await queryTenant("UPDATE school_years SET status='closed' WHERE status='active'");
+    const [year] = await queryTenant<{ id: string }>("INSERT INTO school_years (label,start_date,end_date,status) VALUES ('F06 QA',CURRENT_DATE - 30,'2096-06-30','active') RETURNING id");
     const [level] = await queryTenant<{ id: string }>("INSERT INTO levels (name,order_index) VALUES ('F06 QA',1) RETURNING id");
     const [subject] = await queryTenant<{ id: string }>("INSERT INTO subjects (name,level_id,coefficient) SELECT subject, $1, 1 FROM schedules WHERE id=$2 RETURNING id", [level.id,getSeedContext().scheduleId]);
     await queryTenant('UPDATE classes SET level_id=$1,school_year_id=$2 WHERE id=$3',[level.id,year.id,source!.class_id]);
     await queryTenant('INSERT INTO teacher_subject_assignments (teacher_id,subject_id,class_id) VALUES ($1,$2,$3)',[source!.teacher_id,subject.id,source!.class_id]);
+    // Audit T12 (C5) : la copie exige des créneaux avec matière officielle (SCHEDULE_SUBJECT_REPAIR_REQUIRED).
+    // (année du test postérieure à la période source : mise à jour hors contrôle de portée, comme une donnée historique)
+    await setScheduleSubjectCheck(false);
+    try { await queryTenant('UPDATE schedules SET subject_id=$1 WHERE id=$2',[subject.id,getSeedContext().scheduleId]); }
+    finally { await setScheduleSubjectCheck(true); }
     try {
       const result = await request().post(`/api/v1/schedule/periods/${source!.schedule_period_id}/duplicate`).set(headers)
         .send({ new_name: 'Période dupliquée QA', new_valid_from: '2095-01-03', new_valid_to: '2095-04-03' });
@@ -157,6 +167,11 @@ describe('F01–F07/F30/F34/F35 — parcours école avec persistance', () => {
       const original = await queryTenant<{ count: number }>('SELECT COUNT(*)::int AS count FROM schedules WHERE schedule_period_id=$1', [source!.schedule_period_id]);
       expect(original[0]?.count).toBe(1);
     } finally {
+      // Garde 0087 : niveau de classe non modifiable sous des créneaux actifs de ce niveau ; ils sont
+      // désactivés d'abord, tant que l'année est encore active.
+      await setScheduleSubjectCheck(false);
+      try { await queryTenant('UPDATE schedules SET is_active=false WHERE subject_id=$1',[subject.id]); }
+      finally { await setScheduleSubjectCheck(true); }
       await queryTenant("UPDATE school_years SET status='closed' WHERE id=$1",[year.id]);
       await queryTenant('UPDATE classes SET level_id=$1,school_year_id=$2 WHERE id=$3',[initialClass.level_id,initialClass.school_year_id,source!.class_id]);
     }
@@ -174,11 +189,14 @@ describe('F01–F07/F30/F34/F35 — parcours école avec persistance', () => {
     expect(saved.body).toMatchObject({ name: 'École QA configurée', city: 'Abidjan', onboarding_completed: false });
     expect((await request().patch('/api/v1/school/onboarding-complete').set(director)).status).toBe(409);
     // F35 now requires actual academic and financial configuration.
+    // Audit T12 (C5) : une seule année active (index unique) ; F01 laisse la sienne active.
+    await queryTenant("UPDATE school_years SET status = 'closed' WHERE status = 'active'");
     const [year] = await queryTenant<{ id: string }>(`INSERT INTO school_years (label, start_date, end_date, status)
       VALUES ('09/2098 - 06/2099', '2098-09-01', '2099-06-30', 'active') RETURNING id`);
     const [level] = await queryTenant<{ id: string }>(`INSERT INTO levels (name, order_index) VALUES ('F35', 1) RETURNING id`);
     await queryTenant(`INSERT INTO subjects (level_id, name, coefficient) VALUES ($1, 'Mathématiques F35', 1)`, [level!.id]);
-    await queryTenant(`INSERT INTO tuition_plans (level_id, school_year_id, total_amount) VALUES ($1, $2, 100000)`, [level!.id, year!.id]);
+    // Audit T12 (C5) : frais complets = montant total ET montant d'inscription > 0 (règle du 02/11).
+    await queryTenant(`INSERT INTO tuition_plans (level_id, school_year_id, total_amount, registration_amount) VALUES ($1, $2, 100000, 25000)`, [level!.id, year!.id]);
     expect((await request().patch('/api/v1/school/onboarding-complete').set(director)).status).toBe(200);
     const reloaded = await request().get('/api/v1/school/info').set(director);
     expect(reloaded.body).toMatchObject({ name: 'École QA configurée', city: 'Abidjan', onboarding_completed: true });

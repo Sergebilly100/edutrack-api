@@ -93,12 +93,15 @@ describe('enrollments integration', () => {
       expect(granted.status).toBe(200);
       // Editing does not silently grant the unrelated read permissions.
       expect((await request().get(`/api/v1/tuition-plans?school_year_id=${academic.targetYearId}`).set(cashier)).status).toBe(403);
-      for (const [levelId, schoolYearId] of [
-        [academic.targetLevelId, academic.previousYearId],
-        [academic.currentLevelId, academic.targetYearId],
-      ]) {
+      // Audit T12 (C5) : un plan sur l'année précédente (clôturée) est désormais refusé (SCHOOL_YEAR_NOT_OPEN, 13/10) ;
+      // dans les deux cas, l'inscription reste bloquée.
+      for (const [levelId, schoolYearId, expectedStatus] of [
+        [academic.targetLevelId, academic.previousYearId, 409],
+        [academic.currentLevelId, academic.targetYearId, 200],
+      ] as const) {
         const otherPlan = await request().put(`/api/v1/tuition-plans/levels/${levelId}`).set(cashier).send({ ...planBody, schoolYearId });
-        expect(otherPlan.status).toBe(200);
+        expect(otherPlan.status, JSON.stringify(otherPlan.body)).toBe(expectedStatus);
+        if (expectedStatus === 409) expect(otherPlan.body.code).toBe('SCHOOL_YEAR_NOT_OPEN');
         expect((await request().get(summaryPath).set(cashier)).status).toBe(409);
         expect((await request().post(`/api/v1/enrollments/${enrollmentId}/confirm-payment`).set(cashier).send(paymentBody)).status).toBe(409);
       }
@@ -322,7 +325,8 @@ describe('enrollments integration', () => {
     });
 
     const campaignPath = `/api/v1/enrollments/re-enrollment/candidates?school_year_id=${academic.targetYearId}&source_school_year_id=${academic.previousYearId}&level_id=${academic.currentLevelId}&class_id=${academic.currentClassId}`;
-    const untreated = await request().get(campaignPath).set(headers);
+    // Audit T12 (C5) : le filtre par défaut est « all » depuis le 14/10 ; « à traiter » est demandé explicitement.
+    const untreated = await request().get(`${campaignPath}&campaign_status=to_process`).set(headers);
     expect(untreated.status).toBe(200);
     expect(untreated.body.candidates).toEqual(expect.arrayContaining([
       expect.objectContaining({ studentId, enrollment: null }),
@@ -336,7 +340,7 @@ describe('enrollments integration', () => {
     expect(creation.body.enrollment.status).toBe('pending_cashier');
     expect(creation.body.documentWarning).toContain('paiement reste autorisé');
 
-    const untreatedAfterCreation = await request().get(campaignPath).set(headers);
+    const untreatedAfterCreation = await request().get(`${campaignPath}&campaign_status=to_process`).set(headers);
     expect(untreatedAfterCreation.body.candidates).not.toEqual(expect.arrayContaining([expect.objectContaining({ studentId })]));
     const candidates = await request().get(`${campaignPath}&campaign_status=awaiting_cashier`).set(headers);
     expect(candidates.status).toBe(200);

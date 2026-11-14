@@ -69,10 +69,12 @@ describe('demo creation: isolated critical path', () => {
   it('builds a realistic T3 demo with archived records, conduct, finance and dashboard actions', async () => {
     const before = await fingerprint();
     const result = await create(names[1]!, 'seeded');
+    // Audit T12 (C5) : depuis le 15/10, une remise réduit le total annuel et s'impute sur les dernières
+    // échéances ; les 9 familles remisées (150 000 payés pour 200 000 exigibles) sont en retard : 18 → 27.
     expect(result.counts).toMatchObject({
       students: 72, classes: 6, years: 2, teachers: 6, parents: 72, cards: 162,
       historical_cards: 18, historical_sources: 6, teacher_absences: 24,
-      financial_late: 18, active_parent_subscriptions: 36,
+      financial_late: 27, active_parent_subscriptions: 36,
       future_evaluations: 6, partially_graded_evaluations: 3,
     });
     const token = await signAccessToken({ sub: result.directorId, role: 'director', schemaName: result.schemaName });
@@ -90,7 +92,7 @@ describe('demo creation: isolated critical path', () => {
     expect(await query('SELECT 1 FROM DEMO_SCHEMA.student_tuition_overrides WHERE discount_amount=30000')).toHaveLength(9);
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.parent_subscriptions WHERE status='active'")).toHaveLength(36);
     expect(await query('SELECT 1 FROM DEMO_SCHEMA.parent_student_links WHERE subscription_id IS NULL')).toHaveLength(12);
-    expect(await query("SELECT 1 FROM DEMO_SCHEMA.student_financial_status WHERE status='late'")).toHaveLength(18);
+    expect(await query("SELECT 1 FROM DEMO_SCHEMA.student_financial_status WHERE status='late'")).toHaveLength(27);
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.report_cards rc JOIN DEMO_SCHEMA.grading_periods gp ON gp.id=rc.grading_period_id JOIN DEMO_SCHEMA.school_years sy ON sy.id=gp.school_year_id WHERE sy.status='closed' AND rc.status='published'")).toHaveLength(18);
     expect(await query('SELECT 1 FROM DEMO_SCHEMA.student_historical_sources')).toHaveLength(6);
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.attendances_teacher WHERE status='absent'")).toHaveLength(24);

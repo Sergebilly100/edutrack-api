@@ -8,9 +8,10 @@ describe('confirmed enrollment recovery journey', () => {
     const suffix = Date.now().toString(36);
     const director = await getAuthHeaders('director');
     const teacher = await getAuthHeaders('teacher');
+    // Audit T12 (C5) : le recouvrement ignore les années en brouillon (jamais ouvertes) ; année clôturée.
     const [year] = await queryTenant<{ id: string }>(`
       INSERT INTO school_years (label, start_date, end_date, status)
-      VALUES ($1, '2090-09-01', '2091-06-30', 'draft') RETURNING id::text`, [`recovery-${suffix}`]);
+      VALUES ($1, '2090-09-01', '2091-06-30', 'closed') RETURNING id::text`, [`recovery-${suffix}`]);
     const [level] = await queryTenant<{ id: string }>(`
       INSERT INTO levels (name, order_index, is_exam_class) VALUES ($1, 9001, false) RETURNING id::text`, [`Recovery ${suffix}`]);
     const [otherLevel] = await queryTenant<{ id: string }>(`
@@ -39,7 +40,8 @@ describe('confirmed enrollment recovery journey', () => {
     await queryTenant(`INSERT INTO payments (student_id, school_year_id, amount, method, source, status, payment_date, receipt_number)
       VALUES ($1, $2, 30000, 'cash', 'cashier_manual', 'confirmed', CURRENT_DATE, $3),
              ($5, $2, 90000, 'cash', 'cashier_manual', 'confirmed', CURRENT_DATE, $4)`,
-      [studentIds.confirmed, year!.id, `RC-${suffix}-1`, studentIds.pending_cashier, `RC-${suffix}-3`]);
+      // Audit T12 (C5) : paramètres remis dans l'ordre ($4 = reçu, $5 = élève).
+      [studentIds.confirmed, year!.id, `RC-${suffix}-1`, `RC-${suffix}-3`, studentIds.pending_cashier]);
     await queryTenant(`INSERT INTO student_financial_status (student_id, school_year_id, total_expected_to_date, total_paid, status)
       VALUES ($1, $2, 100000, 90000, 'late')`, [studentIds.pending_cashier, year!.id]);
     await withTenantSchema(TEST_SCHEMA_NAME, (db) => buildFinancialCacheService(db).recalcAll(year!.id));

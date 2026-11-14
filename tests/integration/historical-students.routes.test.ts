@@ -41,9 +41,16 @@ describe('director historical import C7', () => {
     expect(analysis.status).toBe(200);
     expect(analysis.body).toMatchObject({ validCount: 2, rowCount: 3, missingTargets: [] });
     expect(analysis.body.errors).toEqual(expect.arrayContaining([expect.objectContaining({ rowNumber: 4, field: 'nom' }), expect.objectContaining({ rowNumber: 4, field: 'parent_phone' })]));
-    const confirm = await request().post(`${root}/confirm`).set(headers).field('schoolYearLabel', '2024-2025').attach('file', buffer, 'historical.xlsx');
+    // Audit T12 (C5) : depuis le 12/10, l'import est « tout ou rien » : une ligne en erreur bloque la
+    // confirmation (rien n'est écrit) ; le fichier corrigé ne garde que les deux lignes valides.
+    const rejected = await request().post(`${root}/confirm`).set(headers).field('schoolYearLabel', '2024-2025').attach('file', buffer, 'historical.xlsx');
+    expect(rejected.status).toBe(400);
+    expect(rejected.body.code).toBe('IMPORT_VALIDATION_FAILED');
+    expect(await queryTenant("SELECT id FROM students WHERE matricule IN ('C7-H1', 'C7-H2', 'C7-BAD')")).toEqual([]);
+    const validBuffer = await file([['C7-H1', 'Kone', 'Aya', '2250700000000'], ['C7-H2', 'Yao', 'Jean', '']]);
+    const confirm = await request().post(`${root}/confirm`).set(headers).field('schoolYearLabel', '2024-2025').attach('file', validBuffer, 'historical.xlsx');
     expect(confirm.status, JSON.stringify(confirm.body)).toBe(200);
-    expect(confirm.body).toMatchObject({ createdCount: 2, reusedCount: 0, totalRows: 3 });
+    expect(confirm.body).toMatchObject({ createdCount: 2, reusedCount: 0, totalRows: 2 });
     const students = await queryTenant<{ id: string; class_id: string | null }>('SELECT id::text, class_id FROM students WHERE matricule IN ($1, $2) ORDER BY matricule', ['C7-H1', 'C7-H2']);
     expect(students).toHaveLength(2);
     expect(students.every((student) => student.class_id === null)).toBe(true);
@@ -57,12 +64,12 @@ describe('director historical import C7', () => {
     const detail = await request().get(`/api/v1/students/${studentId}`).set(headers);
     expect(detail.status).toBe(200);
     expect(detail.body.data.classId).toBeNull();
-    const replay = await request().post(`${root}/confirm`).set(headers).field('schoolYearLabel', '2024-2025').attach('file', buffer, 'historical.xlsx');
+    const replay = await request().post(`${root}/confirm`).set(headers).field('schoolYearLabel', '2024-2025').attach('file', validBuffer, 'historical.xlsx');
     expect(replay.body).toMatchObject({ createdCount: 0, reusedCount: 2 });
     expect((await counts(students.map((student) => student.id)))[0]?.inscriptions).toBe(0);
 
     await queryTenant("UPDATE school_years SET status = 'closed' WHERE status = 'active'");
-    const year = (await queryTenant<{ id: string }>("INSERT INTO school_years (label,start_date,end_date,status) VALUES ('C7 future','2091-09-01','2092-06-30','active') RETURNING id::text"))[0]!;
+    const year = (await queryTenant<{ id: string }>("INSERT INTO school_years (label,start_date,end_date,status) VALUES ('09/2091 - 06/2092','2091-09-01','2092-06-30','active') RETURNING id::text"))[0]!;
     const level = (await queryTenant<{ id: string }>("INSERT INTO levels (name, order_index, is_exam_class) VALUES ('C7 niveau', 707, false) RETURNING id::text"))[0]!;
     const klass = (await queryTenant<{ id: string }>('INSERT INTO classes (name, level_id, school_year_id) VALUES ($1,$2::uuid,$3::uuid) RETURNING id::text', ['C7 classe', level.id, year.id]))[0]!;
     const tuition = await request().put(`/api/v1/tuition-plans/levels/${level.id}`).set(headers).send({ schoolYearId: year.id, totalAmount: 50000, currency: 'FCFA', scheduleSteps: [] });
@@ -105,7 +112,7 @@ describe('director historical import C7', () => {
     expect((await queryTenant('SELECT class_id FROM students WHERE id = $1', [studentId]))[0]?.class_id).toBeNull();
     const persisted = await counts([studentId]);
     expect(persisted[0]).toMatchObject({ inscriptions: 1, payments: 1 });
-    const safeReplay = await request().post(`${root}/confirm`).set(headers).field('schoolYearLabel', '2024-2025').attach('file', buffer, 'historical.xlsx');
+    const safeReplay = await request().post(`${root}/confirm`).set(headers).field('schoolYearLabel', '2024-2025').attach('file', validBuffer, 'historical.xlsx');
     expect(safeReplay.body).toMatchObject({ createdCount: 0, reusedCount: 2 });
     expect(await counts([studentId])).toEqual(persisted);
   });
@@ -127,18 +134,22 @@ describe('director historical import C7', () => {
     expect(detail.body.data.classId).toBe(student.class_id);
     const roster = await request().get(`/api/v1/students?class_id=${student.class_id}`).set(headers);
     expect(roster.body.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: student.id })]));
-    const rejected = await request().put(`/api/v1/students/${student.id}`).set(headers).send({ class_id: legacyClass });
+    // Audit T12 (C5) : une classe hors année ouverte est refusée plus tôt (SCHOOL_YEAR_NOT_OPEN) ; pour
+    // vérifier la protection visée (classe gérée par l'inscription), la cible est une classe de l'année ouverte.
+    const otherOpenClass = (await queryTenant<{ id: string }>(`INSERT INTO classes (name, level_id, school_year_id)
+      SELECT 'C7 autre classe', level_id, school_year_id FROM classes WHERE id = $1 RETURNING id::text`, [student.class_id]))[0]!.id;
+    const rejected = await request().put(`/api/v1/students/${student.id}`).set(headers).send({ class_id: otherOpenClass });
     expect(rejected.status, JSON.stringify(rejected.body)).toBe(409);
     expect(rejected.body.code).toBe('ENROLLMENT_CLASS_MANAGED');
     const inactive = await request().put(`/api/v1/students/${student.id}`).set(headers).send({ is_active: false });
     expect(inactive.status, JSON.stringify(inactive.body)).toBe(200);
     expect((await queryTenant('SELECT student_count FROM classes WHERE id = $1', [student.class_id]))[0]?.student_count).toBe(0);
     await request().put(`/api/v1/students/${student.id}`).set(headers).send({ is_active: true });
+    // Audit T12 (C5) : depuis F-T7-28, un élève avec inscription confirmée ou paiements ne peut plus être
+    // supprimé (409 STUDENT_HAS_HISTORY) ; la désactivation reste possible.
     const removed = await request().delete(`/api/v1/students/${student.id}`).set(headers);
-    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
-    expect(removed.body.data.classId).toBe(student.class_id);
-    expect((await queryTenant('SELECT student_count FROM classes WHERE id = $1', [student.class_id]))[0]?.student_count).toBe(0);
-    await request().put(`/api/v1/students/${student.id}`).set(headers).send({ is_active: true });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(409);
+    expect(removed.body.code).toBe('STUDENT_HAS_HISTORY');
   });
 
   it('rolls back a failed line and commits its valid neighbors without database details', async () => {

@@ -58,7 +58,15 @@ for (const studentId of studentIds) {
 for (const phone of ['2250700008899', '2250700008898']) {
   const [parent] = await queryTenant<{ id: string }>(`INSERT INTO parents (full_name, phone, password_hash, is_active, must_change_password)
     VALUES ('Parent QA', $1, $2, true, false) RETURNING id`, [phone, await argon2.hash('ParentQa!2026')]);
-  for (const studentId of studentIds) await queryTenant('INSERT INTO parent_student_links (parent_id, student_id) VALUES ($1, $2)', [parent!.id, studentId]);
+  // Audit T12 (C5) : la fixture est en mode payant ; depuis C46 (07/11) seul un parent abonné accède au portail.
+  const [subscription] = await queryTenant<{ id: string }>(
+    `INSERT INTO parent_subscriptions
+       (parent_id, unit_price_fcfa, student_count, total_amount_fcfa, duration_months, starts_at, ends_at, status, created_by)
+     VALUES ($1, 1000, $2, $3, 12, CURRENT_DATE - INTERVAL '1 day', CURRENT_DATE + 365, 'active', $4) RETURNING id`,
+    [parent!.id, studentIds.length, 1000 * studentIds.length, context.directorUserId]);
+  for (const studentId of studentIds) {
+    await queryTenant('INSERT INTO parent_student_links (parent_id, student_id, subscription_id) VALUES ($1, $2, $3)', [parent!.id, studentId, subscription!.id]);
+  }
 }
 const evaluation = await request().post('/api/v1/evaluations').set(teacher).send({ classId: klass!.id, subjectId: subject!.id, gradingPeriodId: period!.id, type: 'scheduled', coefficient: 1, label: 'Devoir QA', evaluationDate: dayBeforeReview });
 assertOk(evaluation);

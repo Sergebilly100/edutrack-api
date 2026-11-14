@@ -75,7 +75,7 @@ describe('C13 — suivi enseignant et régénération du job dashboard', () => {
     await runDashboardActionsForSchema({ schemaName: TEST_SCHEMA_NAME });
     const actions = await request().get('/api/v1/dashboard/action-items').set(headers);
     expect(actions.body.items.filter((item: { type: string }) => item.type === 'teacher_at_risk')).toEqual([
-      expect.objectContaining({ message: '1 professeur(s) à suivre pour leur assiduité' }),
+      expect.objectContaining({ message: '1 professeur à suivre pour leur assiduité' }), // Audit T12 (C5) : libellé accordé
     ]);
     await request().put(route).set(headers).send({ thresholdValue: 2, periodDays: 30, lateMinutes: 5, isActive: false });
     await recalculate();
@@ -90,6 +90,24 @@ describe('C13 — suivi enseignant et régénération du job dashboard', () => {
        SELECT class_id, 'Test', 'C13', 'C13-STUDENT' FROM ${tenantTable('schedules')}
        WHERE id = $1::uuid RETURNING id::text`,
       [scheduleId]
+    );
+    // Audit T12 (C5) : le compteur « élèves à suivre » reprend la liste de la page dédiée, limitée aux
+    // élèves confirmés de l'année active : l'élève du test y est inscrit.
+    const [activeYear] = await queryTenant<{ id: string }>(
+      `INSERT INTO ${tenantTable('school_years')} (label, start_date, end_date, status)
+       SELECT 'C13 année', CURRENT_DATE - 30, CURRENT_DATE + 300, 'active'
+       WHERE NOT EXISTS (SELECT 1 FROM ${tenantTable('school_years')} WHERE status = 'active')
+       RETURNING id::text`
+    );
+    const yearId = activeYear?.id ?? (await queryTenant<{ id: string }>(`SELECT id::text FROM ${tenantTable('school_years')} WHERE status = 'active'`))[0]!.id;
+    await queryTenant(
+      `UPDATE ${tenantTable('classes')} SET school_year_id = $1::uuid WHERE id = (SELECT class_id FROM ${tenantTable('schedules')} WHERE id = $2::uuid)`,
+      [yearId, scheduleId]
+    );
+    await queryTenant(
+      `INSERT INTO ${tenantTable('enrollments')} (student_id, class_id, school_year_id, type, status)
+       SELECT $1::uuid, class_id, $2::uuid, 'new_registration', 'confirmed' FROM ${tenantTable('schedules')} WHERE id = $3::uuid`,
+      [student!.id, yearId, scheduleId]
     );
     await queryTenant(
       `INSERT INTO ${tenantTable('student_risk_status')}
@@ -136,7 +154,7 @@ describe('C13 — suivi enseignant et régénération du job dashboard', () => {
     actions = await listActions();
     expect(actions.filter((action) => action.type === 'student_at_risk')).toHaveLength(1);
     expect(actions.filter((action) => action.type === 'teacher_at_risk')).toEqual([
-      expect.objectContaining({ message: '1 professeur(s) à suivre pour leur assiduité' }),
+      expect.objectContaining({ message: '1 professeur à suivre pour leur assiduité' }), // Audit T12 (C5) : libellé accordé
     ]);
     const [openCount] = await queryTenant<{ count: number }>(
       `SELECT COUNT(*)::int AS count FROM ${tenantTable('dashboard_action_items')}
