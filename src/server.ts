@@ -23,6 +23,7 @@ import {
 import { assertRequiredSecrets } from './shared/utils/required-secrets.js';
 import { createRequestPathRedis } from './shared/cache/request-redis.js';
 import { rateLimitPluginOptions } from './shared/utils/rate-limit.js';
+import { resolveTrustProxy } from './shared/utils/trust-proxy.js';
 import { initSentry, captureException, isSentryEnabled } from './shared/observability/sentry.js';
 import { registerSwagger } from './shared/observability/swagger.js';
 import { initWebPush } from './shared/push/web-push.js';
@@ -112,7 +113,7 @@ const app = Fastify({
       err: (error: Error) => safeErrorSerializer(error) as { [key: string]: unknown; type: string; message: string; stack: string },
     },
   },
-  trustProxy: 1,
+  trustProxy: resolveTrustProxy(), // audit Fix-Lot 5 : par adresse (le nombre de sauts n'est plus accepté par Fastify)
   requestIdHeader: false,
   genReqId: (req) => {
     const incoming = req.headers['x-request-id'];

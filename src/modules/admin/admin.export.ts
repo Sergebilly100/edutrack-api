@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 
-import archiver from 'archiver';
+import { ZipArchive, type Archiver } from 'archiver';
 import { sql } from 'drizzle-orm';
 
 import { withTenantSchema, type TenantDb } from '../../shared/database/db.js';
@@ -72,8 +72,8 @@ export const streamSchoolExport = (
   publicSchool: Record<string, unknown>,
   schemaName: string,
   signal: AbortSignal
-): archiver.Archiver => {
-  const archive = archiver('zip', { zlib: { level: 6 } });
+): Archiver => {
+  const archive = new ZipArchive({ zlib: { level: 6 } });
   const aborted = new Promise<never>((_, reject) => {
     signal.addEventListener('abort', () => reject(new Error('Export interrompu')), { once: true });
   });

@@ -24,6 +24,8 @@ Elles ne bloquent plus jamais le démarrage. Absentes, la fonction concernée se
 | `AFRICASTALKING_*`, identifiants SMS | Le fournisseur se règle dans la console super-admin. Sans identifiants valides, les SMS échouent avec un message clair et sont retentés |
 | `SMS_MOCK=true` en production | **Aucun SMS réel n'est envoyé.** Signalé au démarrage et dans `/ready` (`degraded: sms`) |
 
+**`TRUST_PROXY` (Fix-Lot 5, à vérifier avant le déploiement).** Fastify 5.12 n'accepte plus la confiance « par nombre de sauts » (`trustProxy: 1`, ancienne valeur du code) : l'API désigne maintenant les proxys de confiance par adresse. Par défaut : boucle locale, réseaux privés (RFC 1918, `fc00::/7`, lien local) et 100.64.0.0/10, ce qui couvre un nginx voisin sur le réseau Docker/VPS. Si le proxy qui parle à l'API a une **autre adresse** (adresse publique d'un répartiteur de charge, hébergeur sans réseau privé), poser `TRUST_PROXY` avec son IP ou son CIDR (liste séparée par des virgules). Sans cela, `request.ip` vaut l'adresse du proxy pour tout le monde : le plafond de connexion par IP et le journal d'audit voient un seul client, et les liens de documents sortent en `http://`. Test à faire en recette : deux connexions depuis deux IP différentes doivent apparaître avec deux IP dans `admin_access_log`. `ALLOW_TENANT_SCHEMA_HEADER` et `AUTH_LOGIN_IP_RATE_LIMIT_MAX` : voir `README.md`.
+
 Variables facultatives utiles : `PROCESS_ROLE`, `SENTRY_RELEASE` (mettre le tag de l'image), `SENTRY_ENVIRONMENT`, `JWT_PUBLIC_KEY_PREVIOUS`. Tableau complet : `docs/deploiement-roles-et-variables.md`.
 
 ## 3. Migrations de base de données (nouveau lanceur)

@@ -172,6 +172,7 @@ AUTH_DEFAULT_TENANT_SCHEMA=school_sainte_marie
 
 Connexion (production) :
 - l'en-tête `x-tenant-schema` est ignoré au login (l'école vient du sous-domaine ou de `x-tenant-subdomain`), sauf si `ALLOW_TENANT_SCHEMA_HEADER=true` ;
+- `TRUST_PROXY` : proxys de confiance par adresse (IP/CIDR séparés par des virgules ; défaut : réseaux privés et loopback). Indispensable derrière un reverse proxy : sans cela `request.ip` est celle du proxy ;
 - rate-limit : budget par IP + identifiant (`AUTH_LOGIN_RATE_LIMIT_MAX`, 10 par minute) et plafond par IP, commun aux trois routes de connexion (`AUTH_LOGIN_IP_RATE_LIMIT_MAX`, 300 par minute). Les compteurs sont dans Redis, partagés entre instances ; Redis injoignable : pas de limitation (le verrouillage par compte reste actif).
 ---
 

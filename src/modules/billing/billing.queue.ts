@@ -2,7 +2,7 @@ import { createWriteStream } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import archiver from 'archiver';
+import { ZipArchive } from 'archiver';
 import { Queue, Worker, type Job } from 'bullmq';
 import type { Redis } from 'ioredis';
 
@@ -144,7 +144,7 @@ const persistPdf = async (bytes: Uint8Array, fileName: string): Promise<ExportAr
   return { filePath, fileName, generatedAt };
 };
 
-const writeZipArchive = async (params: {
+export const writeZipArchive = async (params: {
   fileName: string;
   entries: Array<{ fileName: string; bytes: Uint8Array }>;
 }): Promise<ExportArtifact> => {
@@ -154,7 +154,7 @@ const writeZipArchive = async (params: {
     // Build the archive in-memory then upload - avoids needing disk space at all.
     const archiveBuffer = await new Promise<Buffer>((resolve, reject) => {
       const chunks: Buffer[] = [];
-      const archive = archiver('zip', { zlib: { level: 9 } });
+      const archive = new ZipArchive({ zlib: { level: 9 } });
       archive.on('data', (chunk: Buffer) => chunks.push(chunk));
       archive.on('end', () => resolve(Buffer.concat(chunks)));
       archive.on('error', (error: Error) => reject(error));
@@ -175,7 +175,7 @@ const writeZipArchive = async (params: {
 
   await new Promise<void>((resolve, reject) => {
     const output = createWriteStream(filePath);
-    const archive = archiver('zip', { zlib: { level: 9 } });
+    const archive = new ZipArchive({ zlib: { level: 9 } });
 
     output.on('close', () => resolve());
     output.on('error', (error: Error) => reject(error));

@@ -42,10 +42,10 @@
     "@fastify/multipart": "^9.4.0",
     "@fastify/rate-limit": "^10.3.0",
     "@fastify/swagger": "^9.7.0",
-    "@fastify/swagger-ui": "^5.2.6",
+    "@fastify/swagger-ui": "^6.1.4",
     "@pdf-lib/fontkit": "^1.1.1",
     "@sentry/node": "^10.53.1",
-    "archiver": "^7.0.1",
+    "archiver": "^8.0.0",
     "argon2": "^0.44.0",
     "bullmq": "^5.61.0",
     "dotenv": "^16.6.1",
@@ -58,12 +58,12 @@
     "jose": "^6.1.0",
     "pdf-lib": "^1.17.1",
     "pg": "^8.16.3",
-    "sharp": "^0.34.5",
+    "sharp": "^0.35.5",
     "web-push": "^3.6.7",
     "zod": "^4.1.12"
   },
   "devDependencies": {
-    "@types/archiver": "^6.0.4",
+    "@types/archiver": "^8.0.0",
     "@types/node": "^24.7.2",
     "@types/pg": "^8.15.5",
     "@types/web-push": "^3.6.4",
@@ -77,5 +77,13 @@
     "typescript": "^5.9.3",
     "unpdf": "^1.6.0",
     "vitest": "^3.2.4"
+  },
+  "overrides": {
+    "exceljs": {
+      "uuid": "^11.1.1"
+    },
+    "readdir-glob": {
+      "minimatch": "^11.0.8"
+    }
   }
 }
