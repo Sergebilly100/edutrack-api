@@ -21,7 +21,8 @@ describe('numéro de reçu REC-AAAAMMJJ-NNNN', () => {
     expect(sqlText).toContain('INSERT INTO payment_receipt_counters');
     expect(sqlText).toContain('ON CONFLICT (day) DO UPDATE SET last_number = payment_receipt_counters.last_number + 1');
     expect(sqlText).toContain("to_char(day, 'YYYYMMDD')");
-    expect(sqlText).toContain("LPAD(last_number::text, 4, '0')");
+    // Fix-Lot 9 (F-T2-07) : largeur dynamique, jamais de troncature au-delà de 9 999.
+    expect(sqlText).toContain("LPAD(last_number::text, GREATEST(4, length(last_number::text)), '0')");
     expect(sqlText).toContain("'Africa/Abidjan'");
   });
 

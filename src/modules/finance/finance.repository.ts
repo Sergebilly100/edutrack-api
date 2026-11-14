@@ -219,7 +219,8 @@ export class FinanceRepository {
   }
 
   /**
-   * Numéro de reçu REC-AAAAMMJJ-NNNN : jour d'enregistrement (fuseau de l'école) + compteur du jour.
+   * Numéro de reçu REC-AAAAMMJJ-NNNN : jour d'enregistrement (fuseau de l'école) + compteur du jour
+   * (4 chiffres minimum, 5 et plus au-delà de 9 999 reçus dans la journée).
    * À appeler dans la transaction qui insère le paiement : l'incrément verrouille la ligne du jour (deux paiements
    * simultanés s'enchaînent) et un échec annule aussi le numéro (aucun trou). UNIQUE(receipt_number) reste le filet.
    */
@@ -231,7 +232,8 @@ export class FinanceRepository {
         ON CONFLICT (day) DO UPDATE SET last_number = payment_receipt_counters.last_number + 1
         RETURNING day, last_number
       )
-      SELECT CONCAT('REC-', to_char(day, 'YYYYMMDD'), '-', LPAD(last_number::text, 4, '0')) AS receipt_number FROM issued
+      -- Audit F-T2-07 : au moins 4 chiffres, davantage au-delà de 9 999 (LPAD(n, 4) tronquait 10000 en « 1000 »).
+      SELECT CONCAT('REC-', to_char(day, 'YYYYMMDD'), '-', LPAD(last_number::text, GREATEST(4, length(last_number::text)), '0')) AS receipt_number FROM issued
     `);
     const receiptNumber = rows<ReceiptNumberRow>(result)[0]?.receipt_number;
     if (!receiptNumber) throw new Error('Failed to generate receipt number');
