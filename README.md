@@ -169,6 +169,10 @@ CORS_ORIGINS=http://localhost:5173,http://localhost:4173
 QR_SCAN_BASE_URL=http://localhost:5173
 AUTH_DEFAULT_TENANT_SCHEMA=school_sainte_marie
 ```
+
+Connexion (production) :
+- l'en-tête `x-tenant-schema` est ignoré au login (l'école vient du sous-domaine ou de `x-tenant-subdomain`), sauf si `ALLOW_TENANT_SCHEMA_HEADER=true` ;
+- rate-limit : budget par IP + identifiant (`AUTH_LOGIN_RATE_LIMIT_MAX`, 10 par minute) et plafond par IP, commun aux trois routes de connexion (`AUTH_LOGIN_IP_RATE_LIMIT_MAX`, 300 par minute). Les compteurs sont dans Redis, partagés entre instances ; Redis injoignable : pas de limitation (le verrouillage par compte reste actif).
 ---
 
 ## Commandes de build & vérification

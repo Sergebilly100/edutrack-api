@@ -34,6 +34,12 @@ import {
   recordFailedLogin,
 } from '../../shared/auth/login-lockout.js';
 import { logSwallowed } from '../../shared/observability/logger.js';
+import { isTenantSchemaHeaderAllowed } from '../../shared/utils/tenant-header.js';
+import {
+  AUTH_BRUTEFORCE_RATE_LIMIT,
+  loginIdentityRateLimit,
+  createLoginIpCeilingHook,
+} from '../../shared/utils/rate-limit.js';
 
 const loginSchema = z.object({
   identifier: z.string().trim().min(4).max(255),
@@ -112,17 +118,9 @@ const DEFAULT_LOCAL_SCHEMA =
   (process.env.AUTH_DEFAULT_TENANT_SCHEMA ?? 'school_sainte_marie').trim();
 const ADMIN_SCHEMA =
   (process.env.AUTH_ADMIN_SCHEMA ?? DEFAULT_LOCAL_SCHEMA).trim();
-const LOGIN_RATE_LIMIT_MAX = (() => {
-  const parsed = Number.parseInt(process.env.AUTH_LOGIN_RATE_LIMIT_MAX ?? '', 10);
-  if (Number.isFinite(parsed) && parsed > 0) {
-    return parsed;
-  }
-  return process.env.NODE_ENV === 'production' ? 10 : 200;
-})();
-// LOGIN_RATE_LIMITE_WINDOW correspond à la durée pendant laquelle les tentatives de connexion sont comptabilisées pour le verrouillage du compte. 
-// Par exemple, '1 minute' signifie que si un utilisateur dépasse le nombre maximum de tentatives de connexion échouées (défini par LOGIN_RATE_LIMIT_MAX) en une minute, son compte sera verrouillé pendant une durée déterminée (généralement 15 minutes ou plus). Vous pouvez ajuster cette valeur en fonction de vos besoins en matière de sécurité et d'expérience utilisateur.
-// la durée de verrouillage du compte est definie dans le module login-lockout.js, dans la fonction recordFailedLogin
-const LOGIN_RATE_LIMIT_WINDOW = process.env.AUTH_LOGIN_RATE_LIMIT_WINDOW ?? '1 minute';
+// Budget de la route change-password (brute-force du mot de passe actuel) : même source que le login.
+const LOGIN_RATE_LIMIT_MAX = AUTH_BRUTEFORCE_RATE_LIMIT.max;
+const LOGIN_RATE_LIMIT_WINDOW = AUTH_BRUTEFORCE_RATE_LIMIT.timeWindow;
 
 const resolveSchemaBySubdomain = async (subdomain: string): Promise<string | null> => {
   return cached(`tenant:subdomain:${subdomain}`, 300, async () => {
@@ -177,7 +175,7 @@ const resolveTenantStatusBySchema = async (
 
 const getSchemaName = async (request: FastifyRequest): Promise<string> => {
   const headerValue = request.headers['x-tenant-schema'];
-  if (typeof headerValue === 'string' && headerValue.trim().length > 0) {
+  if (isTenantSchemaHeaderAllowed() && typeof headerValue === 'string' && headerValue.trim().length > 0) {
     const schema = headerValue.trim();
     if (!SCHEMA_NAME_REGEX.test(schema)) {
       throw new Error('Invalid tenant schema');
@@ -384,15 +382,16 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
 };
 
 export default async function authController(app: FastifyInstance): Promise<void> {
+  // Audit F-T1-03 : plafond par IP commun aux 3 routes de connexion (clé = IP). Le plugin de
+  // rate-limit n'est pas enregistré dans tous les montages (suites de test) : on ne branche
+  // le plafond que s'il l'est.
+  const loginIpCeiling = createLoginIpCeilingHook(app);
+
   app.post(
     '/api/v1/auth/login/teacher',
     {
-      config: {
-        rateLimit: {
-          max: LOGIN_RATE_LIMIT_MAX,
-          timeWindow: LOGIN_RATE_LIMIT_WINDOW,
-        },
-      },
+      config: { rateLimit: loginIdentityRateLimit() },
+      ...(loginIpCeiling ? { onRequest: [loginIpCeiling] } : {}),
     },
     async (request, reply) => {
       try {
@@ -475,12 +474,8 @@ export default async function authController(app: FastifyInstance): Promise<void
   app.post(
     '/api/v1/auth/login/admin',
     {
-      config: {
-        rateLimit: {
-          max: LOGIN_RATE_LIMIT_MAX,
-          timeWindow: LOGIN_RATE_LIMIT_WINDOW,
-        },
-      },
+      config: { rateLimit: loginIdentityRateLimit() },
+      ...(loginIpCeiling ? { onRequest: [loginIpCeiling] } : {}),
     },
     async (request, reply) => {
       try {
@@ -558,12 +553,8 @@ export default async function authController(app: FastifyInstance): Promise<void
   app.post(
     '/api/v1/auth/login/parent',
     {
-      config: {
-        rateLimit: {
-          max: LOGIN_RATE_LIMIT_MAX,
-          timeWindow: LOGIN_RATE_LIMIT_WINDOW,
-        },
-      },
+      config: { rateLimit: loginIdentityRateLimit() },
+      ...(loginIpCeiling ? { onRequest: [loginIpCeiling] } : {}),
     },
     async (request, reply) => {
       try {

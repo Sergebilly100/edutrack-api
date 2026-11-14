@@ -8,6 +8,7 @@ import { attachTenantDb, releaseTenantDb } from '../../shared/middleware/tenant.
 import { OnboardingRepository } from './onboarding.repository.js';
 import { OnboardingPrerequisitesError, OnboardingService } from './onboarding.service.js';
 import { logger } from '../../shared/observability/logger.js';
+import { isTenantSchemaHeaderAllowed } from '../../shared/utils/tenant-header.js';
 import {
   extractHostname,
   resolveTenantFromHostname,
@@ -114,7 +115,7 @@ const resolveSchemaBySubdomain = async (subdomain: string): Promise<string | nul
 
 const resolveSchemaNameFromPublicRequest = async (request: FastifyRequest): Promise<string> => {
   const headerValue = request.headers['x-tenant-schema'];
-  if (typeof headerValue === 'string' && headerValue.trim().length > 0) {
+  if (isTenantSchemaHeaderAllowed() && typeof headerValue === 'string' && headerValue.trim().length > 0) {
     const schema = headerValue.trim();
     if (!SCHEMA_NAME_REGEX.test(schema)) {
       throw new Error('Invalid tenant schema');

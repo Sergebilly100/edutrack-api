@@ -21,6 +21,8 @@ import {
 } from './shared/queue/tenant-dispatch.js';
 
 import { assertRequiredSecrets } from './shared/utils/required-secrets.js';
+import { createRequestPathRedis } from './shared/cache/request-redis.js';
+import { rateLimitPluginOptions } from './shared/utils/rate-limit.js';
 import { initSentry, captureException, isSentryEnabled } from './shared/observability/sentry.js';
 import { registerSwagger } from './shared/observability/swagger.js';
 import { initWebPush } from './shared/push/web-push.js';
@@ -324,10 +326,12 @@ app.register(helmet, {
   crossOriginOpenerPolicy: { policy: 'same-origin' },
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
 });
-app.register(rateLimit, {
-  global: false,
-  skipOnError: true,
-});
+// Audit F-T1-03 : compteurs dans Redis (partagés entre instances), échec rapide si Redis tombe.
+const rateLimitRedis = createRequestPathRedis();
+app.register(
+  rateLimit,
+  rateLimitPluginOptions({ redis: rateLimitRedis, nameSpace: 'ivoiredu-rate-limit-' })
+);
 app.register(etag);
 app.register(multipart, {
   limits: {
@@ -525,7 +529,11 @@ app.addHook('onClose', async () => {
     () => financialAlertsQueue.close(),
     () => deadLetterQueue.close(),
   ]);
-  await closeAll('connections', [() => closeSharedRedis(), () => closeDbPool()]);
+  await closeAll('connections', [
+    () => closeSharedRedis(),
+    async () => rateLimitRedis.disconnect(),
+    () => closeDbPool(),
+  ]);
 });
 
 // Audit F-T3-05 : un déploiement envoie SIGTERM. Sans gestionnaire, Node en
