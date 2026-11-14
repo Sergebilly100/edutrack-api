@@ -110,8 +110,13 @@ describe('demo creation: isolated critical path', () => {
     const classes = await request().get('/api/v1/classes').set('authorization', `Bearer ${token}`);
     expect(classes.body.classes).toHaveLength(3);
     expect(classes.body.classes.some((c: { name: string }) => c.name === getSeedContext().className)).toBe(false);
-    // The existing product allows basic access without a paid subscription.
-    for (const [phone, subscribed] of [[result.seeded!.parentActive, true], [result.seeded!.parentUnsubscribed, false]] as const) {
+    // Q-T12-4 tranchée par C46 (décision produit validée) : la démo est en mode payant ; seul le
+    // parent abonné se connecte, le parent sans abonnement est refusé.
+    const unsubscribedLogin = await request().post('/api/v1/auth/login/parent')
+      .set('x-tenant-schema', result.schemaName).send({ phone: result.seeded!.parentUnsubscribed, password });
+    expect(unsubscribedLogin.status).toBe(403);
+    expect(unsubscribedLogin.body.code).toBe('PARENT_PORTAL_ACCESS_DENIED');
+    for (const [phone, subscribed] of [[result.seeded!.parentActive, true]] as const) {
       const login = await request().post('/api/v1/auth/login/parent')
         .set('x-tenant-schema', result.schemaName).send({ phone, password });
       expect(login.status).toBe(200);

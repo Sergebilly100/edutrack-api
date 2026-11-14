@@ -283,38 +283,40 @@ describe('report-cards routes (5c)', () => {
     // Les deux bulletins sont publiés : rien n'est régénéré.
     expect(response.body.generatedCount).toBe(0);
 
-    // Le bulletin publié garde sa moyenne officielle initiale.
+    // Le bulletin publié garde sa moyenne officielle initiale ET son rang (Q-T12-5, appliqué par
+    // défaut : rang figé à la publication ; une correction passe par la republication).
     const parentList = await request()
       .get(`/api/v1/parent/students/${studentAId}/report-cards`)
       .set(parentHeaders);
     expect(parentList.body.reportCards[0].generalAverage).toBe(15.75);
-    expect(parentList.body.reportCards[0].rank).toBe(2);
+    expect(parentList.body.reportCards[0].rank).toBe(1);
 
     const yearResults = await request()
       .get(`/api/v1/students/${studentAId}/academic-years/${yearId}/results`)
       .set(directorHeaders);
     expect(yearResults.status, JSON.stringify(yearResults.body)).toBe(200);
+    // Vue « Résultats » (moyennes actuelles, hors bulletin officiel) : reflète la correction.
     expect(yearResults.body.averages.find((average: { subjectName: string | null }) => average.subjectName === null).rank).toBe(2);
 
     const studentCards = await request()
       .get(`/api/v1/students/${studentAId}/report-cards`)
       .set(directorHeaders);
-    expect(studentCards.body.reportCards[0].rank).toBe(2);
+    expect(studentCards.body.reportCards[0].rank).toBe(1);
 
     const cardId = parentList.body.reportCards[0].id as string;
     const cardDetail = await request()
       .get(`/api/v1/students/${studentAId}/report-cards/${cardId}`)
       .set(directorHeaders);
-    expect(cardDetail.body.reportCard.rank).toBe(2);
+    expect(cardDetail.body.reportCard.rank).toBe(1);
 
     const pdfPayload = await withTenantSchema(TEST_SCHEMA_NAME, db =>
       buildReportCardsService(db).getPdfPayload(cardId)
     );
-    expect(pdfPayload.generalRank).toBe(2);
+    expect(pdfPayload.generalRank).toBe(1);
 
     const dossier = await request().get(`/api/v1/students/${studentAId}/dossier`).set(directorHeaders);
     expect(dossier.body.events).toEqual(expect.arrayContaining([
-      expect.objectContaining({ detail: expect.stringContaining('rang 2ème / 2') }),
+      expect.objectContaining({ detail: expect.stringContaining('rang 1er / 2') }),
     ]));
 
     await queryTenant(
@@ -477,7 +479,8 @@ describe('report-cards routes (5c)', () => {
       const dossier = await request().get(`/api/v1/students/${studentAId}/dossier`).set(directorHeaders);
       expect(dossier.status, JSON.stringify(dossier.body)).toBe(200);
       expect(dossier.body.events).toEqual(expect.arrayContaining([
-        expect.objectContaining({ type: 'report_card', detail: expect.stringContaining('rang 1er / 2') }),
+        // Deux bulletins publiés ex æquo : mention « ex æquo » (décision Q-T12-6).
+        expect.objectContaining({ type: 'report_card', detail: expect.stringContaining('rang 1er ex æquo / 2') }),
       ]));
       await withTenantSchema(TEST_SCHEMA_NAME, async (db) => {
         const pdf = await buildReportCardsService(db).getPdfPayload(cardA.id);
@@ -539,6 +542,13 @@ describe('report-cards routes (5c)', () => {
       `SELECT subject_average::text FROM ${tenantTable('report_card_lines')} WHERE report_card_id=$1::uuid AND subject_id=$2::uuid`,
       [cardB.id, subjectMathsId]
     );
+    // Q-T12-5 : le rang d'un bulletin publié se lit sur ses moyennes figées.
+    const frozen = await queryTenant<{ id: string; general_average: string }>(
+      `SELECT id::text, general_average::text FROM ${tenantTable('report_cards')} WHERE id IN ($1::uuid, $2::uuid)`,
+      [cardA.id, cardB.id]
+    );
+    const frozenA = frozen.find((card) => card.id === cardA.id)!.general_average;
+    const frozenB = frozen.find((card) => card.id === cardB.id)!.general_average;
     const list = () => request().get(`/api/v1/report-cards/class/${classId}?grading_period_id=${periodT1}`).set(directorHeaders);
 
     const distinct = await list();
@@ -550,6 +560,7 @@ describe('report-cards routes (5c)', () => {
         `UPDATE ${tenantTable('student_period_averages')} SET average=$3 WHERE student_id=$1::uuid AND grading_period_id=$2::uuid AND subject_id IS NULL`,
         [studentBId, periodT1, generalA[0]!.average]
       );
+      await queryTenant(`UPDATE ${tenantTable('report_cards')} SET general_average=$2 WHERE id=$1::uuid`, [cardB.id, frozenA]);
       await queryTenant(
         `UPDATE ${tenantTable('report_card_lines')} SET subject_average=$3 WHERE report_card_id=$1::uuid AND subject_id=$2::uuid`,
         [cardB.id, subjectMathsId, mathsA[0]!.subject_average]
@@ -573,6 +584,7 @@ describe('report-cards routes (5c)', () => {
         `UPDATE ${tenantTable('student_period_averages')} SET average=$3 WHERE student_id=$1::uuid AND grading_period_id=$2::uuid AND subject_id IS NULL`,
         [studentBId, periodT1, generalB[0]!.average]
       );
+      await queryTenant(`UPDATE ${tenantTable('report_cards')} SET general_average=$2 WHERE id=$1::uuid`, [cardB.id, frozenB]);
       await queryTenant(
         `UPDATE ${tenantTable('report_card_lines')} SET subject_average=$3 WHERE report_card_id=$1::uuid AND subject_id=$2::uuid`,
         [cardB.id, subjectMathsId, mathsB[0]!.subject_average]

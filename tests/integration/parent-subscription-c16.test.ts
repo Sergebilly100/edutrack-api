@@ -93,21 +93,40 @@ describe('C16 — statut abonnement parent sur API et base réelles', () => {
       const login = await request().post('/api/v1/auth/login/parent')
         .set('x-tenant-schema', TEST_SCHEMA_NAME)
         .send({ phone: parent.phone, password });
+      if (state === 'absent') {
+        // Q-T12-4 tranchée par C46 (décision produit validée) : en mode payant, un parent sans
+        // abonnement actif ne se connecte pas. Son jeton est obtenu en mode gratuit (C46 : tous
+        // les parents liés) pour vérifier ensuite les routes protégées.
+        expect(login.status).toBe(403);
+        expect(login.body.code).toBe('PARENT_PORTAL_ACCESS_DENIED');
+        // Mode gratuit : le portail est ouvert au contact 1 de l'élève.
+        await queryTenant(`UPDATE ${tenantTable('students')} SET parent_phone = $2 WHERE id = $1::uuid`,
+          [parent.studentId, parent.phone]);
+        await setOffer(true, false, price);
+        const freeLogin = await request().post('/api/v1/auth/login/parent')
+          .set('x-tenant-schema', TEST_SCHEMA_NAME)
+          .send({ phone: parent.phone, password });
+        await setOffer(true, true, price);
+        expect(freeLogin.status).toBe(200);
+        parent.token = freeLogin.body.accessToken;
+        continue;
+      }
       expect(login.status).toBe(200);
       parent.token = login.body.accessToken;
     }
   });
 
-  it('conserve le contrat exact pour actif, proche expiration et absent avec offre', async () => {
-    for (const state of ['active', 'near', 'absent'] as const) {
+  it('conserve le contrat exact pour actif et proche expiration ; refuse le parent sans abonnement (C46)', async () => {
+    const denied = await statusFor(parents.absent);
+    expect(denied.status).toBe(403);
+    expect(denied.body.code).toBe('PARENT_PORTAL_ACCESS_DENIED');
+    for (const state of ['active', 'near'] as const) {
       const response = await statusFor(parents[state]);
       expect(response.status).toBe(200);
       expect(response.body.offer).toEqual({
         available: true, unit_price_fcfa: price, billing: 'per_child_per_month',
       });
-      if (state === 'absent') {
-        expect(response.body).toEqual({ subscription: null, offer: response.body.offer });
-      } else {
+      {
         expect(response.body.subscription).toEqual({
           status: 'active',
           starts_at: expect.any(String),
@@ -125,22 +144,24 @@ describe('C16 — statut abonnement parent sur API et base réelles', () => {
     }
   });
 
-  it('cache le prix si le SMS est désactivé, non monétisé ou sans tarif', async () => {
+  it('cache le prix si le SMS est non monétisé ou sans tarif ; portail fermé si désactivé', async () => {
+    const hidden = { available: false, unit_price_fcfa: null, billing: 'per_child_per_month' };
     try {
-      for (const [enabled, monetized, unitPrice] of [
-        [false, true, price],
-        [true, false, price],
-        [true, true, null],
-        [true, true, 0],
-      ] as const) {
-        await setOffer(enabled, monetized, unitPrice);
-        const response = await statusFor(parents.absent);
-        expect(response.status).toBe(200);
-        expect(response.body).toEqual({
-          subscription: null,
-          offer: { available: false, unit_price_fcfa: null, billing: 'per_child_per_month' },
-        });
+      // Non monétisé (mode gratuit, C46 : tous les parents liés) : statut « sans abonnement », prix caché.
+      await setOffer(true, false, price);
+      const free = await statusFor(parents.absent);
+      expect(free.status).toBe(200);
+      expect(free.body).toEqual({ subscription: null, offer: hidden });
+      // Monétisé sans tarif : le parent abonné garde son abonnement, l'offre reste cachée.
+      for (const unitPrice of [null, 0] as const) {
+        await setOffer(true, true, unitPrice);
+        const paid = await statusFor(parents.active);
+        expect(paid.status).toBe(200);
+        expect(paid.body.offer).toEqual(hidden);
       }
+      // SMS désactivé : portail parent fermé (C46).
+      await setOffer(false, true, price);
+      expect((await statusFor(parents.active)).status).toBe(403);
     } finally {
       await setOffer(true, true, price);
     }
@@ -156,8 +177,8 @@ describe('C16 — statut abonnement parent sur API et base réelles', () => {
       return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
     })();
     const own = await request()
-      .get(`/api/v1/parent/students/${parents.absent.studentId}/schedule?week=${currentWeek}`)
-      .set('authorization', `Bearer ${parents.absent.token}`);
+      .get(`/api/v1/parent/students/${parents.near.studentId}/schedule?week=${currentWeek}`)
+      .set('authorization', `Bearer ${parents.near.token}`);
     expect(own.status).toBe(200);
     expect(own.body).toEqual({ week_label: currentWeek, days: expect.any(Array) });
     expect(own.body).not.toHaveProperty('subscription');
@@ -166,16 +187,16 @@ describe('C16 — statut abonnement parent sur API et base réelles', () => {
     for (const route of ['schedule?week=' + currentWeek, 'stats', 'absences?month=2026-09']) {
       const denied = await request()
         .get(`/api/v1/parent/students/${parents.active.studentId}/${route}`)
-        .set('authorization', `Bearer ${parents.absent.token}`);
+        .set('authorization', `Bearer ${parents.near.token}`);
       expect(denied.status).toBe(403);
       expect(denied.body).toEqual({
         error: expect.any(String), code: 'STUDENT_ACCESS_DENIED', statusCode: 403,
       });
     }
     const ownStudents = await request().get('/api/v1/parent/students')
-      .set('authorization', `Bearer ${parents.absent.token}`);
+      .set('authorization', `Bearer ${parents.near.token}`);
     expect(ownStudents.status).toBe(200);
     expect(ownStudents.body.data.map((student: { id: string }) => student.id))
-      .toEqual([parents.absent.studentId]);
+      .toEqual([parents.near.studentId]);
   });
 });

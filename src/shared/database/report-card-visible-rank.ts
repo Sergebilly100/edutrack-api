@@ -28,12 +28,37 @@ export const currentGeneralRank = (studentId: SQL, classId: SQL, gradingPeriodId
     AND current_average.subject_id IS NULL
 )`;
 
-/** Rang général recalculé à la lecture pour rester identique sur chaque surface. Alias externe : rc. */
-export const visibleReportCardRank = currentGeneralRank(
-  sql`rc.student_id`,
-  sql`rc.class_id`,
-  sql`rc.grading_period_id`
-);
+/** Élève confirmé dans la classe du bulletin pair (alias `peer`). */
+const confirmedPeer = sql`EXISTS (
+  SELECT 1 FROM enrollments e
+  INNER JOIN classes peer_class ON peer_class.id = peer.class_id
+  WHERE e.student_id = peer.student_id AND e.class_id = peer.class_id
+    AND e.school_year_id = peer_class.school_year_id AND e.status = 'confirmed'
+)`;
+
+/**
+ * Q-T12-5 (appliqué par défaut) : le rang d'un bulletin PUBLIÉ est figé à la publication. Il est
+ * calculé (rang dense) sur les moyennes générales figées des bulletins publiés de la même classe
+ * et période ; une correction de note après publication ne le change pas : elle passe par la
+ * republication. Un bulletin non publié garde le rang sur les moyennes actuelles.
+ */
+const publishedGeneralRank = sql<number | null>`(
+  SELECT COUNT(DISTINCT ROUND(peer.general_average, 2))::int + 1
+  FROM report_cards peer
+  WHERE peer.class_id = rc.class_id
+    AND peer.grading_period_id = rc.grading_period_id
+    AND peer.status = 'published'
+    AND peer.general_average IS NOT NULL
+    AND ROUND(peer.general_average, 2) > ROUND(rc.general_average, 2)
+    AND ${confirmedPeer}
+)`;
+
+/** Rang général affiché identique sur chaque surface (figé si publié, Q-T12-5). Alias externe : rc. */
+export const visibleReportCardRank = sql<number | null>`CASE
+  WHEN rc.status = 'published' THEN
+    CASE WHEN rc.general_average IS NULL THEN NULL ELSE ${publishedGeneralRank} END
+  ELSE ${currentGeneralRank(sql`rc.student_id`, sql`rc.class_id`, sql`rc.grading_period_id`)}
+END`;
 
 /** Rang dense d'une matière parmi les lignes figées de la même classe/période. Alias externes : rc, rcl. */
 export const visibleReportCardSubjectRank = sql<number | null>`CASE
@@ -87,8 +112,22 @@ export const periodAverageTied = (studentId: SQL, classId: SQL, gradingPeriodId:
     )
 )`;
 
-/** Rang général partagé (ex æquo). Alias externe : rc. */
-export const visibleReportCardRankTied = periodAverageTied(sql`rc.student_id`, sql`rc.class_id`, sql`rc.grading_period_id`);
+/** Rang général partagé (ex æquo), figé sur les bulletins publiés comme le rang (Q-T12-5). Alias externe : rc. */
+export const visibleReportCardRankTied = sql<boolean>`CASE
+  WHEN rc.status = 'published' THEN (
+    rc.general_average IS NOT NULL AND EXISTS (
+      SELECT 1
+      FROM report_cards peer
+      WHERE peer.class_id = rc.class_id
+        AND peer.grading_period_id = rc.grading_period_id
+        AND peer.status = 'published'
+        AND peer.student_id <> rc.student_id
+        AND ROUND(peer.general_average, 2) = ROUND(rc.general_average, 2)
+        AND ${confirmedPeer}
+    )
+  )
+  ELSE ${periodAverageTied(sql`rc.student_id`, sql`rc.class_id`, sql`rc.grading_period_id`)}
+END`;
 
 /** Rang de matière partagé (ex æquo) parmi les lignes figées de la même classe/période. Alias : rc, rcl. */
 export const visibleReportCardSubjectRankTied = sql<boolean>`(
