@@ -7,6 +7,12 @@ import { withTenantSchema } from '../../shared/database/db.js';
 import { requirePermission } from '../../shared/middleware/auth.middleware.js';
 import { deleteFromR2, isR2Configured, presignDownload, uploadBuffer } from '../../shared/storage/r2.js';
 import {
+  ALLOWED_DOCUMENT_MIME,
+  GENERIC_BINARY_MIME,
+  normalizeUploadMime,
+  verifyDocumentUpload,
+} from '../../shared/files/document-upload.js';
+import {
   buildEnrollmentsService,
   buildStudentDocumentStorageKey,
   EnrollmentsModuleError,
@@ -33,18 +39,6 @@ import {
   upsertStudentDocumentBodySchema,
   uuidParamsSchema,
 } from './enrollments.types.js';
-
-const DOCUMENT_EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
-  'application/pdf': 'pdf',
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-};
-
-const normalizeUploadMime = (value: string): string => {
-  const mime = value.trim().toLowerCase();
-  return mime === 'image/jpg' || mime === 'image/pjpeg' ? 'image/jpeg' : mime;
-};
 
 const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknown) => {
   if (error instanceof ZodError) return reply.code(400).send({ error: 'Invalid request', code: 'VALIDATION_ERROR', statusCode: 400, details: error.issues });
@@ -309,8 +303,11 @@ export default async function enrollmentsController(
       if (!isR2Configured()) throw new EnrollmentsModuleError('Document storage is unavailable', 503, 'DOCUMENT_STORAGE_UNAVAILABLE');
       const file = await request.file();
       if (!file) throw new EnrollmentsModuleError('No file provided', 400, 'FILE_REQUIRED');
-      const mimeType = normalizeUploadMime(file.mimetype);
-      if (!Object.hasOwn(DOCUMENT_EXTENSION_BY_MIME, mimeType)) throw new EnrollmentsModuleError('Unsupported document type', 400, 'INVALID_FILE_TYPE');
+      // Rejet rapide d'un type annoncé manifestement hors liste ; les octets décident ensuite (F-T1-06).
+      const declaredMime = normalizeUploadMime(file.mimetype);
+      if (!ALLOWED_DOCUMENT_MIME.has(declaredMime) && declaredMime !== GENERIC_BINARY_MIME) {
+        throw new EnrollmentsModuleError('Unsupported document type', 400, 'INVALID_FILE_TYPE');
+      }
       const field = file.fields.documentTypeId;
       const firstField = Array.isArray(field) ? field[0] : field;
       const documentTypeId = z.string().uuid().parse(
@@ -319,10 +316,16 @@ export default async function enrollmentsController(
       await withService(request, (service) => service.assertDocumentTypeAllowed(studentId, documentTypeId));
       const buffer = await file.toBuffer();
       if (buffer.length > 10 * 1024 * 1024) throw new EnrollmentsModuleError('File exceeds 10 MB', 400, 'FILE_TOO_LARGE');
-      // Extension dérivée du type accepté, jamais du nom de fichier client.
-      const extension = DOCUMENT_EXTENSION_BY_MIME[mimeType]!;
-      const key = buildStudentDocumentStorageKey(request.claims!.schemaName, studentId, `${randomUUID()}.${extension}`);
-      await uploadBuffer(key, buffer, mimeType);
+      // Audit F-T1-06 : type réel déduit des octets (comme le module documents), jamais du nom ni
+      // du Content-Type client. Extension et Content-Type de stockage viennent du type réel.
+      const verdict = verifyDocumentUpload(buffer, declaredMime);
+      if (!verdict.ok) {
+        if (verdict.reason === 'empty') throw new EnrollmentsModuleError('Le fichier est vide.', 400, 'FILE_EMPTY');
+        if (verdict.reason === 'mismatch') throw new EnrollmentsModuleError('Le contenu du fichier ne correspond pas à son type déclaré.', 400, 'FILE_MIME_MISMATCH');
+        throw new EnrollmentsModuleError('Unsupported document type', 400, 'INVALID_FILE_TYPE');
+      }
+      const key = buildStudentDocumentStorageKey(request.claims!.schemaName, studentId, `${randomUUID()}.${verdict.extension}`);
+      await uploadBuffer(key, buffer, verdict.mime);
       const document = await withService(request, (service) => service.upsertStudentDocument({ studentId, documentTypeId, status: 'provided', r2Key: key }));
       return reply.code(201).send({ document });
     } catch (error) { return handleError(request, reply, error); }

@@ -3,6 +3,7 @@ import { ZodError, z } from 'zod';
 
 import { withTenantSchema } from '../../shared/database/db.js';
 import { requireDirectorOrSecretary } from '../../shared/middleware/auth.middleware.js';
+import { normalizeUploadMime, verifyDocumentUpload } from '../../shared/files/document-upload.js';
 
 import {
   DocumentsModuleError,
@@ -12,38 +13,6 @@ import {
 const MAX_UPLOAD_SIZE_BYTES = 10 * 1024 * 1024;
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-const ALLOWED_DOCUMENT_MIME = new Set<string>([
-  'application/pdf',
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-]);
-
-const detectMimeFromMagicBytes = (buffer: Buffer): string | null => {
-  if (buffer.length < 4) return null;
-  // PDF: %PDF
-  if (buffer[0] === 0x25 && buffer[1] === 0x50 && buffer[2] === 0x44 && buffer[3] === 0x46) {
-    return 'application/pdf';
-  }
-  // PNG: 89 50 4E 47
-  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
-    return 'image/png';
-  }
-  // JPEG: FF D8 FF
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return 'image/jpeg';
-  }
-  // WEBP: RIFF....WEBP
-  if (
-    buffer.length >= 12 &&
-    buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
-    buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50
-  ) {
-    return 'image/webp';
-  }
-  return null;
-};
 
 const entityParamsSchema = z.object({
   entityType: z.enum(['teacher', 'student']),
@@ -72,16 +41,6 @@ const normalizeString = (value: unknown): string => {
   }
 
   return value.trim();
-};
-
-const normalizeUploadMime = (value: string): string => {
-  const mime = value.trim().toLowerCase();
-  // Les appareils Android et certains navigateurs utilisent encore ces alias
-  // pour un JPEG. Le contenu reste ensuite contrôlé par sa signature binaire.
-  if (mime === 'image/jpg' || mime === 'image/pjpeg') {
-    return 'image/jpeg';
-  }
-  return mime;
 };
 
 const resolveBaseUrl = (request: FastifyRequest): string => {
@@ -181,30 +140,25 @@ const readUpload = async (request: FastifyRequest): Promise<UploadPayload> => {
     throw new DocumentsModuleError('File is required', 400, 'DOCUMENT_FILE_REQUIRED');
   }
 
-  if (fileBuffer.length === 0) {
-    throw new DocumentsModuleError('File is empty', 400, 'DOCUMENT_FILE_EMPTY');
-  }
-
-  const detectedMime = detectMimeFromMagicBytes(fileBuffer);
-  if (!detectedMime || !ALLOWED_DOCUMENT_MIME.has(detectedMime)) {
-    throw new DocumentsModuleError(
-      'Type de fichier non autorisé. Formats acceptés: PDF, PNG, JPEG, WEBP.',
-      400,
-      'DOCUMENT_INVALID_MIME'
-    );
-  }
-
-  // Certains navigateurs déclarent des fichiers PDF/image comme
-  // application/octet-stream. Le contrôle des octets de signature est la
-  // source de vérité : accepter ce MIME générique évite de bloquer un fichier
-  // valide, sans assouplir la validation du contenu.
-  if (contentType !== detectedMime && contentType !== 'application/octet-stream') {
+  const verdict = verifyDocumentUpload(fileBuffer, contentType);
+  if (!verdict.ok) {
+    if (verdict.reason === 'empty') {
+      throw new DocumentsModuleError('File is empty', 400, 'DOCUMENT_FILE_EMPTY');
+    }
+    if (verdict.reason === 'invalid_type') {
+      throw new DocumentsModuleError(
+        'Type de fichier non autorisé. Formats acceptés: PDF, PNG, JPEG, WEBP.',
+        400,
+        'DOCUMENT_INVALID_MIME'
+      );
+    }
     throw new DocumentsModuleError(
       "Le contenu du fichier ne correspond pas à son type déclaré.",
       400,
       'DOCUMENT_MIME_MISMATCH'
     );
   }
+  const detectedMime = verdict.mime;
 
   if (!type) {
     throw new DocumentsModuleError('Field "type" is required', 400, 'DOCUMENT_TYPE_REQUIRED');
