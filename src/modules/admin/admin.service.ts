@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import argon2 from 'argon2';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 
 import {
   type AdminMetricsResult,
@@ -36,6 +36,7 @@ import {
   AdminModuleError,
 } from './admin.types.js';
 import { withTenantSchema, type TenantDb } from '../../shared/database/db.js';
+import { CHURN_WINDOW_MS, getCachedTenantChurnIds } from './admin.tenant-churn.js';
 import { logger, logSwallowed } from '../../shared/observability/logger.js';
 import { createTenantSchema } from '../../shared/database/tenant-init.js';
 import { emit } from '../../shared/events/event-bus.js';
@@ -442,10 +443,102 @@ const getTenantOverviewMetrics = async (
 // SECTION - TENANTS (CRUD, stats)
 // ────────────────────────────────────────────────────────────────────────
 
+/**
+ * Écoles à risque (aucun pointage depuis 7 jours, ou schéma absent / illisible). Requête légère
+ * par école (un seul MAX), au plus une fois par fenêtre de cache (`admin.tenant-churn.ts`).
+ */
+const computeTenantChurnIds = async (publicDb: TenantDb): Promise<string[]> => {
+  const tenantsResult = await publicDb.execute<{ id: string; schema_name: string; schema_exists: boolean }>(sql`
+    SELECT
+      t.id::text AS id,
+      t.schema_name,
+      EXISTS (
+        SELECT 1 FROM information_schema.schemata sc WHERE sc.schema_name = t.schema_name
+      ) AS schema_exists
+    FROM public.tenants t
+  `);
+  const tenants = getRows<{ id: string; schema_name: string; schema_exists: boolean }>(tenantsResult);
+  const threshold = Date.now() - CHURN_WINDOW_MS;
+
+  const flags = await mapWithConcurrency(tenants, TENANT_METRICS_CONCURRENCY, async (tenant) => {
+    if (tenant.schema_exists === false) return true;
+    try {
+      quoteIdentifier(tenant.schema_name); // valide le nom de schéma (lève sinon)
+      const result = await publicDb.execute<{ last_attendance_at: Date | string | null }>(sql`
+        SELECT MAX(COALESCE(a.checked_in_at, a.created_at)) AS last_attendance_at
+        FROM ${sql.identifier(tenant.schema_name)}.attendances_teacher a
+      `);
+      const last = getRows<{ last_attendance_at: Date | string | null }>(result)[0]?.last_attendance_at;
+      if (!last) return true;
+      return new Date(last).getTime() < threshold;
+    } catch (error) {
+      logger.warn(
+        { schemaName: tenant.schema_name, err: error instanceof Error ? error.message : String(error) },
+        '[admin] churn index unavailable for tenant'
+      );
+      return true;
+    }
+  });
+
+  return tenants.filter((_, index) => flags[index]).map((tenant) => tenant.id);
+};
+
 export const listTenants = async (
   publicDb: TenantDb,
   query: ListTenantsQuery
 ): Promise<TenantListResult> => {
+  // Audit F-T4-05 : filtre, tri et pagination en SQL ; métriques détaillées seulement pour la page.
+  const atRiskCsv = (await getCachedTenantChurnIds(() => computeTenantChurnIds(publicDb))).join(',');
+  const atRisk = sql`t.id = ANY(string_to_array(${atRiskCsv}::text, ',')::uuid[])`;
+
+  const conditions: SQL[] = [];
+  if (query.plan) conditions.push(sql`t.plan = ${query.plan}`);
+  if (query.status) conditions.push(sql`t.status = ${query.status}`);
+  if (typeof query.churnRisk === 'boolean') {
+    conditions.push(query.churnRisk ? atRisk : sql`NOT (${atRisk})`);
+  }
+  const where = conditions.length > 0 ? sql`WHERE ${sql.join(conditions, sql` AND `)}` : sql``;
+
+  const mrrByTenant = sql`
+    LEFT JOIN (
+      SELECT tenant_id, SUM(mrr_fcfa)::int AS estimated_mrr_fcfa
+      FROM public.subscriptions
+      WHERE status IN ('active', 'past_due')
+      GROUP BY tenant_id
+    ) s ON s.tenant_id = t.id
+  `;
+
+  // Résumé : toutes les écoles, quels que soient la page et les filtres.
+  const summaryResult = await publicDb.execute<{
+    active_tenants: number;
+    trial_tenants: number;
+    churn_risk_tenants: number;
+    total_mrr: number;
+  }>(sql`
+    SELECT
+      COUNT(*) FILTER (WHERE t.status = 'active')::int AS active_tenants,
+      COUNT(*) FILTER (WHERE t.status = 'trial')::int AS trial_tenants,
+      COUNT(*) FILTER (WHERE ${atRisk})::int AS churn_risk_tenants,
+      COALESCE(SUM(COALESCE(s.estimated_mrr_fcfa, 0)), 0)::bigint AS total_mrr
+    FROM public.tenants t
+    ${mrrByTenant}
+  `);
+  const summaryRow = getRows<{
+    active_tenants: number;
+    trial_tenants: number;
+    churn_risk_tenants: number;
+    total_mrr: number;
+  }>(summaryResult)[0];
+
+  const countResult = await publicDb.execute<{ total: number }>(sql`
+    SELECT COUNT(*)::int AS total FROM public.tenants t ${where}
+  `);
+  const total = parseNumeric(getRows<{ total: number }>(countResult)[0]?.total);
+
+  const page = query.page;
+  const limit = query.limit;
+  const offset = (page - 1) * limit;
+
   const tenantsResult = await publicDb.execute<TenantRow>(sql`
     SELECT
       t.id,
@@ -459,18 +552,15 @@ export const listTenants = async (
         SELECT 1 FROM information_schema.schemata sc WHERE sc.schema_name = t.schema_name
       ) AS schema_exists
     FROM public.tenants t
-    LEFT JOIN (
-      SELECT tenant_id, SUM(mrr_fcfa)::int AS estimated_mrr_fcfa
-      FROM public.subscriptions
-      WHERE status IN ('active', 'past_due')
-      GROUP BY tenant_id
-    ) s ON s.tenant_id = t.id
-    ORDER BY t.created_at DESC
+    ${mrrByTenant}
+    ${where}
+    ORDER BY t.created_at DESC, t.id
+    LIMIT ${limit}::int OFFSET ${offset}::int
   `);
 
   const tenantRows = getRows<TenantRow>(tenantsResult);
 
-  const tenantsWithMetrics = await mapWithConcurrency(
+  const tenants = await mapWithConcurrency(
     tenantRows,
     TENANT_METRICS_CONCURRENCY,
     async (tenant) => {
@@ -502,44 +592,20 @@ export const listTenants = async (
         estimatedMrrFcfa: parseNumeric(tenant.estimated_mrr_fcfa),
         churnRisk:
           !metrics.last_attendance_at ||
-          metrics.last_attendance_at.getTime() < Date.now() - 7 * 24 * 60 * 60 * 1000,
+          metrics.last_attendance_at.getTime() < Date.now() - CHURN_WINDOW_MS,
         metricsUnavailable: loadedMetrics === null,
       } satisfies TenantListItem;
     }
   );
 
-  const summary = {
-    activeTenants: tenantsWithMetrics.filter((tenant) => tenant.status === 'active').length,
-    trialTenants: tenantsWithMetrics.filter((tenant) => tenant.status === 'trial').length,
-    totalMrrFcfa: tenantsWithMetrics.reduce((sum, tenant) => sum + tenant.estimatedMrrFcfa, 0),
-    churnRiskTenants: tenantsWithMetrics.filter((tenant) => tenant.churnRisk).length,
-  };
-
-  const filteredTenants = tenantsWithMetrics.filter((tenant) => {
-    if (query.plan && tenant.plan !== query.plan) {
-      return false;
-    }
-
-    if (query.status && tenant.status !== query.status) {
-      return false;
-    }
-
-    if (typeof query.churnRisk === 'boolean' && tenant.churnRisk !== query.churnRisk) {
-      return false;
-    }
-
-    return true;
-  });
-
-  const page = query.page;
-  const limit = query.limit;
-  const offset = (page - 1) * limit;
-  const total = filteredTenants.length;
-  const tenants = filteredTenants.slice(offset, offset + limit);
-
   return {
     tenants,
-    summary,
+    summary: {
+      activeTenants: parseNumeric(summaryRow?.active_tenants),
+      trialTenants: parseNumeric(summaryRow?.trial_tenants),
+      totalMrrFcfa: parseNumeric(summaryRow?.total_mrr),
+      churnRiskTenants: parseNumeric(summaryRow?.churn_risk_tenants),
+    },
     pagination: {
       page,
       limit,
@@ -2437,7 +2503,6 @@ export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardR
     async (tenant) => {
       try {
         const schema = quoteIdentifier(tenant.schema_name);
-        const escapedSchoolName = tenant.name.replace(/'/g, "''");
         const statsResult = await publicDb.execute<{ sent: number; delivered: number; total: number }>(sql.raw(`
           SELECT
             COUNT(*) FILTER (WHERE nl.status IN ('sent', 'delivered')
@@ -2469,20 +2534,22 @@ export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardR
           used_pct: usedPct,
         });
 
-        const historyResult = await publicDb.execute<SmsHistoryRow>(sql.raw(`
+        // Audit F-T1-09 : identifiant et nom d'école liés en paramètres (plus d'échappement manuel) ;
+        // schéma validé par quoteIdentifier (ci-dessus) puis échappé par drizzle (sql.identifier).
+        const historyResult = await publicDb.execute<SmsHistoryRow>(sql`
           SELECT
             nl.id::text AS id,
-            '${tenant.id}'::text AS tenant_id,
+            ${tenant.id}::text AS tenant_id,
             COALESCE(nl.sent_at, nl.created_at)::text AS date,
-            '${escapedSchoolName}'::text AS school,
+            ${tenant.name}::text AS school,
             nl.type::text AS type,
             nl.recipient_phone,
             nl.status::text AS status,
             nl.message
-          FROM ${schema}.notifications_log nl
+          FROM ${sql.identifier(tenant.schema_name)}.notifications_log nl
           ORDER BY COALESCE(nl.sent_at, nl.created_at) DESC
           LIMIT 20
-        `));
+        `);
         history.push(...getRows<SmsHistoryRow>(historyResult));
       } catch (error) {
         logSwallowed('admin.sms-stats', error);

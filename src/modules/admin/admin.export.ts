@@ -38,8 +38,6 @@ export const toCsvCell = (value: unknown): string => {
 
 const csvLine = (values: readonly unknown[]): string => `${values.map(toCsvCell).join(SEPARATOR)}\r\n`;
 
-const quoteIdent = (identifier: string): string => `"${identifier.replace(/"/g, '""')}"`;
-
 const getRows = <T>(result: unknown): T[] => {
   const rows = (result as { rows?: T[] } | null)?.rows;
   return Array.isArray(rows) ? rows : [];
@@ -51,14 +49,17 @@ async function* tableCsv(
   db: Executor, schemaName: string, table: string, columns: readonly string[], signal: AbortSignal
 ): AsyncGenerator<string> {
   yield `${BOM}${csvLine(columns)}`;
-  const selected = columns.map(quoteIdent).join(', ');
+  const selected = sql.join(columns.map((column) => sql.identifier(column)), sql`, `);
   let lastCtid = '(0,0)';
   for (;;) {
     if (signal.aborted) throw new Error('Export interrompu');
-    const result = await db.execute(sql.raw(
-      `SELECT ctid::text AS "__ctid", ${selected} FROM ${quoteIdent(schemaName)}.${quoteIdent(table)}
-       WHERE ctid > '${lastCtid.replace(/'/g, '')}'::tid ORDER BY ctid LIMIT ${PAGE_SIZE}`
-    ));
+    // Audit F-T1-09 : curseur lié en paramètre (plus d'échappement manuel) ; identifiants
+    // échappés par drizzle (sql.identifier).
+    const result = await db.execute(sql`
+      SELECT ctid::text AS "__ctid", ${selected}
+      FROM ${sql.identifier(schemaName)}.${sql.identifier(table)}
+      WHERE ctid > ${lastCtid}::text::tid ORDER BY ctid LIMIT ${PAGE_SIZE}::int
+    `);
     const rows = getRows<Record<string, unknown>>(result);
     if (rows.length === 0) return;
     yield rows.map((row) => csvLine(columns.map((column) => row[column]))).join('');

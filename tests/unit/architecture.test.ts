@@ -44,8 +44,8 @@ const CONTROLLERS_WITH_SQL_ALLOWED = new Set([
 
 /** `sql.raw` revus (nombre maximal par fichier). */
 const SQL_RAW_ALLOWED: Record<string, number> = {
-  'modules/admin/admin.export.ts': 1, 'modules/admin/admin.infrastructure.service.ts': 9,
-  'modules/admin/admin.service.ts': 8, 'modules/attendance/attendance.geo-auto-approve.ts': 1,
+  'modules/admin/admin.infrastructure.service.ts': 9,
+  'modules/admin/admin.service.ts': 7, 'modules/attendance/attendance.geo-auto-approve.ts': 1,
   'modules/auth/auth.repository.ts': 1, 'modules/schedule/schedule.repository.ts': 1, 'server.ts': 1,
   'shared/database/demo/demo.repository.ts': 4, 'shared/database/real-hours-infrastructure.ts': 1,
   'shared/database/seed.ts': 2, 'shared/database/tenant-init.ts': 2,
