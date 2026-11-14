@@ -41,7 +41,6 @@ import riskController from './modules/risk/risk.controller.js';
 import dashboardActionsController from './modules/dashboard-actions/dashboard-actions.controller.js';
 import reportCardsController from './modules/report-cards/report-cards.controller.js';
 import attendanceController from './modules/attendance/attendance.controller.js';
-import { emitStudentAbsent } from './modules/attendance/attendance.events.js';
 import { runAttendanceMissingQrScanHandler } from './modules/attendance/attendance.worker-handler.js';
 import { runAbsenceMarkingForSchema } from './modules/attendance/attendance.absence-marking.worker.js';
 import {
@@ -135,7 +134,9 @@ const notificationsWorker = createNotificationsWorker(sharedRedis, {
   repository: defaultRepository,
   smsSender: defaultSmsSender,
   emailSender: defaultEmailSender,
-  onDeferredStudentAbsent: (data) => emitStudentAbsent({
+  // Audit F-T2-06 : traitement attendu par le worker (nouvel essai BullMQ en cas d'erreur),
+  // au lieu d'un événement « tire et oublie ».
+  onDeferredStudentAbsent: (data) => notificationsService.handleStudentAbsent({
     tenantId: data.tenantId,
     schemaName: data.schemaName,
     studentId: data.studentId,

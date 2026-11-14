@@ -94,6 +94,14 @@ export type NotificationsRepository = {
       sentAt?: Date;
     }
   ) => Promise<void>;
+  /**
+   * Audit F-T2-06 : un SMS d'absence est déjà en file ou parti pour (élève, cours, jour).
+   * Les statuts « skipped_* » et « failed » ne comptent pas : l'absence peut être renotifiée.
+   */
+  hasActiveStudentAbsenceNotification: (
+    tenantDb: TenantDbLike,
+    params: { studentId: string; scheduleId: string; date: string }
+  ) => Promise<boolean>;
   updateNotificationLogStatus: (
     tenantDb: TenantDbLike,
     params: {
@@ -328,6 +336,22 @@ export const defaultRepository: NotificationsRepository = {
         ${params.metadata ? JSON.stringify(params.metadata) : null}::jsonb
       )
     `);
+  },
+
+  async hasActiveStudentAbsenceNotification(tenantDb, params) {
+    const result = await asExecutor(tenantDb).execute<{ found: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1
+        FROM notifications_log
+        WHERE type = 'student_absent_parent'
+          AND channel = 'sms'
+          AND related_id::text = ${params.scheduleId}::text
+          AND metadata->>'studentId' = ${params.studentId}::text
+          AND metadata->>'date' = ${params.date}::text
+          AND status IN ('queued', 'sent', 'delivered')
+      ) AS found
+    `);
+    return Boolean((result as { rows?: Array<{ found: boolean }> }).rows?.[0]?.found);
   },
 
   async updateNotificationLogStatus(tenantDb, params) {

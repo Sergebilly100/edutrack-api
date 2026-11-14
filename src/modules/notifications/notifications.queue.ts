@@ -141,7 +141,7 @@ export type NotificationsWorkerDeps = {
   smsSender: SmsSender;
   emailSender: EmailSender;
   /** Appelé quand un job deferred-student-absent arrive à maturité */
-  onDeferredStudentAbsent?: (payload: DeferredStudentAbsentJobData) => void;
+  onDeferredStudentAbsent?: (payload: DeferredStudentAbsentJobData) => Promise<void> | void;
 };
 
 const currentBusinessDate = (): string => new Date().toISOString().slice(0, 10);
@@ -479,7 +479,8 @@ export const processNotificationJob = async (
   }
 
   if (data.type === 'deferred-student-absent') {
-    deps.onDeferredStudentAbsent?.(data);
+    // Audit F-T2-06 : attendu, pour qu'une erreur d'envoi soit retentée par BullMQ (attempts: 3).
+    await deps.onDeferredStudentAbsent?.(data);
     return;
   }
 

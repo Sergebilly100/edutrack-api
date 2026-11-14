@@ -577,9 +577,20 @@ export const processBillingPdfJob = async (
   });
 };
 
+/**
+ * Audit F-T3-12 : un PDF demandé par l'utilisateur est retenté (erreur passagère de base, de
+ * stockage ou de mémoire) au lieu d'échouer au premier essai. Un nouvel essai régénère le
+ * fichier ; le client suit le même job (état « en attente » entre deux essais).
+ */
+export const BILLING_PDF_JOB_OPTIONS = {
+  attempts: 3,
+  backoff: { type: 'exponential' as const, delay: 5_000 },
+};
+
 export const createBillingPdfQueue = (connection: Redis): Queue<BillingPdfJobData> =>
   new Queue<BillingPdfJobData>(BILLING_PDF_QUEUE_NAME, {
     connection,
+    defaultJobOptions: BILLING_PDF_JOB_OPTIONS,
   });
 
 export const createBillingPdfWorker = (

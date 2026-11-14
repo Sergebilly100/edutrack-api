@@ -585,11 +585,8 @@ export const defaultEmailSender: EmailSender = async ({ to, subject, text, type 
     logger.warn('[notifications] Email provider is mock in production - set EMAIL_PROVIDER env var');
   }
   if (provider === 'mock' || mockEnabled) {
-    if (type === 'parent_access_credentials') {
-      logger.info({ type }, '[email][mock] parent access message captured');
-    } else {
-      logger.info({ to }, '[email][mock] message captured');
-    }
+    // Audit F-T1-10 : ni adresse du destinataire ni contenu dans les journaux.
+    logger.info({ type }, '[email][mock] message captured');
     return { status: 'sent', providerRef: 'mock-email' };
   }
   if (provider === 'brevo') {
@@ -1627,6 +1624,21 @@ export class NotificationsService {
 
   async handleStudentAbsent(payload: StudentAbsentPayload): Promise<void> {
     await this.deps.withTenantSchema(payload.schemaName, async (tenantDb) => {
+      // Audit F-T2-06 : une re-soumission de l'appel après l'envoi (job différé terminé) ou un
+      // nouvel essai du job ne doit pas renvoyer un SMS pour la même absence (élève, cours, jour).
+      if (
+        await this.deps.repository.hasActiveStudentAbsenceNotification(tenantDb, {
+          studentId: payload.studentId,
+          scheduleId: payload.scheduleId,
+          date: payload.date,
+        })
+      ) {
+        logger.info(
+          { schemaName: payload.schemaName, scheduleId: payload.scheduleId, date: payload.date },
+          '[notifications] student absence already notified, skipped'
+        );
+        return;
+      }
       const subscriptionsRepository = new SubscriptionsRepository(
         tenantDb as NodePgDatabase<Record<string, unknown>>
       );

@@ -654,7 +654,9 @@ describe('parent auth + parent routes integration', () => {
          WHERE tenant_id = $1::uuid`,
         [tenantIdValue]
       );
-      await service.handleStudentAbsent(payload);
+      // Fix-Lot 7 (F-T2-06) : une même absence (élève, cours, jour) n'est notifiée qu'une fois ;
+      // le mode payant est donc vérifié sur une autre absence (jour suivant).
+      await service.handleStudentAbsent({ ...payload, date: '2026-04-28' });
 
       const paidSms = queuedJobs.filter((job) => job.name === 'send-sms');
       expect(paidSms.map((job) => job.data.to)).toEqual([parentPhone]);

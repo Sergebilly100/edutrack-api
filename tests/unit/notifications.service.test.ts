@@ -30,6 +30,8 @@ const makeRepository = () => ({
   getQrAlertContext: vi.fn(),
   getQrInvalidAlertContext: vi.fn(),
   insertNotificationLog: vi.fn(),
+  // Fix-Lot 7 (F-T2-06) : aucune absence déjà notifiée par défaut.
+  hasActiveStudentAbsenceNotification: vi.fn().mockResolvedValue(false),
   updateNotificationLogStatus: vi.fn(),
   markQrAlertSent: vi.fn(),
   getTeacherDailySummaryContext: vi.fn(),
