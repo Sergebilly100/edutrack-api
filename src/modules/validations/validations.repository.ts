@@ -16,6 +16,7 @@ import type {
 
 import { formatDecimalHours } from "../../shared/utils/time.js";
 import { recomputeSalaryRecords } from '../../shared/salary/salary-recompute.js';
+import { isLateSyncSql, isOffScheduleSql } from '../../shared/attendance/review-markers.js';
 
 export type QueryExecutor = NodePgDatabase<Record<string, unknown>>;
 
@@ -178,11 +179,9 @@ export class ValidationsRepository {
           r.name AS room_name,
           (at.geo_status = 'suspicious') AS is_gps_suspicious,
           -- Audit F-T2-01 : pointage reçu plus de 2 h après la fin du cours.
-          (at.synced_at IS NOT NULL
-            AND at.synced_at > ((at.date::timestamp + ts.end_time) AT TIME ZONE 'Africa/Abidjan') + INTERVAL '2 hours'
-          ) AS is_late_sync,
+          ${isLateSyncSql} AS is_late_sync,
           -- Audit F-T2-01 : pointage daté d'un autre jour que celui prévu à l'EDT.
-          (EXTRACT(ISODOW FROM at.date)::int <> s.day_of_week) AS is_off_schedule,
+          ${isOffScheduleSql} AS is_off_schedule,
           (
             COALESCE(
               at.actual_minutes,
@@ -303,11 +302,9 @@ export class ValidationsRepository {
           (at.validated_hours IS NULL) AS lacks_validated_hours,
           (at.geo_status = 'suspicious') AS is_gps_suspicious,
           -- Audit F-T2-01 : pointage reçu plus de 2 h après la fin du cours.
-          (at.synced_at IS NOT NULL
-            AND at.synced_at > ((at.date::timestamp + ts.end_time) AT TIME ZONE 'Africa/Abidjan') + INTERVAL '2 hours'
-          ) AS is_late_sync,
+          ${isLateSyncSql} AS is_late_sync,
           -- Audit F-T2-01 : pointage daté d'un autre jour que celui prévu à l'EDT.
-          (EXTRACT(ISODOW FROM at.date)::int <> s.day_of_week) AS is_off_schedule,
+          ${isOffScheduleSql} AS is_off_schedule,
           (
             COALESCE(
               at.actual_minutes,
@@ -899,7 +896,14 @@ export class ValidationsRepository {
 
   // ── End-scan actions (warn / sanction) ───────────────────────────────────
 
-  async findAttendanceForEndScanAction(attendanceId: string): Promise<{
+  /**
+   * `lock: true` (dans une transaction) verrouille la présence (`FOR UPDATE OF at`)
+   * pour qu'une seconde action concurrente attende, puis relise l'état validé.
+   */
+  async findAttendanceForEndScanAction(
+    attendanceId: string,
+    options: { tx?: QueryExecutor; lock?: boolean } = {}
+  ): Promise<{
     attendance_id: string;
     teacher_id: string;
     teacher_user_id: string;
@@ -912,7 +916,8 @@ export class ValidationsRepository {
     end_scan_action_cancelled_at: string | null;
     validation_status: string;
   } | null> {
-    const result = await this.db.execute<{
+    const db = options.tx ?? this.db;
+    const result = await db.execute<{
       attendance_id: string;
       teacher_id: string;
       teacher_user_id: string;
@@ -947,6 +952,7 @@ export class ValidationsRepository {
       )
       WHERE at.id = ${attendanceId}
       LIMIT 1
+      ${options.lock ? sql`FOR UPDATE OF at` : sql``}
     `);
     return getRows(result)[0] ?? null;
   }
@@ -956,8 +962,8 @@ export class ValidationsRepository {
     action: EndScanAction;
     reason: string;
     actorId: string;
-  }): Promise<void> {
-    await this.db.execute(sql`
+  }, tx?: QueryExecutor): Promise<void> {
+    await (tx ?? this.db).execute(sql`
       UPDATE attendances_teacher
       SET
         end_scan_action = ${params.action}::end_scan_action_type,
@@ -974,8 +980,8 @@ export class ValidationsRepository {
     attendanceId: string;
     reason: string;
     actorId: string;
-  }): Promise<void> {
-    await this.db.execute(sql`
+  }, tx?: QueryExecutor): Promise<void> {
+    await (tx ?? this.db).execute(sql`
       UPDATE attendances_teacher
       SET
         validation_status = 'rejected',
@@ -988,8 +994,8 @@ export class ValidationsRepository {
     `);
   }
 
-  async revertSanctionedAttendance(attendanceId: string): Promise<void> {
-    await this.db.execute(sql`
+  async revertSanctionedAttendance(attendanceId: string, tx?: QueryExecutor): Promise<void> {
+    await (tx ?? this.db).execute(sql`
       UPDATE attendances_teacher
       SET
         validation_status = 'pending',
@@ -1015,8 +1021,8 @@ export class ValidationsRepository {
   async cancelEndScanSanction(params: {
     attendanceId: string;
     reason: string;
-  }): Promise<void> {
-    await this.db.execute(sql`
+  }, tx?: QueryExecutor): Promise<void> {
+    await (tx ?? this.db).execute(sql`
       UPDATE attendances_teacher
       SET
         end_scan_action_cancelled_at = NOW(),
@@ -1122,12 +1128,12 @@ export class ValidationsRepository {
     courseName: string;
     date: string;
     reason: string;
-  }): Promise<void> {
+  }, tx?: QueryExecutor): Promise<void> {
     const isSanction = params.action === 'sanctioned';
     const message = isSanction
       ? `Sanction pour absence de scan de fin - ${params.courseName} du ${params.date}. Motif : ${params.reason}. Présentez-vous à l'administration pour justification.`
       : `Avertissement pour absence de scan de fin - ${params.courseName} du ${params.date}. Motif : ${params.reason}. Rendez-vous à l'administration de l'établissement pour plus d'informations.`;
-    await this.db.execute(sql`
+    await (tx ?? this.db).execute(sql`
       INSERT INTO notifications_log (
         type, channel, recipient_id, recipient_phone, recipient_email, message, status, metadata
       ) VALUES (
@@ -1151,9 +1157,9 @@ export class ValidationsRepository {
     courseName: string;
     date: string;
     cancelReason: string;
-  }): Promise<void> {
+  }, tx?: QueryExecutor): Promise<void> {
     const message = `La sanction pour ${params.courseName} du ${params.date} a été annulée. Motif : ${params.cancelReason}. Votre cours est de nouveau pris en compte. Rendez-vous à l'administration de l'établissement pour plus d'informations.`;
-    await this.db.execute(sql`
+    await (tx ?? this.db).execute(sql`
       INSERT INTO notifications_log (
         type, channel, recipient_id, recipient_phone, recipient_email, message, status, metadata
       ) VALUES (
@@ -1318,11 +1324,9 @@ export class ValidationsRepository {
           t.hourly_rate,
           (at.geo_status = 'suspicious') AS is_gps_suspicious,
           -- Audit F-T2-01 : pointage reçu plus de 2 h après la fin du cours.
-          (at.synced_at IS NOT NULL
-            AND at.synced_at > ((at.date::timestamp + ts.end_time) AT TIME ZONE 'Africa/Abidjan') + INTERVAL '2 hours'
-          ) AS is_late_sync,
+          ${isLateSyncSql} AS is_late_sync,
           -- Audit F-T2-01 : pointage daté d'un autre jour que celui prévu à l'EDT.
-          (EXTRACT(ISODOW FROM at.date)::int <> s.day_of_week) AS is_off_schedule,
+          ${isOffScheduleSql} AS is_off_schedule,
           (
             COALESCE(
               at.actual_minutes,

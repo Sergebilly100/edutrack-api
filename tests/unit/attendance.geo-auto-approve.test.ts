@@ -30,6 +30,9 @@ describe('Geo Auto-Approve', () => {
     expect(queryStr).toContain('validation_status = \'pending\'');
     expect(queryStr).toContain('geo_status = \'suspicious\'');
     expect(queryStr).toContain('INTERVAL ');
+    // Audit F-T3-10 : ancienneté depuis la synchro, pas de synchro tardive ni hors EDT.
+    expect(queryStr).toContain('COALESCE(at.synced_at, at.checked_in_at)');
+    expect(queryStr).toContain('NOT EXISTS');
   });
 
   it('should return 0 if no validations to approve', async () => {

@@ -220,8 +220,14 @@ describe('ValidationsService', () => {
       expect(repository.applyEndScanAction).toHaveBeenCalled();
       expect(repository.setSanctionedAttendanceRejected).not.toHaveBeenCalled();
       expect(repository.insertEndScanActionNotification).toHaveBeenCalledWith(
-        expect.objectContaining({ action: 'warned' })
+        expect.objectContaining({ action: 'warned' }),
+        repository // Fix-Lot 2 : écrit dans la transaction
       );
+      // Fix-Lot 2 (F-T2-05) : la présence est verrouillée dans la transaction.
+      expect(repository.findAttendanceForEndScanAction).toHaveBeenCalledWith('att-uuid-1', {
+        tx: repository,
+        lock: true,
+      });
     });
 
     it('applique une sanction et rejette la présence', async () => {
@@ -297,7 +303,7 @@ describe('ValidationsService', () => {
       );
 
       expect(result).toEqual({ success: true });
-      expect(repository.revertSanctionedAttendance).toHaveBeenCalledWith('att-uuid-1');
+      expect(repository.revertSanctionedAttendance).toHaveBeenCalledWith('att-uuid-1', repository);
       expect(repository.recomputeForAttendanceDate).toHaveBeenCalled();
       expect(repository.insertSanctionCancelledNotification).toHaveBeenCalled();
     });

@@ -306,71 +306,93 @@ export class ValidationsService {
     input: { attendanceId: string; action: EndScanAction; reason: string; validatedHours?: number },
     context: ServiceContext
   ): Promise<{ success: true }> {
-    const record = await this.repository.findAttendanceForEndScanAction(input.attendanceId);
-    if (!record) {
-      throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
-    }
-    if (record.validation_status === 'approved') {
-      throw new ValidationModuleError(
-        'This session is already approved',
-        409,
-        'SESSION_ALREADY_APPROVED'
-      );
-    }
-    if (
-      record.end_scan_action !== null &&
-      record.end_scan_action_cancelled_at === null
-    ) {
-      throw new ValidationModuleError(
-        'An action has already been applied to this session',
-        409,
-        'END_SCAN_ACTION_ALREADY_SET'
-      );
-    }
-
-    if (input.action === 'warned' && input.validatedHours !== undefined) {
-      const ctx = await this.repository.findValidationContext(input.attendanceId);
-      assertValidatedHoursWithinSlot(input.validatedHours, Number(ctx?.schedule_duration_minutes ?? 0) / 60);
-    }
-
-    await this.repository.applyEndScanAction({
-      attendanceId: input.attendanceId,
-      action: input.action,
-      reason: input.reason,
-      actorId: context.userId,
-    });
-
-    if (input.action === 'sanctioned') {
-      await this.repository.setSanctionedAttendanceRejected({
-        attendanceId: input.attendanceId,
-        reason: input.reason,
-        actorId: context.userId,
+    // Audit F-T2-05 : action, rejet/approbation, recalcul de salaire et
+    // notification dans UNE transaction. La présence est verrouillée en
+    // première requête : deux actions simultanées se sérialisent et la seconde
+    // relit l'état validé (END_SCAN_ACTION_ALREADY_SET). Les emit(...) restent
+    // après le commit.
+    const record = await this.repository.transaction(async (tx) => {
+      const locked = await this.repository.findAttendanceForEndScanAction(input.attendanceId, {
+        tx,
+        lock: true,
       });
-      await this.repository.recomputeForAttendanceDate(record.teacher_id, record.date);
-    } else if (input.action === 'warned' && input.validatedHours !== undefined) {
-      // Le directeur tolère le scan manquant ET fixe explicitement les heures
-      // à créditer (ex: cours court probable → créditer la borne supérieure
-      // au lieu des heures pleines du créneau). On approuve l'attendance avec
-      // validated_hours pour que recomputeTeacherSalaryForMonth les utilise.
-      await this.repository.approve(
+      if (!locked) {
+        throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
+      }
+      if (locked.validation_status === 'approved') {
+        throw new ValidationModuleError(
+          'This session is already approved',
+          409,
+          'SESSION_ALREADY_APPROVED'
+        );
+      }
+      if (
+        locked.end_scan_action !== null &&
+        locked.end_scan_action_cancelled_at === null
+      ) {
+        throw new ValidationModuleError(
+          'An action has already been applied to this session',
+          409,
+          'END_SCAN_ACTION_ALREADY_SET'
+        );
+      }
+
+      if (input.action === 'warned' && input.validatedHours !== undefined) {
+        const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
+        assertValidatedHoursWithinSlot(input.validatedHours, Number(ctx?.schedule_duration_minutes ?? 0) / 60);
+      }
+
+      await this.repository.applyEndScanAction(
         {
           attendanceId: input.attendanceId,
-          validatedHours: input.validatedHours,
-          validatedBy: context.userId,
-        }
+          action: input.action,
+          reason: input.reason,
+          actorId: context.userId,
+        },
+        tx
       );
-      await this.repository.recomputeForAttendanceDate(record.teacher_id, record.date);
-    }
 
-    await this.repository.insertEndScanActionNotification({
-      action: input.action,
-      teacherUserId: record.teacher_user_id,
-      teacherPhone: record.teacher_phone,
-      teacherEmail: record.teacher_email,
-      teacherName: record.teacher_name,
-      courseName: record.course_name,
-      date: record.date,
-      reason: input.reason,
+      if (input.action === 'sanctioned') {
+        await this.repository.setSanctionedAttendanceRejected(
+          {
+            attendanceId: input.attendanceId,
+            reason: input.reason,
+            actorId: context.userId,
+          },
+          tx
+        );
+        await this.repository.recomputeForAttendanceDate(locked.teacher_id, locked.date, tx);
+      } else if (input.action === 'warned' && input.validatedHours !== undefined) {
+        // Le directeur tolère le scan manquant ET fixe explicitement les heures
+        // à créditer (ex: cours court probable → créditer la borne supérieure
+        // au lieu des heures pleines du créneau). On approuve l'attendance avec
+        // validated_hours pour que recomputeTeacherSalaryForMonth les utilise.
+        await this.repository.approve(
+          {
+            attendanceId: input.attendanceId,
+            validatedHours: input.validatedHours,
+            validatedBy: context.userId,
+          },
+          tx
+        );
+        await this.repository.recomputeForAttendanceDate(locked.teacher_id, locked.date, tx);
+      }
+
+      await this.repository.insertEndScanActionNotification(
+        {
+          action: input.action,
+          teacherUserId: locked.teacher_user_id,
+          teacherPhone: locked.teacher_phone,
+          teacherEmail: locked.teacher_email,
+          teacherName: locked.teacher_name,
+          courseName: locked.course_name,
+          date: locked.date,
+          reason: input.reason,
+        },
+        tx
+      );
+
+      return locked;
     });
 
     emit('teacher.end_scan_action', {
@@ -395,33 +417,45 @@ export class ValidationsService {
     input: { attendanceId: string; reason: string },
     context?: ServiceContext
   ): Promise<{ success: true }> {
-    const record = await this.repository.findAttendanceForEndScanAction(input.attendanceId);
-    if (!record) {
-      throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
-    }
-    if (record.end_scan_action !== 'sanctioned' || record.end_scan_action_cancelled_at !== null) {
-      throw new ValidationModuleError(
-        'No active sanction to cancel for this session',
-        409,
-        'NO_ACTIVE_SANCTION'
+    // Audit F-T2-05 : annulation, retour en attente, recalcul de salaire et
+    // notification dans UNE transaction, présence verrouillée en première requête.
+    const record = await this.repository.transaction(async (tx) => {
+      const locked = await this.repository.findAttendanceForEndScanAction(input.attendanceId, {
+        tx,
+        lock: true,
+      });
+      if (!locked) {
+        throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
+      }
+      if (locked.end_scan_action !== 'sanctioned' || locked.end_scan_action_cancelled_at !== null) {
+        throw new ValidationModuleError(
+          'No active sanction to cancel for this session',
+          409,
+          'NO_ACTIVE_SANCTION'
+        );
+      }
+
+      await this.repository.cancelEndScanSanction(
+        { attendanceId: input.attendanceId, reason: input.reason },
+        tx
       );
-    }
+      await this.repository.revertSanctionedAttendance(input.attendanceId, tx);
+      await this.repository.recomputeForAttendanceDate(locked.teacher_id, locked.date, tx);
 
-    await this.repository.cancelEndScanSanction({
-      attendanceId: input.attendanceId,
-      reason: input.reason,
-    });
-    await this.repository.revertSanctionedAttendance(input.attendanceId);
-    await this.repository.recomputeForAttendanceDate(record.teacher_id, record.date);
+      await this.repository.insertSanctionCancelledNotification(
+        {
+          teacherUserId: locked.teacher_user_id,
+          teacherPhone: locked.teacher_phone,
+          teacherEmail: locked.teacher_email,
+          teacherName: locked.teacher_name,
+          courseName: locked.course_name,
+          date: locked.date,
+          cancelReason: input.reason,
+        },
+        tx
+      );
 
-    await this.repository.insertSanctionCancelledNotification({
-      teacherUserId: record.teacher_user_id,
-      teacherPhone: record.teacher_phone,
-      teacherEmail: record.teacher_email,
-      teacherName: record.teacher_name,
-      courseName: record.course_name,
-      date: record.date,
-      cancelReason: input.reason,
+      return locked;
     });
 
     emit('teacher.sanction_cancelled', {
