@@ -142,6 +142,12 @@ export class DemoRepository {
     `);
   }
 
+  /** Rejeu historique : une seule année active à la fois (index unique), on désactive avant d'activer. */
+  async switchActiveSchoolYear(fromYearId: string, toYearId: string): Promise<void> {
+    await this.db.execute(sql`UPDATE school_years SET status = 'draft' WHERE id = ${fromYearId}::uuid AND status = 'active'`);
+    await this.db.execute(sql`UPDATE school_years SET status = 'active' WHERE id = ${toYearId}::uuid`);
+  }
+
   async closeSchoolYear(yearId: string): Promise<void> {
     await this.db.execute(sql`UPDATE school_years SET status = 'closed' WHERE id = ${yearId}::uuid`);
   }

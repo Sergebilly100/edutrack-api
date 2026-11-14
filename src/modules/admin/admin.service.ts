@@ -3472,6 +3472,13 @@ export const getSchoolSmsFeatureStats = async (
   };
 };
 
+/**
+ * Écoles traitées en parallèle par les statistiques globales. Chaque école tient une connexion d'école
+ * et en demande une seconde (requêtes publiques) : au-delà de la moitié du pool, toutes attendent leur
+ * seconde connexion en tenant la première (interblocage → expirations). Borné à (pool - 1) / 2, au plus 4.
+ */
+const GLOBAL_STATS_CONCURRENCY = Math.max(1, Math.min(4, Math.floor((Number(process.env.PG_POOL_MAX ?? 10) - 1) / 2)));
+
 export const getSmsFeatureGlobalStats = async (
   publicDb: TenantDb,
   month?: string
@@ -3511,8 +3518,10 @@ export const getSmsFeatureGlobalStats = async (
   const syYear = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
   const syStartMonth = `${syYear}-09`;
 
-  const resolved = await Promise.all(
-    schools.map(async (school) => {
+  // Audit T12 (F-T12-11) : une requête par école, toutes en parallèle, saturait le pool PostgreSQL
+  // (« timeout exceeded when trying to connect ») et les écoles en échec disparaissaient de la liste.
+  // Traitement par lots de taille bornée.
+  const computeSchool = async (school: (typeof schools)[number]) => {
       const commissionPct = parseNumeric(school.commission_pct);
       try {
         const metrics = await withTenantSchema(school.schema_name, async (tenantDb) => {
@@ -3575,11 +3584,14 @@ export const getSmsFeatureGlobalStats = async (
           last_payment_at: lastPaymentAt,
         };
       } catch (error) {
-        logSwallowed('admin.commission-metrics', error);
+        logSwallowed('admin.commission-metrics', error, { tenantId: school.tenant_id });
         return null;
       }
-    })
-  );
+  };
+  const resolved: Array<Awaited<ReturnType<typeof computeSchool>>> = [];
+  for (let index = 0; index < schools.length; index += GLOBAL_STATS_CONCURRENCY) {
+    resolved.push(...await Promise.all(schools.slice(index, index + GLOBAL_STATS_CONCURRENCY).map(computeSchool)));
+  }
 
   return resolved
     .filter((item): item is NonNullable<typeof item> => item !== null)

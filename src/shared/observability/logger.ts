@@ -30,7 +30,9 @@ const scrubError = (value: SerializedError, depth = 0): SerializedError => {
 export const safeErrorSerializer = (error: unknown): unknown => {
   if (typeof error === 'string') return redactSqlParams(error);
   if (!error || typeof error !== 'object') return error;
-  const serialized = error instanceof Error ? pino.stdSerializers.err(error) : error;
+  // Audit T12 : errWithCause garde la cause (erreur PostgreSQL sous une DrizzleQueryError) ; les
+  // paramètres SQL de la cause sont masqués par scrubError comme ceux de l'erreur principale.
+  const serialized = error instanceof Error ? pino.stdSerializers.errWithCause(error) : error;
   return scrubError(serialized as SerializedError);
 };
 

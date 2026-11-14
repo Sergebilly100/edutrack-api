@@ -758,6 +758,13 @@ export class FinanceRepository {
   }
 
   /** Verrou transactionnel (relâché au COMMIT/ROLLBACK) sur les encaissements d'un élève pour une année. */
+  async getSchoolYearStatus(schoolYearId: string): Promise<string | null> {
+    const result = await this.db.execute<{ status: string }>(sql`
+      SELECT status::text AS status FROM school_years WHERE id = ${schoolYearId}::uuid
+    `);
+    return rows<{ status: string }>(result)[0]?.status ?? null;
+  }
+
   async lockStudentYearPayments(studentId: string, schoolYearId: string): Promise<void> {
     await this.db.execute(sql`
       SELECT pg_advisory_xact_lock(hashtextextended(${`payments:${studentId}:${schoolYearId}`}, 0))

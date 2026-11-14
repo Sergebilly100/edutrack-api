@@ -597,7 +597,7 @@ export default async function financeController(
       const { studentId } = studentFinancialParamsSchema.parse(request.params);
       const { school_year_id: schoolYearId } = schoolYearQuerySchema.parse(request.query);
       return reply.send({ financialStatus: await withService(request, (service) =>
-        service.getFinancialStatus(studentId, schoolYearId)) });
+        service.getFinancialStatusForYear(studentId, schoolYearId)) });
     } catch (error) { return handleError(request, reply, error); }
   });
 

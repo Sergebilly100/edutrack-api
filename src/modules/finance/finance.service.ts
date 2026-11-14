@@ -279,6 +279,16 @@ export class FinanceService {
     return this.financialStatusWith(studentId, schoolYearId, asOfDate, true);
   }
 
+  /**
+   * Situation lue par la caisse : une année clôturée reste consultable et encaissable (dette antérieure
+   * qui bloque une réinscription, audit F-T12-13) ; une année brouillon reste fermée.
+   */
+  async getFinancialStatusForYear(studentId: string, schoolYearId: string, asOfDate = todayIso()) {
+    return (await this.repository.getSchoolYearStatus(schoolYearId)) === 'closed'
+      ? this.getHistoricalFinancialStatus(studentId, schoolYearId, asOfDate)
+      : this.getFinancialStatus(studentId, schoolYearId, asOfDate);
+  }
+
   async listReEnrollmentBalances(schoolYearId: string): Promise<Map<string, number | null>> {
     const contexts = await this.repository.listReEnrollmentBalanceContexts(schoolYearId);
     return new Map(contexts.map((context) => {
@@ -345,10 +355,9 @@ export class FinanceService {
       // saisies simultanées (double clic, deux postes) ne peuvent pas lire le
       // même reste dû. Le verrou est libéré à la fin de la transaction.
       await repository.lockStudentYearPayments(input.studentId, input.schoolYearId);
-      await service.getAmountDue(input.studentId, input.schoolYearId);
       // Un encaissement doit correspondre à ce qui est attendu : jamais au-delà
       // du reste dû (audit F-T2-04).
-      const { remainingDue } = await service.getFinancialStatus(input.studentId, input.schoolYearId);
+      const { remainingDue } = await service.getFinancialStatusForYear(input.studentId, input.schoolYearId);
       const amount = Math.round(input.amount * 100) / 100;
       if (remainingDue <= 0) {
         throw new FinanceModuleError(
@@ -370,7 +379,7 @@ export class FinanceService {
         confirmedByUserId: input.actorUserId,
         receiptNumber: await repository.nextReceiptNumber(),
       });
-      const financialStatus = await service.getFinancialStatus(input.studentId, input.schoolYearId);
+      const financialStatus = await service.getFinancialStatusForYear(input.studentId, input.schoolYearId);
       if (financialStatus.remainingDue === 0) {
         await repository.unblockReEnrollmentsAfterSettlement(input.studentId, input.schoolYearId);
       }

@@ -174,8 +174,8 @@ async function seedAcademicHistory(repo: DemoRepository, classes: DemoClass[], t
   }
 }
 
-async function seedArchivedSchoolRecords(repo: DemoRepository, currentClasses: DemoClass[], teachers: DemoTeacher[],
-  directorId: string, calendar: DemoCalendar) {
+async function seedArchivedSchoolRecords(repo: DemoRepository, currentYearId: string, currentClasses: DemoClass[],
+  teachers: DemoTeacher[], directorId: string, calendar: DemoCalendar) {
   const archiveStart = shiftDate(calendar.start, -280);
   const archiveEnd = shiftDate(calendar.start, -1);
   const archiveStartYear = Number(archiveStart.slice(0, 4));
@@ -221,6 +221,9 @@ async function seedArchivedSchoolRecords(repo: DemoRepository, currentClasses: D
   const academic = buildAcademicGradingService(repo.db);
   const conduct = buildConductService(repo.db);
   const cards = buildReportCardsService(repo.db);
+  // La saisie n'est ouverte que sur l'année active (13/10) : l'archive le devient le temps du rejeu,
+  // puis elle est clôturée et l'année courante réactivée.
+  await repo.switchActiveSchoolYear(currentYearId, archiveYearId);
   for (const [periodIndex, periodId] of archivePeriodIds.entries()) {
     for (const [classIndex, klass] of archiveClasses.entries()) {
       for (const [subjectIndex, subjectId] of klass.subjectIds.entries()) {
@@ -270,6 +273,7 @@ async function seedArchivedSchoolRecords(repo: DemoRepository, currentClasses: D
   }
   await repo.archiveClasses(archiveClasses.map((klass) => klass.id));
   await repo.closeSchoolYear(archiveYearId);
+  await repo.switchActiveSchoolYear(archiveYearId, currentYearId);
 }
 
 async function seedAttendance(repo: DemoRepository, classes: DemoClass[], teachers: DemoTeacher[],
@@ -358,7 +362,7 @@ export async function seedDemo(repo: DemoRepository, directorId: string, passwor
     await seedFamilies(repo, klass, index, yearId, directorId, passwordHash, calendar);
     classes.push(klass);
   }
-  await seedArchivedSchoolRecords(repo, classes, teachers, directorId, calendar);
+  await seedArchivedSchoolRecords(repo, yearId, classes, teachers, directorId, calendar);
   const slotIds: string[] = [];
   for (const [index, start] of slotStarts.entries()) slotIds.push(await repo.insert('time_slots', {
     label: `${start} - ${slotEnds[index]}`, start_time: start, end_time: slotEnds[index]!, sort_order: index,

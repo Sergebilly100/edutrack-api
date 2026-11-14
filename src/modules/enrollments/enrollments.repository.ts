@@ -174,7 +174,9 @@ export class EnrollmentsRepository {
             SELECT 1 FROM school_years target_year
             WHERE target_year.id = ${input.schoolYearId ?? null}::uuid
               AND target_year.status IN ('active', 'closed')
-              AND split_part(source.school_year_label, '-', 1)::integer < split_part(target_year.label, '-', 1)::integer
+              -- Audit T12 (F-T12-10) : les libellés réels sont « 09/2026 - 06/2027 » ; split_part(…, '-', 1)::integer
+              -- échouait (« 09/2026 ») → 500. Année cible lue sur sa date de début, année source extraite du libellé.
+              AND substring(source.school_year_label from '[0-9]{4}')::integer < EXTRACT(YEAR FROM target_year.start_date)::integer
           ))
           AND (${search}::text IS NULL OR (
             s.first_name ILIKE ${search}
@@ -284,7 +286,7 @@ export class EnrollmentsRepository {
         INNER JOIN school_years target_year ON target_year.id = ${targetSchoolYearId}::uuid
         WHERE source.student_id = ${studentId}::uuid
           AND source.school_year_label = ${schoolYearLabel}
-          AND split_part(source.school_year_label, '-', 1)::integer < split_part(target_year.label, '-', 1)::integer
+          AND substring(source.school_year_label from '[0-9]{4}')::integer < EXTRACT(YEAR FROM target_year.start_date)::integer
       ) AS found
     `);
     return rows<{ found: boolean }>(result)[0]?.found === true;
