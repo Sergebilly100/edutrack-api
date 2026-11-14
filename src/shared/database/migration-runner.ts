@@ -50,6 +50,39 @@ export const loadMigrationFiles = async (folder = MIGRATIONS_FOLDER): Promise<Mi
   }));
 };
 
+/**
+ * Fix-Lot 1 (audit F-T0-01) : six migrations historiques bouclent sur tous les schémas. Jouées
+ * telles quelles à la création d'une école, elles réécrivaient la table `users` de toutes les
+ * écoles et échouaient dès qu'une école était atypique. Elles sont restreintes au schéma en
+ * cours ; le fichier et son empreinte restent inchangés. Toute autre boucle globale fait
+ * échouer la migration au lieu de toucher les autres écoles (même règle que la démo).
+ */
+const HISTORICAL_GLOBAL_LOOPS = new Set([
+  '0010_staff_role_migration.sql',
+  '0011_refresh_token_hash_backfill.sql',
+  '0012_refresh_tokens_infrastructure.sql',
+  '0013_users_profile_columns_infrastructure.sql',
+  '0032_subscription_reversals.sql',
+  '0047_push_subscriptions.sql',
+]);
+const GLOBAL_SCHEMA_LOOP = /nspname LIKE 'school_%'|NOT IN \('pg_catalog', 'information_schema'\)/;
+
+export const scopeHistoricalGlobalLoops = (filename: string, content: string, schemaName: string): string => {
+  if (!HISTORICAL_GLOBAL_LOOPS.has(filename)) {
+    if (GLOBAL_SCHEMA_LOOP.test(content)) throw new Error(`GLOBAL_LOOP_NOT_SCOPED: ${filename}`);
+    return content;
+  }
+  quoteIdent(schemaName); // nom validé avant d'être inséré dans le SQL
+  const scoped = content
+    .replace("n.nspname NOT IN ('pg_catalog', 'information_schema')", `n.nspname = '${schemaName}'`)
+    .replace("table_schema NOT IN ('pg_catalog', 'information_schema')", `table_schema = '${schemaName}'`)
+    .replace("nspname LIKE 'school_%'", `nspname = '${schemaName}'`);
+  if (GLOBAL_SCHEMA_LOOP.test(scoped) || !scoped.includes(`= '${schemaName}'`)) {
+    throw new Error(`GLOBAL_LOOP_NOT_SCOPED: ${filename}`);
+  }
+  return scoped;
+};
+
 const toSchemaStatements = (content: string, schemaName: string): string[] =>
   content
     .replace(/CREATE SCHEMA "tenant";/g, `CREATE SCHEMA IF NOT EXISTS "${schemaName}";`)
@@ -180,7 +213,8 @@ export const applyTenantMigrations = async (
         continue;
       }
       if (await shouldRunMigration(client, schemaName, file.name)) {
-        for (const statement of toSchemaStatements(file.sql, schemaName)) await runReplayableStatement(client, statement);
+        const scopedSql = scopeHistoricalGlobalLoops(file.name, file.sql, schemaName);
+        for (const statement of toSchemaStatements(scopedSql, schemaName)) await runReplayableStatement(client, statement);
       }
       await client.query(
         `INSERT INTO ${trackingTable(schemaName)} (name, checksum) VALUES ($1, $2)

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import manifest from './migrations.manifest.json' with { type: 'json' };
+import { scopeHistoricalGlobalLoops } from '../migration-runner.js';
 
 const migrationsFolder = new URL('../migrations/', import.meta.url);
 const reviewed: Record<string, string> = manifest;
@@ -18,11 +19,8 @@ export function scopeDemoMigration(filename: string, content: string, schema: st
   let source = content;
   const globalLoop = /^(0010_|0012_|0013_|0032_|0047_)/.test(filename);
   if (globalLoop) {
-    source = source.replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;', '')
-      .replace("n.nspname NOT IN ('pg_catalog', 'information_schema')", `n.nspname = '${schema}'`)
-      .replace("table_schema NOT IN ('pg_catalog', 'information_schema')", `table_schema = '${schema}'`)
-      .replace("nspname LIKE 'school_%'", `nspname = '${schema}'`);
-    if (!source.includes(`= '${schema}'`)) throw new Error(`DEMO_UNSCOPED_LOOP: ${filename}`);
+    // Même restriction que pour toute nouvelle école (Fix-Lot 1, F-T0-01).
+    source = scopeHistoricalGlobalLoops(filename, source.replace('CREATE EXTENSION IF NOT EXISTS pgcrypto;', ''), schema);
   }
   // This historical file interleaves public DDL and tenant DDL without breakpoints.
   if (filename === '0027_attendance_validations.sql') {

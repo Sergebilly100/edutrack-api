@@ -27,7 +27,7 @@ post-deploy : smoke (lecture seule)
 |---|---|---|
 | API typecheck + lint | vert | < 1 min |
 | API unitaires | 1 374 / 1 374 | ≈ 30 s |
-| API intégration | 633 / 638 (3 rouges en attente d'arbitrage métier Q-T12-4, Q-T12-5) | ≈ 8 min |
+| API intégration | 636 / 641 (3 rouges en attente d'arbitrage métier Q-T12-4, Q-T12-5) | ≈ 8 min |
 | Web typecheck + lint + build | vert | ≈ 1 min |
 | Web unitaires | 1 383 / 1 383 | ≈ 1 min |
 | E2E critiques (navigateur, vraie API) | 33 / 33 | ≈ 3 min |
