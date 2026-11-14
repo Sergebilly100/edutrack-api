@@ -24,6 +24,7 @@ import { assertRequiredSecrets } from './shared/utils/required-secrets.js';
 import { createRequestPathRedis } from './shared/cache/request-redis.js';
 import { rateLimitPluginOptions } from './shared/utils/rate-limit.js';
 import { resolveTrustProxy } from './shared/utils/trust-proxy.js';
+import { registerCompression } from './shared/http/compression.js';
 import { initSentry, captureException, isSentryEnabled } from './shared/observability/sentry.js';
 import { registerSwagger } from './shared/observability/swagger.js';
 import { initWebPush } from './shared/push/web-push.js';
@@ -335,6 +336,8 @@ app.register(
   rateLimitPluginOptions({ redis: rateLimitRedis, nameSpace: 'ivoiredu-rate-limit-' })
 );
 app.register(etag);
+// Audit F-T4-06 : compression des réponses (après etag : ETag calculé sur le contenu en clair).
+void registerCompression(app);
 app.register(multipart, {
   limits: {
     fileSize: 10 * 1024 * 1024,

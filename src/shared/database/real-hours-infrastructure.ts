@@ -344,11 +344,8 @@ export const ensureTenantRealHoursInfrastructure = async (
         ON attendances_teacher (teacher_id, created_at)
     `);
 
-    await db.execute(sql`
-      CREATE INDEX IF NOT EXISTS idx_attendances_validation_status
-        ON attendances_teacher (validation_status)
-        WHERE validation_status = 'pending'
-    `);
+    // Audit F-T4-07 : plus d'index (validation_status) WHERE pending ici, doublon strict de
+    // idx_att_teacher_validation_pending (migration 0039) ; supprimé par la migration 0107.
 
     await db.execute(sql`
       CREATE INDEX IF NOT EXISTS idx_attendances_geo_status
