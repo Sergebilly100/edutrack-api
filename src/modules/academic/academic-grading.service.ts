@@ -643,6 +643,17 @@ export class AcademicGradingService {
       throw new AcademicGradingError('Student is not enrolled in the evaluation class', 400, 'STUDENT_CLASS_MISMATCH');
     }
 
+    if (input.score !== null) {
+      // Audit F-T7-32 : toutes les notes d'une évaluation sur le même barème.
+      const scale = await this.repository.lockEvaluationScale(evaluationId, input.studentId, input.maxScore);
+      if (!scale.ok) {
+        throw new AcademicGradingError(
+          `Cette évaluation est notée sur ${scale.maxScore} : toutes ses notes doivent être sur ${scale.maxScore}.`,
+          400,
+          'GRADE_MAX_SCORE_MISMATCH'
+        );
+      }
+    }
     const oldValue = await this.repository.findGrade(evaluationId, input.studentId);
     const grade = await this.repository.upsertGrade(evaluationId, input);
     const claimId = await this.repository.activeCorrectionClaimId(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId);

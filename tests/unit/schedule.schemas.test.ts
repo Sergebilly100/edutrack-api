@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   periodPayloadSchema,
   periodUpdatePayloadSchema,
-  roomUpdatePayloadSchema,
   schedulePayloadSchema,
 } from '../../src/modules/schedule/schedule.schemas.js';
 
@@ -37,16 +36,6 @@ describe('schedule.schemas', () => {
   it('periodUpdatePayloadSchema accepte { is_active: true }', () => {
     const parsed = periodUpdatePayloadSchema.safeParse({ is_active: true });
     expect(parsed.success).toBe(true);
-  });
-
-  it('roomUpdatePayloadSchema rejette {}', () => {
-    const parsed = roomUpdatePayloadSchema.safeParse({});
-    expect(parsed.success).toBe(false);
-    if (parsed.success) {
-      return;
-    }
-
-    expect(parsed.error.issues[0]?.message).toContain('At least one field must be provided');
   });
 
   it('schedulePayloadSchema rejette day_of_week=7', () => {

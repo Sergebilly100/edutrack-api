@@ -1,15 +1,12 @@
-import { randomBytes } from 'node:crypto';
 import { weeklyPeriodSchema } from '../../shared/utils/schedule-period.js';
 
 import {
-  createRoom,
   listClassesCatalog,
   listRooms,
   listSchedulesForPeriod,
   listTeachersCatalog,
   listTimeSlotsCatalog,
   type Room,
-  type RoomInsertInput,
   type ClassCatalogItem,
   createSchedulePeriod,
   updateSchedulePeriod,
@@ -27,7 +24,6 @@ import {
   type TeacherCatalogItem,
   type TimeSlotCatalogItem,
   findOrCreateTimeSlot,
-  hasTeacherSubjectAssignment,
   findAssignedScheduleSubject,
   findActiveScheduleSchoolYear,
   findScheduleSubjectScope,
@@ -354,14 +350,6 @@ export const createPeriodFromInput = async (
   return createSchedulePeriod(db, input);
 };
 
-export const createRoomWithQrToken = async (
-  db: QueryExecutor,
-  input: Omit<RoomInsertInput, 'qrToken'>
-): Promise<Room> => {
-  const qrToken = randomBytes(32).toString('hex');
-  return createRoom(db, { ...input, qrToken });
-};
-
 /**
  * Résout l'id du time_slot avec création automatique si nécessaire.
  *
@@ -393,18 +381,6 @@ export const resolveTimeSlotId = async (
   });
 
   return timeSlot.id;
-};
-
-export const assertTeacherCanBeScheduled = async (
-  db: QueryExecutor,
-  input: { teacherId: string; classId: string; subject: string }
-): Promise<void> => {
-  if (await isTeacherBlocked(db, input.teacherId)) {
-    throw new Error('Teacher is blocked and cannot be scheduled');
-  }
-  if (!(await hasTeacherSubjectAssignment(db, input))) {
-    throw new Error('Teacher must be assigned to this subject and class before scheduling');
-  }
 };
 
 export const resolveScheduleSubject = async (

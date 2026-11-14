@@ -1446,7 +1446,3 @@ export class ValidationsRepository {
     };
   }
 } // end class ValidationsRepository
-
-export const buildValidationsRepository = (
-  db: ConstructorParameters<typeof ValidationsRepository>[0]
-): ValidationsRepository => new ValidationsRepository(db);

@@ -38,13 +38,6 @@ export const DIRECTOR_ONLY_ACTION_TYPES: readonly string[] = [
   'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
 ];
 
-export const EMPTY_SOURCES: Pick<MigratedSources, 'weeklyAbsenceCount' | 'salaryPendingCount' | 'pendingValidations' | 'commissionOverdueCount'> = {
-  weeklyAbsenceCount: 0,
-  salaryPendingCount: 0,
-  pendingValidations: 0,
-  commissionOverdueCount: 0,
-};
-
 type ConfigRule = { type: string; missing: (config: ConfigSources) => boolean; priority: ActionItemPriority; message: (config: ConfigSources) => string };
 
 // Le message est affiché tel quel à l'utilisateur : français courant, sans terme technique.

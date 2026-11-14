@@ -13,37 +13,20 @@ import {
   releaseTenantDb,
 } from '../../shared/middleware/tenant.middleware.js';
 import {
-  addScheduleException,
-  closeScheduleAtDate,
-  createSchedule,
-  deleteScheduleById,
   ensureScheduleTemporalColumns,
-  findScheduleConflicts,
-  findScheduleEndDate,
-  lockScheduleWrites,
   findScheduleDisplaySchoolYear,
-  findSchedulePeriodById,
-  hasAnyAttendanceForSchedule,
-  hasScheduleOccurrenceBeforeDate,
-  findTimeSlotById,
   findTeacherIdByUserId,
   listActiveSchedulePeriods,
   listSchedulePeriods,
-  updateSchedule,
 
 } from './schedule.repository.js';
 import {
-  computeOneShotEndDate,
-  resolveScheduleSubject,
   createPeriodFromInput,
   updatePeriodFromInput,
   duplicatePeriod,
   getActiveSchedulesForDate,
   getWeeklySchedulesForDate,
-  hasFutureOccurrenceInPeriod,
-  resolveTimeSlotId,
   repairHistoricalScheduleSubject,
-  assertScheduleWithinActiveYear,
   ScheduleSchoolYearError,
 } from './schedule.service.js';
 import {
@@ -52,6 +35,12 @@ import {
   periodUpdatePayloadSchema,
   schedulePayloadSchema,
 } from './schedule.schemas.js';
+import {
+  createScheduleEntry,
+  deleteScheduleEntry,
+  getTodayIso,
+  updateScheduleEntry,
+} from './schedule-write.service.js';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -264,69 +253,7 @@ const resolveDateParam = (query: unknown): Date => {
   return new Date();
 };
 
-const getTodayIso = (): string => new Date().toISOString().slice(0, 10);
-
-const isIsoDateBefore = (leftIsoDate: string, rightIsoDate: string): boolean =>
-  leftIsoDate < rightIsoDate;
-
-// Defense-in-depth : un créneau doit tomber dans la plage de validité de sa
-// période. Sans cette garde, un cours créé hors période n'apparaît jamais dans
-// la grille (qui ne lit que la période couvrant la semaine) → cours "fantôme".
-// La validation existe côté UI mais ne doit pas être la seule (appels API directs).
-const assertEffectiveDateWithinPeriod = async (
-  db: NonNullable<FastifyRequest['db']>,
-  params: { schedulePeriodId: string; effectiveFrom: string }
-): Promise<void> => {
-  const period = await findSchedulePeriodById(db, params.schedulePeriodId);
-  if (!period) {
-    throw new Error('Schedule period not found');
-  }
-  if (
-    isIsoDateBefore(params.effectiveFrom, period.valid_from) ||
-    isIsoDateBefore(period.valid_to, params.effectiveFrom)
-  ) {
-    throw new Error('Schedule date is outside the selected period');
-  }
-};
-
-const assertScheduleTargetsFutureDateTime = async (
-  db: NonNullable<FastifyRequest['db']>,
-  input: {
-    schedulePeriodId: string;
-    dayOfWeek: number;
-    startTime: string;
-  }
-): Promise<void> => {
-  const period = await findSchedulePeriodById(db, input.schedulePeriodId);
-  if (!period) {
-    throw new Error('Schedule period not found');
-  }
-
-  const hasFuture = hasFutureOccurrenceInPeriod({
-    validFrom: period.valid_from,
-    validTo: period.valid_to,
-    dayOfWeek: input.dayOfWeek,
-    startTime: input.startTime,
-  });
-
-  if (!hasFuture) {
-    throw new Error('Schedule must target a future date/time');
-  }
-};
-
 // ─── Controller ────────────────────────────────────────────────────────────────
-
-const assertNoScheduleConflict = (conflicts: Awaited<ReturnType<typeof findScheduleConflicts>>): void => {
-  if (conflicts.teacherConflict) {
-    throw new Error('Teacher already has a course at the same time');
-  }
-  if (conflicts.roomConflict) {
-    throw new Error('Room already has a course at the same time');
-  }
-  if (conflicts.classConflict) {
-    throw new Error('Class already has a course at the same time');
-  }
-};
 
 export default async function scheduleController(app: FastifyInstance): Promise<void> {
   app.addHook('onResponse', async (request) => {
@@ -522,86 +449,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
     async (request, reply) => {
       try {
         const body = schedulePayloadSchema.parse(request.body);
-        const db = ensureTenantDb(request);
-        await ensureScheduleTemporalColumns(db);
-        const canonicalSubject = (await resolveScheduleSubject(db, {
-          teacherId: body.teacher_id, classId: body.class_id, subjectId: body.subject_id,
-        })).name;
-        const today = getTodayIso();
-        const effectiveFrom = body.effective_from ?? today;
-        await assertScheduleWithinActiveYear(db, effectiveFrom, body.schedule_period_id, {
-          dayOfWeek: body.day_of_week, oneShot: body.recurrence === 'one_shot',
-        });
-
-        if (isIsoDateBefore(effectiveFrom, today)) {
-          throw new Error('Cannot apply schedule changes to a past date');
-        }
-
-        // On ne valide la couverture que si l'utilisateur a fourni une date
-        // explicite (cas one_shot / date précise). Sans date fournie,
-        // effective_from défaute à aujourd'hui avec la sémantique « à partir de
-        // maintenant » et l'effet réel est déjà borné à la période côté repo -
-        // bloquer ici casserait la modification d'un créneau d'une période future.
-        if (body.effective_from) {
-          await assertEffectiveDateWithinPeriod(db, {
-            schedulePeriodId: body.schedule_period_id,
-            effectiveFrom: body.effective_from,
-          });
-        }
-
-        const timeSlotId = await resolveTimeSlotId(db, {
-          timeSlotId: body.time_slot_id,
-          startTime: body.start_time,
-          endTime: body.end_time,
-        });
-        const resolvedStartTime = body.start_time ?? (await findTimeSlotById(db, timeSlotId))?.startTime;
-        if (!resolvedStartTime) {
-          throw new Error('Time slot not found');
-        }
-
-        await assertScheduleTargetsFutureDateTime(db, {
-          schedulePeriodId: body.schedule_period_id,
-          dayOfWeek: body.day_of_week,
-          startTime: resolvedStartTime,
-        });
-
-        const endDate = body.recurrence === 'one_shot'
-          ? computeOneShotEndDate(effectiveFrom)
-          : null;
-
-        // Audit F-T7-04/F-T7-06 : contrôle de conflit sur toute la durée du
-        // cours, puis création, dans une même transaction verrouillée.
-        const created = await db.transaction(async (tx) => {
-          await lockScheduleWrites(tx);
-          assertNoScheduleConflict(await findScheduleConflicts(tx, {
-            schedulePeriodId: body.schedule_period_id,
-            teacherId: body.teacher_id,
-            classId: body.class_id,
-            roomId: body.room_id,
-            timeSlotId,
-            dayOfWeek: body.day_of_week,
-            subject: canonicalSubject,
-            subjectId: body.subject_id,
-            startDate: effectiveFrom,
-            endDate,
-            isActive: body.is_active,
-            referenceDate: effectiveFrom,
-          }));
-          return createSchedule(tx, {
-            schedulePeriodId: body.schedule_period_id,
-            teacherId: body.teacher_id,
-            classId: body.class_id,
-            roomId: body.room_id,
-            timeSlotId,
-            dayOfWeek: body.day_of_week,
-            subject: canonicalSubject,
-            subjectId: body.subject_id,
-            startDate: effectiveFrom,
-            endDate,
-            isActive: body.is_active,
-          });
-        });
-
+        const created = await createScheduleEntry(ensureTenantDb(request), body);
         return reply.code(201).send({ schedule: created });
       } catch (error) {
         return handleError(request, reply, error);
@@ -616,114 +464,8 @@ export default async function scheduleController(app: FastifyInstance): Promise<
       try {
         const { id } = paramsIdSchema.parse(request.params);
         const body = schedulePayloadSchema.parse(request.body);
-        const db = ensureTenantDb(request);
-        await ensureScheduleTemporalColumns(db);
-        const canonicalSubject = (await resolveScheduleSubject(db, {
-          teacherId: body.teacher_id, classId: body.class_id, subjectId: body.subject_id,
-        })).name;
-        const today = getTodayIso();
-        const effectiveFrom = body.effective_from ?? today;
-        await assertScheduleWithinActiveYear(db, effectiveFrom, body.schedule_period_id, {
-          dayOfWeek: body.day_of_week,
-          oneShot: body.recurrence === 'one_shot' || body.update_scope === 'this',
-        });
-
-        if (isIsoDateBefore(effectiveFrom, today)) {
-          throw new Error('Cannot apply schedule changes to a past date');
-        }
-
-        // On ne valide la couverture que si l'utilisateur a fourni une date
-        // explicite (cas one_shot / date précise). Sans date fournie,
-        // effective_from défaute à aujourd'hui avec la sémantique « à partir de
-        // maintenant » et l'effet réel est déjà borné à la période côté repo -
-        // bloquer ici casserait la modification d'un créneau d'une période future.
-        if (body.effective_from) {
-          await assertEffectiveDateWithinPeriod(db, {
-            schedulePeriodId: body.schedule_period_id,
-            effectiveFrom: body.effective_from,
-          });
-        }
-
-        // Résoudre le timeSlotId à partir de l'ID fourni ou des horaires (en vérifiant que les horaires correspondent bien au time slot).
-        const timeSlotId = await resolveTimeSlotId(db, {
-          timeSlotId: body.time_slot_id,
-          startTime: body.start_time,
-          endTime: body.end_time,
-        });
-        // En cas de résolution à partir des horaires, vérifier que le time slot existe (sinon on risque de créer un créneau avec un timeSlotId null ou invalide, ce qui casse la grille et les conflits).
-        const resolvedStartTime = body.start_time ?? (await findTimeSlotById(db, timeSlotId))?.startTime;
-        if (!resolvedStartTime) {
-          throw new Error('Time slot not found');
-        }
-
-        // Même si la date d'effet est dans le futur, il faut aussi vérifier que le créneau lui-même cible une date/heure future (ex: ne pas autoriser à créer un créneau récurrent hebdo le lundi à 8h si aujourd'hui on est mardi et qu'on est déjà passé lundi 8h cette semaine).
-        await assertScheduleTargetsFutureDateTime(db, {
-          schedulePeriodId: body.schedule_period_id,
-          dayOfWeek: body.day_of_week,
-          startTime: resolvedStartTime,
-        });
-
-        // Logique de portée de la modification :
-        // - this : ne modifier que cette occurrence → créneau ponctuel à la date d'effet + exception sur le récurrent d'origine.
-        // - all : modifier toutes les occurrences → UPDATE direct, interdit si des présences existent.
-        // - this_and_following (défaut) : s'il y a des occurrences passées, clôturer l'original à la date d'effet et créer la nouvelle version ; sinon UPDATE direct.
-        const updateScope = body.update_scope ?? 'this_and_following';
-        const scheduleFields = {
-          schedulePeriodId: body.schedule_period_id,
-          teacherId: body.teacher_id,
-          classId: body.class_id,
-          roomId: body.room_id,
-          timeSlotId,
-          dayOfWeek: body.day_of_week,
-          subject: canonicalSubject,
-          subjectId: body.subject_id,
-          isActive: body.is_active,
-        };
-
-        // Audit F-T7-04/F-T7-06 : contrôle de conflit sur toute la durée du
-        // cours modifié, puis écriture, dans une même transaction verrouillée.
-        const outcome = await db.transaction(async (tx) => {
-          await lockScheduleWrites(tx);
-          const endDate = updateScope === 'this' || body.recurrence === 'one_shot'
-            ? computeOneShotEndDate(effectiveFrom)
-            : await findScheduleEndDate(tx, id);
-          assertNoScheduleConflict(await findScheduleConflicts(tx, {
-            ...scheduleFields,
-            startDate: effectiveFrom,
-            endDate,
-            excludeScheduleId: id,
-            referenceDate: effectiveFrom,
-          }));
-
-          if (updateScope === 'this') {
-            await addScheduleException(tx, id, effectiveFrom);
-            const created = await createSchedule(tx, {
-              ...scheduleFields,
-              startDate: effectiveFrom,
-              endDate: computeOneShotEndDate(effectiveFrom),
-            });
-            return { kind: 'occurrence' as const, created };
-          }
-
-          if (updateScope === 'all') {
-            if (await hasAnyAttendanceForSchedule(tx, id)) {
-              throw new Error('Schedule has past occurrences and cannot be edited or deleted');
-            }
-            return { kind: 'updated' as const, updated: await updateSchedule(tx, id, scheduleFields) };
-          }
-
-          if (await hasScheduleOccurrenceBeforeDate(tx, id, effectiveFrom)) {
-            const closed = await closeScheduleAtDate(tx, id, effectiveFrom);
-            if (!closed) return { kind: 'updated' as const, updated: null };
-            const created = await createSchedule(tx, { ...scheduleFields, startDate: effectiveFrom });
-            return { kind: 'versioned' as const, created };
-          }
-
-          return {
-            kind: 'updated' as const,
-            updated: await updateSchedule(tx, id, { ...scheduleFields, startDate: effectiveFrom }),
-          };
-        });
+        const outcome = await updateScheduleEntry(ensureTenantDb(request), id, body);
+        const effectiveFrom = outcome.effectiveFrom;
 
         if (outcome.kind === 'occurrence') {
           return reply.send({
@@ -759,41 +501,12 @@ export default async function scheduleController(app: FastifyInstance): Promise<
     async (request, reply) => {
       try {
         const { id } = paramsIdSchema.parse(request.params);
-        const db = ensureTenantDb(request);
-        await ensureScheduleTemporalColumns(db);
-        const today = getTodayIso();
         const query = effectiveFromQuerySchema.parse(request.query ?? {});
-        const effectiveFrom = query.effective_from ?? today;
-        const deleteScope = query.delete_scope ?? 'this_and_following';
-
-        if (isIsoDateBefore(effectiveFrom, today)) {
-          throw new Error('Cannot apply schedule changes to a past date');
-        }
-
-        if (deleteScope === 'this') {
-          // Supprimer uniquement cette occurrence : créer une exception.
-          // L'historique d'attendance reste intact, le récurrent continue ensuite.
-          await addScheduleException(db, id, effectiveFrom);
-          return reply.code(204).send();
-        }
-
-        const hasPastOccurrences = await hasScheduleOccurrenceBeforeDate(db, id, effectiveFrom);
-
-        if (hasPastOccurrences) {
-          const closed = await closeScheduleAtDate(db, id, effectiveFrom);
-          if (!closed) {
-            return reply.code(404).send({
-              error: 'Schedule not found',
-              code: 'NOT_FOUND',
-              statusCode: 404,
-            });
-          }
-
-          return reply.code(204).send();
-        }
-
-        const deleted = await deleteScheduleById(db, id);
-        if (!deleted) {
+        const found = await deleteScheduleEntry(ensureTenantDb(request), id, {
+          effectiveFrom: query.effective_from,
+          deleteScope: query.delete_scope,
+        });
+        if (!found) {
           return reply.code(404).send({
             error: 'Schedule not found',
             code: 'NOT_FOUND',

@@ -708,6 +708,38 @@ export class AcademicGradingRepository {
     `);
   }
 
+  /**
+   * Audit F-T7-32 : barème porté par l'évaluation. Verrouille la ligne de l'évaluation et fixe son
+   * barème à la première note ; si la note saisie est (ou serait) la seule de l'évaluation, son
+   * barème peut encore changer. Une évaluation historique mixte n'est jamais contrainte.
+   * `ok: false` : la note n'est pas sur le barème de l'évaluation (`maxScore`).
+   */
+  async lockEvaluationScale(
+    evaluationId: string,
+    studentId: string,
+    maxScore: number
+  ): Promise<{ ok: boolean; maxScore: number | null }> {
+    const result = await this.db.execute<{ max_score: string | null; mixed_scale: boolean }>(sql`
+      UPDATE evaluations e
+      SET max_score = CASE
+        WHEN e.mixed_scale THEN e.max_score
+        WHEN NOT EXISTS (
+          SELECT 1 FROM evaluation_grades eg
+          WHERE eg.evaluation_id = e.id AND eg.student_id <> ${studentId}::uuid
+        ) THEN ${maxScore}::numeric
+        ELSE COALESCE(e.max_score, ${maxScore}::numeric)
+      END
+      WHERE e.id = ${evaluationId}::uuid
+      RETURNING e.max_score::text, e.mixed_scale
+    `);
+    const row = rows(result)[0];
+    if (!row || row.mixed_scale || row.max_score === null) {
+      return { ok: true, maxScore: row?.max_score === null || !row ? null : Number(row.max_score) };
+    }
+    const fixed = Number(row.max_score);
+    return { ok: Math.abs(fixed - maxScore) < 0.0005, maxScore: fixed };
+  }
+
   async upsertGrade(evaluationId: string, input: UpsertEvaluationGradeInput) {
     if (input.score === null) {
       await this.db.execute(sql`DELETE FROM evaluation_grades WHERE evaluation_id = ${evaluationId}::uuid AND student_id = ${input.studentId}::uuid`);

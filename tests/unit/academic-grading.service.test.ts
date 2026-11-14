@@ -54,6 +54,7 @@ const repository = {
   appendAudit: vi.fn(),
   studentBelongsToClass: vi.fn(),
   findGrade: vi.fn(),
+  lockEvaluationScale: vi.fn(),
   upsertGrade: vi.fn(),
   listStudentPeriodGrades: vi.fn(),
   findConductForAverage: vi.fn(),
@@ -138,6 +139,8 @@ beforeEach(() => {
   repository.activeCorrectionClaimId.mockResolvedValue(null);
   repository.studentBelongsToClass.mockResolvedValue(true);
   repository.findGrade.mockResolvedValue(null);
+  // Fix-Lot 10 (F-T7-32) : barème de l'évaluation accepté par défaut.
+  repository.lockEvaluationScale.mockResolvedValue({ ok: true, maxScore: 20 });
   repository.upsertGrade.mockResolvedValue({ score: 12, maxScore: 20, comment: null });
   repository.listStudentPeriodGrades.mockResolvedValue([]);
   repository.findConductForAverage.mockResolvedValue(null);
@@ -327,6 +330,22 @@ describe('AcademicGradingService.createEvaluation', () => {
     expect(repository.appendAudit).toHaveBeenCalledWith(expect.objectContaining({
       operation: 'grade_created', oldValue: null, studentId: ids.user,
     }));
+  });
+  it('refuse une note sur un autre barème que celui de l’évaluation (F-T7-32)', async () => {
+    repository.findEvaluation.mockResolvedValue({
+      id: 'evaluation-1', teacherId: ids.teacher, classId: ids.schoolClass,
+      subjectId: ids.subject, gradingPeriodId: ids.period,
+    });
+    repository.findGradingPeriod.mockResolvedValue({
+      id: ids.period, schoolYearId: ids.schoolYear, startDate: '2026-09-01',
+      reviewStartDate: '2026-11-15', endDate: '2026-12-20',
+      notesEntryOpen: false, conductReviewOpen: true, isCompleted: false, closedClassIds: [],
+    });
+    repository.lockEvaluationScale.mockResolvedValue({ ok: false, maxScore: 20 });
+    await expect(service.upsertGrade('evaluation-1', {
+      studentId: ids.user, score: 7, maxScore: 10,
+    }, ids.user)).rejects.toMatchObject({ statusCode: 400, code: 'GRADE_MAX_SCORE_MISMATCH' });
+    expect(repository.upsertGrade).not.toHaveBeenCalled();
   });
   it('autorise une évaluation sans créneau EDT pour une affectation professeur-matière-classe', async () => {
     repository.createEvaluation.mockResolvedValue({ id: 'evaluation-1' });

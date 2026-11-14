@@ -61,6 +61,10 @@ process.env.DASHBOARD_ACTIONS_REFRESH_TTL_MS = process.env.DASHBOARD_ACTIONS_REF
 
 const schemaSuffix = randomBytes(4).toString('hex');
 export const TEST_SCHEMA_NAME = process.env.QA_BROWSER_SCHEMA ?? `school_test_${schemaSuffix}`;
+// Audit F-T1-08 : le super-admin vit dans le schéma admin (`platform_admin` en production). Dans les
+// suites, l'école de test tient ce rôle : les jetons super_admin de test portent ce schéma. Affecté
+// à chaque chargement (un schéma par fichier ; `process.env` est partagé entre fichiers).
+process.env.AUTH_ADMIN_SCHEMA = TEST_SCHEMA_NAME;
 
 const pool = new Pool({
   connectionString: DATABASE_URL_TEST,

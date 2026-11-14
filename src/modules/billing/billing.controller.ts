@@ -10,7 +10,6 @@ import { withTenantSchema } from '../../shared/database/db.js';
 import { ReportCardCurrentRepository } from '../../shared/database/report-card-current.repository.js';
 import { authenticateRequest, requirePermission } from '../../shared/middleware/auth.middleware.js';
 import { presignDownload, readR2Buffer } from '../../shared/storage/r2.js';
-import type { PermissionKey } from '../../shared/types/index.js';
 import { buildDashboardRepository } from '../dashboard/dashboard.repository.js';
 
 import {
@@ -18,7 +17,7 @@ import {
   type BillingPdfJobData,
 } from './billing.queue.js';
 import { BillingModuleError, buildBillingService } from './billing.service.js';
-import { canReadReportCardJob, mapJobStatus, resolveJobFileResult } from './billing.helpers.js';
+import { canReadPdfJob as canReadPdfJobData, mapJobStatus, resolveJobFileResult } from './billing.helpers.js';
 import {
   jobParamsSchema,
   jobDownloadQuerySchema,
@@ -190,75 +189,13 @@ const createInMemoryBillingPdfQueue = (): BillingPdfQueueHandle => {
   };
 };
 
-const SALARY_EXPORT_JOB_TYPES = new Set<BillingPdfJobData['type']>([
-  'salary-export-teacher',
-  'salary-export-school',
-  'salary-export-bulk',
-  'salary-export-payment-history',
-]);
-
-const ATTENDANCE_EXPORT_JOB_TYPES = new Set<BillingPdfJobData['type']>([
-  'student-absences-export',
-  'teacher-attendance-export',
-]);
-
-const hasAnyPermission = (
-  permissions: ReadonlySet<PermissionKey> | undefined,
-  allowed: readonly PermissionKey[]
-): boolean => allowed.some((permission) => permissions?.has(permission));
-
-const canReadPdfJob = (
-  job: BillingPdfJobHandle,
-  request: FastifyRequest
-): boolean => {
-  const jobType = job.data?.type;
-
-  if (!jobType) {
-    return request.permissions?.has('salary.export') === true;
-  }
-
-  if (job.data?.schemaName !== request.claims?.schemaName) {
-    return false;
-  }
-
-  if (SALARY_EXPORT_JOB_TYPES.has(jobType)) {
-    return request.permissions?.has('salary.export') === true;
-  }
-
-  if (ATTENDANCE_EXPORT_JOB_TYPES.has(jobType)) {
-    return hasAnyPermission(request.permissions, ['attendance.view', 'teachers.attendance.view']);
-  }
-
-  if (jobType === 'report-card') {
-    return canReadReportCardJob(job.data, {
-      schemaName: request.claims?.schemaName,
-      role: request.claims?.role,
-      userId: request.claims?.sub,
-      permissions: request.permissions,
-    });
-  }
-
-  if (jobType === 'attendance-hours-export') {
-    return request.claims?.role === 'director';
-  }
-
-  if (jobType === 'revenue-export') {
-    return request.permissions?.has('subscriptions.revenue') === true;
-  }
-
-  if (jobType === 'tuition-receipt') {
-    if (request.claims?.role === 'parent') {
-      return job.data?.parentId === request.claims.sub;
-    }
-    return request.permissions?.has('payments.view') === true;
-  }
-
-  if (jobType === 'cash-journal') {
-    return request.permissions?.has('payments.view') === true;
-  }
-
-  return false;
-};
+const canReadPdfJob = (job: BillingPdfJobHandle, request: FastifyRequest): boolean =>
+  canReadPdfJobData(job.data, {
+    schemaName: request.claims?.schemaName,
+    role: request.claims?.role,
+    userId: request.claims?.sub,
+    permissions: request.permissions,
+  });
 
 const requirePdfJobAccess =
   (billingPdfQueue: BillingPdfQueueHandle) =>

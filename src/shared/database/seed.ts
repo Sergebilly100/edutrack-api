@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 
 import { db } from './db.js';
 import { createTenantSchema } from './tenant-init.js';
+import { adminSchemaName, moveSuperAdmins } from '../auth/platform-admin.js';
 
 const TENANT = {
   // Nom de l'école de démonstration affiché dans toute l'interface.
@@ -1207,6 +1208,10 @@ const main = async (): Promise<void> => {
       updated_at = NOW()
   `);
 
+  // Audit F-T1-08 : le super-admin vit dans le schéma admin de la plateforme, pas dans l'école.
+  const moved = await moveSuperAdmins({ sourceSchema: TENANT.schemaName });
+  console.info(`[seed] Super admin déplacé vers ${adminSchemaName()} (copiés: ${moved.copied}, désactivés dans l'école: ${moved.deactivated})`);
+
   console.info('[seed] Seed completed successfully');
   console.info(`[seed] École: ${TENANT.name}`);
   console.info(`[seed] Tenant: ${TENANT.subdomain} (${TENANT.schemaName})`);
@@ -1215,7 +1220,7 @@ const main = async (): Promise<void> => {
   console.info(`[seed] Professeur: kouadio.nguessan@sainte-marie.ci / ${DEFAULT_PASSWORD}`);
   console.info('[seed] Parent: +2250701234567 / 4567 (changement de mot de passe au 1er login)');
   console.info(
-    `[seed] Super admin: ${SUPER_ADMIN_EMAIL} / ${DEFAULT_PASSWORD} (schema: ${TENANT.schemaName})`
+    `[seed] Super admin: ${SUPER_ADMIN_EMAIL} / ${DEFAULT_PASSWORD} (schema: ${adminSchemaName()})`
   );
 };
 

@@ -986,6 +986,10 @@ export const evaluations = tenant.table(
     coefficient: numeric('coefficient', { precision: 8, scale: 3 }).notNull(),
     label: varchar('label', { length: 150 }).notNull(),
     evaluationDate: date('evaluation_date', { mode: 'string' }),
+    /** Audit F-T7-32 : barème de l'évaluation, fixé par la première note (migration 0108). */
+    maxScore: numeric('max_score', { precision: 8, scale: 3 }),
+    /** Évaluation historique dont les notes mélangent les barèmes : laissée telle quelle. */
+    mixedScale: boolean('mixed_scale').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
@@ -993,6 +997,7 @@ export const evaluations = tenant.table(
     evaluationsPeriodSubjectClassIdx: index('idx_evaluations_period_subject_class').on(table.gradingPeriodId, table.subjectId, table.classId),
     evaluationsTeacherIdx: index('idx_evaluations_teacher').on(table.teacherId),
     evaluationsCoefficientPositive: check('evaluations_coefficient_positive', sql`${table.coefficient} > 0`),
+    evaluationsMaxScorePositive: check('evaluations_max_score_positive', sql`${table.maxScore} IS NULL OR ${table.maxScore} > 0`),
   })
 );
 

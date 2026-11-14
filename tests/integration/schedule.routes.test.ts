@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
   findTeacherIdByUserId: vi.fn(),
   findSchedulePeriodById: vi.fn(),
   createSchedule: vi.fn(),
-  assertTeacherCanBeScheduled: vi.fn(),
   resolveScheduleSubject: vi.fn(),
 }));
 
@@ -44,7 +43,6 @@ vi.mock('../../src/modules/schedule/schedule.service.js', async () => {
     getWeeklySchedulesForDate: mocks.getWeeklySchedulesForDate,
     hasFutureOccurrenceInPeriod: vi.fn().mockResolvedValue(false),
     computeOneShotEndDate: vi.fn().mockReturnValue('2026-05-31'),
-    assertTeacherCanBeScheduled: mocks.assertTeacherCanBeScheduled,
     // Audit T12 (C5) : le professeur bloqué et l'affectation professeur-matière-classe sont
     // désormais contrôlés par resolveScheduleSubject (matière officielle obligatoire).
     resolveScheduleSubject: mocks.resolveScheduleSubject,
@@ -151,7 +149,6 @@ beforeEach(() => {
     is_active: true,
   });
   mocks.createSchedule.mockResolvedValue({ id: 'schedule-id' });
-  mocks.assertTeacherCanBeScheduled.mockResolvedValue(undefined);
 
   mocks.getActiveSchedulesForDate.mockResolvedValue({
     date: '2026-05-09',

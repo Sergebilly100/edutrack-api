@@ -4,7 +4,8 @@
  * - n° 1 : imports d'exécution entre modules (les imports de types seuls sont tolérés) ;
  * - n° 2 : SQL dans les contrôleurs ;
  * - `sql.raw` limité aux fichiers revus (aucune injection : identifiants protégés ou constantes) ;
- * - pas de `console.*` dans le code applicatif (journal structuré `logger` / `request.log`).
+ * - pas de `console.*` dans le code applicatif (journal structuré `logger` / `request.log`) ;
+ * - pas de nouvel export mort ni « testé mais jamais appelé par la production » (F-T10-06).
  *
  * Réduire une liste ci-dessous est toujours bienvenu ; l'allonger demande une justification en revue.
  */
@@ -57,6 +58,35 @@ const CONSOLE_ALLOWED = [
   /^shared\/database\/demo\//,
 ];
 
+/**
+ * Audit F-T10-06 (14/11/2026) : exports que la production n'appelle pas, testés seulement (le test
+ * rassure alors à tort : la règle réellement appliquée vit ailleurs) ou morts. Les exports morts
+ * sans rapport avec l'EDT ont été supprimés ; ceux-ci restent, à résorber au cas par cas.
+ * Les tables Drizzle (`shared/database/schema/`) sont exclues : exportées pour les migrations.
+ * Attention : des tests du dépôt web importent des sources de l'API par chemin relatif
+ * (`permissions.catalogue`, `permissions.types`) : vérifier `edutrack-web` avant toute suppression.
+ */
+const UNUSED_IN_PRODUCTION_ALLOWED = new Set([
+  // Testés, logique de production ailleurs (SQL, modèles de SMS…) : à supprimer ou à brancher.
+  'modules/auth/auth.service.ts:assertParentPortalEnabled',
+  'modules/auth/auth.service.ts:getMeFromToken',
+  'modules/finance/finance.calculations.ts:amountFromCumulativeStep',
+  'modules/finance/finance.calculations.ts:resolveFinancialStanding',
+  'modules/finance/financial-alerts.service.ts:isRuleDue',
+  'modules/finance/financial-cache.service.ts:resolveCacheStatus',
+  'modules/notifications/notifications.sms.ts:buildStudentAbsentSms',
+  'modules/risk/risk.calculations.ts:isGradeDropRisk',
+  'shared/middleware/auth.middleware.ts:requireTeacherOrDirector',
+  'shared/database/real-hours-infrastructure.ts:ensureTenantRealHoursInfrastructure',
+  'shared/tenancy/tenant-host.ts:resolveTenantSubdomainFromHostname',
+  'shared/utils/parent-alerts.ts:resolveParentAlertsSubscriptionStatus',
+  'shared/utils/nationality.ts:listCountries',
+  'shared/utils/person-name.ts:formatInitials',
+  'shared/utils/users-limit.ts:buildUsersLimitReachedMessage',
+  // Point d'accès de test volontaire (cache Redis du lot 6).
+  'modules/admin/admin.tenant-churn.ts:invalidateTenantChurnIndex',
+]);
+
 describe('architecture (zones interdites AGENTS.md)', () => {
   it('aucun nouvel import d\'exécution entre modules (zone n° 1)', () => {
     const found = new Set<string>();
@@ -93,5 +123,24 @@ describe('architecture (zones interdites AGENTS.md)', () => {
       .filter((name) => !CONSOLE_ALLOWED.some((pattern) => pattern.test(name)))
       .filter((name) => /\bconsole\.(log|info|warn|error|debug)\(/.test(read(path.join(SRC, name))));
     expect(offenders).toEqual([]);
+  });
+  it("aucun nouvel export inutilisé par la production (F-T10-06)", () => {
+    const sources = new Map(files.map((file) => [file, read(file)]));
+    const exportPattern = /^export\s+(?:async\s+)?(?:const|function|class|let)\s+([A-Za-z_$][\w$]*)/gm;
+    const unused: string[] = [];
+    for (const [file, content] of sources) {
+      if (rel(file).startsWith('shared/database/schema/')) continue;
+      for (const match of content.matchAll(exportPattern)) {
+        const name = match[1]!;
+        const word = new RegExp(`\\b${name.replace(/\$/g, '\\$')}\\b`, 'g');
+        const usedInFile = (content.match(word) ?? []).length > 1;
+        const usedElsewhere = [...sources].some(([other, text]) => other !== file && word.test(text));
+        word.lastIndex = 0;
+        if (!usedInFile && !usedElsewhere) unused.push(`${rel(file)}:${name}`);
+      }
+    }
+    expect(unused.filter((entry) => !UNUSED_IN_PRODUCTION_ALLOWED.has(entry))).toEqual([]);
+    // La liste ne garde que ce qui existe encore : la réduire à chaque suppression.
+    expect([...UNUSED_IN_PRODUCTION_ALLOWED].filter((entry) => !unused.includes(entry))).toEqual([]);
   });
 });

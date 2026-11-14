@@ -1177,42 +1177,6 @@ export const lockScheduleWrites = async (db: QueryExecutor): Promise<void> => {
   await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':schedule-writes'))`);
 };
 
-export const hasPastOccurrences = async (
-  db: QueryExecutor,
-  scheduleId: string,
-  today: string
-): Promise<boolean> => {
-  const result = await db.execute<{ has_past_occurrence: boolean }>(sql`
-    SELECT EXISTS (
-      SELECT 1
-      FROM attendances_teacher at
-      WHERE at.schedule_id = ${scheduleId}
-        AND at.date < ${today}::date
-      LIMIT 1
-    ) AS has_past_occurrence
-  `);
-
-  const [row] = getRows(result);
-  return row?.has_past_occurrence ?? false;
-};
-
-export const countPastTeacherAttendancesForSchedule = async (
-  db: QueryExecutor,
-  scheduleId: string,
-  today: string
-): Promise<number> => {
-  const result = await db.execute<{ count: string | number }>(sql`
-    SELECT COUNT(*)::int AS count
-    FROM attendances_teacher at
-    WHERE at.schedule_id = ${scheduleId}
-      AND at.date < ${today}::date
-  `);
-
-  const [row] = getRows(result);
-  const value = Number(row?.count ?? 0);
-  return Number.isFinite(value) ? value : 0;
-};
-
 export const hasAnyAttendanceForSchedule = async (
   db: QueryExecutor,
   scheduleId: string

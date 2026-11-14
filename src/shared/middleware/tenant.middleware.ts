@@ -2,6 +2,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 
 import { acquireTenantDb } from '../database/db.js';
 import { getBlockingTenantStatus, tenantSuspendedPayload } from '../cache/tenant-status.js';
+import { isPlatformAdmin } from '../auth/platform-admin.js';
 
 const SCHEMA_NAME_REGEX = /^[a-z][a-z0-9_]{2,63}$/;
 
@@ -26,9 +27,9 @@ const ensureTenantOperational = async (
   ) {
     return true;
   }
-  // Le super-admin est rattaché à un schéma d'école (AUTH_ADMIN_SCHEMA) : la
-  // suspension de cette école ne doit pas fermer la console plateforme.
-  if (request.claims?.role === 'super_admin') return true;
+  // Le super-admin de la plateforme (schéma admin, F-T1-08) n'est pas concerné par la
+  // suspension d'une école.
+  if (isPlatformAdmin(request.claims)) return true;
   const status = await getBlockingTenantStatus(schemaName);
   if (status) {
     reply.code(403).send(tenantSuspendedPayload(status));

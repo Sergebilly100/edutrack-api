@@ -67,11 +67,12 @@ const makeDirectorToken = () =>
     schemaName: 'school_sainte_marie',
   });
 
+// Audit F-T1-08 : le rôle super_admin ne vaut que pour le schéma admin de la plateforme.
 const makeSuperAdminToken = () =>
   mocks.verifyAccessToken.mockResolvedValue({
     sub: 'super-admin-id',
     role: 'super_admin',
-    schemaName: 'school_sainte_marie',
+    schemaName: process.env.AUTH_ADMIN_SCHEMA ?? 'platform_admin',
   });
 
 // ─── Données de référence ───────────────────────────────────────────────────

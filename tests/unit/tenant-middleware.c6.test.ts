@@ -134,13 +134,21 @@ describe('C6 - isolation des écoles (attachTenantDb)', () => {
     expect(reply.statusCode).toBe(403);
   });
 
-  it('le super-admin n’est pas fermé par la suspension de son école de rattachement', async () => {
+  it('le super-admin de la plateforme (schéma admin) n’est pas concerné par une suspension', async () => {
+    mocks.getBlockingTenantStatus.mockResolvedValue('suspended');
+    const reply = makeReply();
+    await attachTenantDb(makeRequest({ claims: { schemaName: 'platform_admin', role: 'super_admin' } }), reply as unknown as FastifyReply);
+    expect(reply.code).not.toHaveBeenCalled();
+    expect(mocks.getBlockingTenantStatus).not.toHaveBeenCalled();
+    expect(mocks.acquireTenantDb).toHaveBeenCalledWith('platform_admin');
+  });
+
+  it('un jeton super_admin émis pour une école reste soumis à sa suspension (F-T1-08)', async () => {
     mocks.getBlockingTenantStatus.mockResolvedValue('suspended');
     const reply = makeReply();
     await attachTenantDb(makeRequest({ claims: { schemaName: 'school_admin', role: 'super_admin' } }), reply as unknown as FastifyReply);
-    expect(reply.code).not.toHaveBeenCalled();
-    expect(mocks.getBlockingTenantStatus).not.toHaveBeenCalled();
-    expect(mocks.acquireTenantDb).toHaveBeenCalledWith('school_admin');
+    expect(reply.code).toHaveBeenCalledWith(403);
+    expect(mocks.acquireTenantDb).not.toHaveBeenCalled();
   });
 
   it('remet à zéro la connexion de la requête avant tout contrôle', async () => {

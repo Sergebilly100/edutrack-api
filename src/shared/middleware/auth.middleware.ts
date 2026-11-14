@@ -11,6 +11,7 @@ import { resolveEffectivePermissions } from '../../modules/permissions/permissio
 import { verifyAccessToken, type AccessTokenClaims } from '../../modules/auth/auth.service.js';
 import { getRevokeAt, TokenRevocationUnavailableError } from '../auth/token-version.js';
 import { getBlockingTenantStatus, tenantSuspendedPayload } from '../cache/tenant-status.js';
+import { isPlatformAdmin } from '../auth/platform-admin.js';
 
 const DIRECTOR_STAFF_ROLES = new Set(['director', 'staff']);
 const TEACHER_DIRECTOR_STAFF_ROLES = new Set(['teacher', 'director', 'staff']);
@@ -147,8 +148,8 @@ export const authenticateRequest = async (
 
   // Une école suspendue ou résiliée perd l'accès sur TOUTES les routes
   // authentifiées, y compris avec un jeton émis avant la suspension.
-  // Le super-admin (rattaché à AUTH_ADMIN_SCHEMA) n'est jamais bloqué.
-  if (claims.role !== 'super_admin') {
+  // Le super-admin de la plateforme (schéma admin, F-T1-08) n'est jamais bloqué.
+  if (!isPlatformAdmin(claims)) {
     const blockingStatus = await getBlockingTenantStatus(claims.schemaName);
     if (blockingStatus) {
       reply.code(403).send(tenantSuspendedPayload(blockingStatus));
@@ -188,6 +189,11 @@ export const requireRole =
 
     if (request.auth.role !== role) {
       forbidden(reply, `Role ${role} required`);
+      return;
+    }
+    // Audit F-T1-08 : le rôle super_admin ne vaut que pour le schéma admin de la plateforme.
+    if (role === 'super_admin' && !isPlatformAdmin(request.auth)) {
+      forbidden(reply, 'Super admin required');
       return;
     }
   };
@@ -322,7 +328,7 @@ export const requireSuperAdmin = async (
     return;
   }
 
-  if (claims.role !== 'super_admin') {
+  if (!isPlatformAdmin(claims)) {
     forbidden(reply, 'Super admin required');
     return;
   }

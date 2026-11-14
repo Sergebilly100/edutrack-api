@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { PermissionKey } from '../../shared/types/index.js';
+import type { BillingPdfJobData } from './billing.queue.js';
 
 export const canReadReportCardJob = (
   job: { schemaName: string; parentId?: string },
@@ -8,6 +9,54 @@ export const canReadReportCardJob = (
   if (job.schemaName !== viewer.schemaName) return false;
   if (viewer.role === 'parent') return Boolean(job.parentId && job.parentId === viewer.userId);
   return viewer.permissions?.has('report_cards.view') === true || viewer.permissions?.has('enrollments.view') === true;
+};
+
+type PdfJobViewer = {
+  schemaName?: string;
+  role?: string;
+  userId?: string;
+  permissions?: ReadonlySet<PermissionKey>;
+};
+
+const SALARY_EXPORT_JOB_TYPES = new Set<string>([
+  'salary-export-teacher',
+  'salary-export-school',
+  'salary-export-bulk',
+  'salary-export-payment-history',
+]);
+
+const ATTENDANCE_EXPORT_JOB_TYPES = new Set<string>([
+  'student-absences-export',
+  'teacher-attendance-export',
+]);
+
+/**
+ * Lecture d'un job PDF (état, résultat). Audit F-T1-11 : l'école du job est comparée EN PREMIER,
+ * pour tous les jobs, y compris l'ancien format sans `type` (avant : seule la permission
+ * `salary.export` était vérifiée, quelle que soit l'école). Un job sans école est refusé.
+ */
+export const canReadPdfJob = (
+  data: (Partial<BillingPdfJobData> & { schemaName?: string; parentId?: string }) | undefined,
+  viewer: PdfJobViewer
+): boolean => {
+  if (!data?.schemaName || data.schemaName !== viewer.schemaName) return false;
+  const has = (permission: PermissionKey) => viewer.permissions?.has(permission) === true;
+  const jobType = data.type as string | undefined;
+
+  if (!jobType) return has('salary.export');
+  if (SALARY_EXPORT_JOB_TYPES.has(jobType)) return has('salary.export');
+  if (ATTENDANCE_EXPORT_JOB_TYPES.has(jobType)) return has('attendance.view') || has('teachers.attendance.view');
+  if (jobType === 'report-card') {
+    return canReadReportCardJob({ schemaName: data.schemaName, parentId: data.parentId }, viewer);
+  }
+  if (jobType === 'attendance-hours-export') return viewer.role === 'director';
+  if (jobType === 'revenue-export') return has('subscriptions.revenue');
+  if (jobType === 'tuition-receipt') {
+    if (viewer.role === 'parent') return data.parentId === viewer.userId;
+    return has('payments.view');
+  }
+  if (jobType === 'cash-journal') return has('payments.view');
+  return false;
 };
 
 /**

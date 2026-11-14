@@ -118,20 +118,3 @@ export const schedulePayloadSchema = z
     }
   );
 
-export const roomCreatePayloadSchema = z.object({
-  name: z.string().trim().min(1).max(100),
-  building: z.string().trim().max(100).optional().nullable(),
-  capacity: z.number().int().positive().optional().nullable(),
-  is_active: z.boolean().optional(),
-});
-
-export const roomUpdatePayloadSchema = z
-  .object({
-    name: z.string().trim().min(1).max(100).optional(),
-    building: z.string().trim().max(100).optional().nullable(),
-    capacity: z.number().int().positive().optional().nullable(),
-    is_active: z.boolean().optional(),
-  })
-  .refine((value) => Object.values(value).some((v) => v !== undefined), {
-    message: 'At least one field must be provided',
-  });

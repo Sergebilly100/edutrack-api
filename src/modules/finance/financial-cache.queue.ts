@@ -1,5 +1,4 @@
-import { Queue, Worker, type Job } from 'bullmq';
-import type { Redis } from 'ioredis';
+import type { Job } from 'bullmq';
 
 import { logger as appLogger } from '../../shared/observability/logger.js';
 import { withTenantSchema } from '../../shared/database/db.js';
@@ -27,18 +26,3 @@ export const processFinancialCacheJob = async (
     return { studentCount: result.studentCount, risk };
   });
 };
-
-export const createFinancialCacheQueue = (connection: Redis): Queue<FinancialCacheJobData> =>
-  new Queue<FinancialCacheJobData>(FINANCIAL_CACHE_QUEUE_NAME, { connection });
-
-export const createFinancialCacheWorker = (
-  connection: Redis
-): Worker<FinancialCacheJobData, { studentCount: number }> =>
-  new Worker<FinancialCacheJobData, { studentCount: number }>(
-    FINANCIAL_CACHE_QUEUE_NAME,
-    async (job) => processFinancialCacheJob(job),
-    {
-      connection,
-      concurrency: Number(process.env.FINANCIAL_CACHE_WORKER_CONCURRENCY ?? 2),
-    }
-  );

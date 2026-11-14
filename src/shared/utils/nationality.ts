@@ -54,7 +54,6 @@ const getRegionNames = (): Intl.DisplayNames | null => {
 
 export const normalizeCountryCode = (value: string): string => value.trim().toUpperCase();
 export const isValidCountryCode = (value: string): boolean => COUNTRY_CODES.has(value);
-export const listCountryCodes = (): readonly string[] => ISO_CODES;
 
 /** Nom français du pays ; le code lui-même si le code est inconnu. */
 export const getCountryName = (code: string): string => {

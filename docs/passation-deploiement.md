@@ -10,6 +10,8 @@
 | Le fichier d'environnement contient `DATABASE_URL`, `REDIS_URL`, `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY` | Ce sont **les 4 seules variables bloquantes** : sans elles, l'API refuse de démarrer, avec un message qui les liste |
 | Après démarrage, lire `GET /ready` | `status: ready` attendu. Le champ `degraded` liste les fonctions en veille faute de configuration (voir §2). Ce n'est pas une erreur : l'API fonctionne |
 | Lire les premières lignes des journaux | Une ligne `[startup] fonction dégradée : …` par réglage manquant, et `[startup] process role` (`all` par défaut) |
+| **Version des lots 8 et 10 : migrations 0107 et 0108** | Index redondant supprimé (0107) ; barème porté par l'évaluation (0108, aucune note réécrite). Elles passent avec les autres migrations, avant le démarrage du nouveau conteneur |
+| **Version du lot 10 : déplacer le super-admin, UNE fois, après les migrations** | `npx tsx scripts/move-super-admin.ts` (simulation), puis `--apply`. Le compte super-admin quitte l'école `school_sainte_marie` pour le schéma dédié `platform_admin` (même identifiant, même mot de passe). Sans cette étape, la connexion à la console admin échoue. Si `AUTH_ADMIN_SCHEMA` est posé dans l'environnement (ancien réglage), le retirer ou le mettre à `platform_admin` ; l'ancien schéma se donne par `--from=` ou `AUTH_LEGACY_ADMIN_SCHEMA`. Le script est idempotent |
 
 ## 2. Variables non bloquantes (nouveau)
 

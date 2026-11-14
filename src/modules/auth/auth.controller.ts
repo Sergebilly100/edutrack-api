@@ -35,6 +35,7 @@ import {
 } from '../../shared/auth/login-lockout.js';
 import { logSwallowed } from '../../shared/observability/logger.js';
 import { isTenantSchemaHeaderAllowed } from '../../shared/utils/tenant-header.js';
+import { adminSchemaName } from '../../shared/auth/platform-admin.js';
 import {
   AUTH_BRUTEFORCE_RATE_LIMIT,
   loginIdentityRateLimit,
@@ -116,8 +117,8 @@ const SCHEMA_NAME_REGEX = /^[a-z][a-z0-9_]{2,63}$/;
 const SUBDOMAIN_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DEFAULT_LOCAL_SCHEMA =
   (process.env.AUTH_DEFAULT_TENANT_SCHEMA ?? 'school_sainte_marie').trim();
-const ADMIN_SCHEMA =
-  (process.env.AUTH_ADMIN_SCHEMA ?? DEFAULT_LOCAL_SCHEMA).trim();
+// Audit F-T1-08 : schéma dédié au super-admin (`platform_admin`), lu à chaque requête.
+const adminSchema = (): string => adminSchemaName();
 // Budget de la route change-password (brute-force du mot de passe actuel) : même source que le login.
 const LOGIN_RATE_LIMIT_MAX = AUTH_BRUTEFORCE_RATE_LIMIT.max;
 const LOGIN_RATE_LIMIT_WINDOW = AUTH_BRUTEFORCE_RATE_LIMIT.timeWindow;
@@ -481,7 +482,7 @@ export default async function authController(app: FastifyInstance): Promise<void
       try {
         const body = loginSchema.parse(request.body);
 
-        const lockState = await isLoginLocked(ADMIN_SCHEMA, body.identifier);
+        const lockState = await isLoginLocked(adminSchema(), body.identifier);
         if (lockState.locked) {
           return reply.code(429).send({
             error: 'Trop de tentatives échouées. Réessayez plus tard.',
@@ -493,11 +494,11 @@ export default async function authController(app: FastifyInstance): Promise<void
 
         let result;
         try {
-          result = await withTenantSchema(ADMIN_SCHEMA, (tenantDb) =>
+          result = await withTenantSchema(adminSchema(), (tenantDb) =>
             login(tenantDb, {
               identifier: body.identifier,
               password: body.password,
-              schemaName: ADMIN_SCHEMA,
+              schemaName: adminSchema(),
             })
           );
         } catch (loginErr) {
@@ -506,7 +507,7 @@ export default async function authController(app: FastifyInstance): Promise<void
           if (!isCredentialsError) {
             throw loginErr;
           }
-          const { lockedSeconds } = await recordFailedLogin(ADMIN_SCHEMA, body.identifier);
+          const { lockedSeconds } = await recordFailedLogin(adminSchema(), body.identifier);
           if (lockedSeconds > 0) {
             return reply.code(429).send({
               error: 'Trop de tentatives échouées. Réessayez plus tard.',
@@ -526,17 +527,17 @@ export default async function authController(app: FastifyInstance): Promise<void
           });
         }
 
-        await clearFailedLogins(ADMIN_SCHEMA, body.identifier);
+        await clearFailedLogins(adminSchema(), body.identifier);
 
-        const refreshToken = await signRefreshToken(result.user.id, ADMIN_SCHEMA);
+        const refreshToken = await signRefreshToken(result.user.id, adminSchema());
         try {
           const context = getClientContext(request);
-          await withTenantSchema(ADMIN_SCHEMA, (tenantDb) =>
+          await withTenantSchema(adminSchema(), (tenantDb) =>
             registerRefreshToken(tenantDb, refreshToken, context)
           );
         } catch (error) {
           request.log.error(
-            { err: error instanceof Error ? error.message : 'unknown error', schemaName: ADMIN_SCHEMA },
+            { err: error instanceof Error ? error.message : 'unknown error', schemaName: adminSchema() },
             '[auth] unable to persist refresh token at admin login'
           );
           throw new Error('Session initialization failed');
@@ -705,7 +706,7 @@ export default async function authController(app: FastifyInstance): Promise<void
         // Le refresh ne porte pas le rôle : sur le schéma du super-admin, on ne
         // peut trancher qu'après émission (voir plus bas). Ailleurs, on refuse
         // avant toute rotation du refresh token.
-        const isAdminSchema = payload.schemaName === ADMIN_SCHEMA;
+        const isAdminSchema = payload.schemaName === adminSchema();
         if (!isAdminSchema && (await rejectIfTenantBlocked(reply, payload.schemaName))) return reply;
         const context = getClientContext(request);
         const result = await withTenantSchema(payload.schemaName, (tenantDb) =>

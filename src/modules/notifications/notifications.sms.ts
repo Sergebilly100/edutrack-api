@@ -144,16 +144,6 @@ export const buildStudentAbsentSms = (params: StudentAbsentSmsParams): string =>
   );
 };
 
-export const buildPaymentReminderSms = (params: PaymentReminderSmsParams): string => {
-  const amount = new Intl.NumberFormat('fr-FR', {
-    maximumFractionDigits: 0,
-  }).format(Math.max(0, params.remainingAmountFcfa));
-
-  return limitSmsLength(
-    `IvoirEdu: relance paiement ${safeText(params.schoolName)}. Échéance ${safeText(params.dueDate)}, période ${safeText(params.periodLabel)}, reste ${amount} FCFA.`
-  );
-};
-
 export const buildTeacherDailySummarySms = (params: TeacherDailySummarySmsParams): string => {
   return limitSmsLength(
     `IvoirEdu: Point profs ${safeText(params.date)} - ${params.absentCount} absent(s), ${params.lateCount} retard(s), ${params.presentCount}/${params.totalCourses} cours assures. Voir dashboard.`
