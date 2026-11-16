@@ -426,6 +426,9 @@ export class EnrollmentsService {
         required: parentAlerts.required,
         monthlyPriceFcfa: parentAlerts.monthlyPriceFcfa,
         durationMonths: parentAlerts.durationMonths,
+        // Décision de Serge (16/11) : la caisse est prévenue si l'abonnement imposé dépasse l'année.
+        endsAt: parentAlerts.endsAt,
+        schoolYearEndDate: enrollment.school_year_end_date ?? null,
         amountFcfa: parentAlerts.amountFcfa,
         showOnSchoolReceipt: parentAlerts.showOnSchoolReceipt,
         parentContactMissing: parentAlerts.parentContactMissing,
@@ -435,6 +438,8 @@ export class EnrollmentsService {
         required: false,
         monthlyPriceFcfa: 0,
         durationMonths: null,
+        endsAt: null,
+        schoolYearEndDate: enrollment.school_year_end_date ?? null,
         amountFcfa: 0,
         showOnSchoolReceipt: false,
         parentContactMissing: false,

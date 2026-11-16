@@ -14,6 +14,8 @@ export type EnrollmentRow = {
   id: string; student_id: string; class_id: string; school_year_id: string;
   type: EnrollmentType; status: EnrollmentStatus; enrolled_at: Date | string;
   confirmed_by_user_id: string | null; is_repeating: boolean | null; class_name: string; school_year_label: string;
+  /** Renseigné par `findEnrollment` (date de fin de l'année de l'inscription). */
+  school_year_end_date?: string;
   student_first_name: string; student_last_name: string;
   required_document_count: number; missing_mandatory_document_count: number;
 };
@@ -427,7 +429,7 @@ export class EnrollmentsRepository {
 
   async findEnrollment(id: string) {
     const result = await this.db.execute<EnrollmentRow>(sql`
-      SELECT e.*, c.name AS class_name, sy.label AS school_year_label,
+      SELECT e.*, c.name AS class_name, sy.label AS school_year_label, sy.end_date::text AS school_year_end_date,
              s.first_name AS student_first_name, s.last_name AS student_last_name,
              COUNT(rdt.id)::int AS required_document_count,
              COUNT(rdt.id) FILTER (
@@ -440,7 +442,7 @@ export class EnrollmentsRepository {
       LEFT JOIN required_document_types rdt ON rdt.level_id = c.level_id AND rdt.is_active
       LEFT JOIN student_documents sd ON sd.student_id = e.student_id AND sd.document_type_id = rdt.id
       WHERE e.id = ${id}::uuid
-      GROUP BY e.id, c.name, sy.label, s.first_name, s.last_name
+      GROUP BY e.id, c.name, sy.label, sy.end_date, s.first_name, s.last_name
       LIMIT 1
     `);
     return rows<EnrollmentRow>(result)[0] ?? null;

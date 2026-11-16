@@ -523,6 +523,8 @@ describe('subscriptions.service', () => {
           parent_email: null,
         });
 
+        repository.computeStartsAndEnds.mockReturnValue({ startsAt: '2027-05-10', endsAt: '2027-08-10' });
+
         const result = await new SubscriptionsService(repository as never)
           .getEnrollmentAlertRequirement('school_test', 'student-1');
 
@@ -534,7 +536,10 @@ describe('subscriptions.service', () => {
           amountFcfa: 6000,
           platformSharePct: 12,
           parentContactMissing: false,
+          // Décision de Serge (16/11) : la date de fin est annoncée pour signaler un dépassement de l'année.
+          endsAt: '2027-08-10',
         });
+        expect(repository.computeStartsAndEnds).toHaveBeenCalledWith(3);
       });
 
       it('does not create an automatic requirement when the paid service is disabled', async () => {

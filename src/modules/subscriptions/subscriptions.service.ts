@@ -41,6 +41,8 @@ export type EnrollmentAlertRequirement = {
   required: boolean;
   monthlyPriceFcfa: number;
   durationMonths: 1 | 3 | 6 | 12 | null;
+  /** Fin prévue si l'abonnement est créé aujourd'hui (annoncée à la caisse, décision du 16/11). */
+  endsAt: string | null;
   amountFcfa: number;
   platformSharePct: number;
   showOnSchoolReceipt: boolean;
@@ -784,6 +786,7 @@ export class SubscriptionsService {
       required,
       monthlyPriceFcfa,
       durationMonths,
+      endsAt: required && durationMonths ? this.repository.computeStartsAndEnds(durationMonths).endsAt : null,
       amountFcfa: required && durationMonths
         ? calculateImposedParentAlertsAmount(monthlyPriceFcfa, durationMonths)
         : 0,
