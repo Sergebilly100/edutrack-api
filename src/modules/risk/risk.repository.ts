@@ -418,7 +418,7 @@ export class RiskRepository {
     };
   }
 
-  async listTeacherRisks(input: TeacherRiskListInput): Promise<{ rows: TeacherRiskRow[]; total: number }> {
+  async listTeacherRisks(input: TeacherRiskListInput): Promise<{ rows: TeacherRiskRow[]; total: number; absencePeriodDays: number }> {
     const offset = (input.page - 1) * input.limit;
     const rules = await this.listRules();
     const latenessRule = rules.find((rule) => rule.subjectType === 'teacher' && rule.signalType === 'lateness');
@@ -489,6 +489,8 @@ export class RiskRepository {
     return {
       rows: getRows<TeacherRiskRow>(itemsResult),
       total: Number(getRows<{ total: string | number }>(totalResult)[0]?.total ?? 0),
+      // Durée de la période par défaut (sans mois) : l'écran l'affiche au lieu d'un terme technique.
+      absencePeriodDays: ruleConfig.periodDays,
     };
   }
 

@@ -45,6 +45,7 @@ export class RiskService {
     const result = await this.repository.listTeacherRisks(input);
     return {
       teachers: result.rows,
+      absencePeriodDays: result.absencePeriodDays,
       pagination: this.pagination(input.page, input.limit, result.total),
     };
   }
