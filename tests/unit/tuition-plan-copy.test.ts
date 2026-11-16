@@ -20,8 +20,9 @@ vi.mock('../../src/modules/finance/financial-cache.service.js', () => ({
 }));
 vi.mock('../../src/modules/finance/financial-cache.repository.js', () => ({ FinancialCacheRepository: class {} }));
 vi.mock('../../src/shared/middleware/auth.middleware.js', () => {
-  const attach = (request: { headers: Record<string, unknown>; claims?: unknown; permissions?: Set<string> }) => {
+  const attach = (request: { headers: Record<string, unknown>; claims?: unknown; user?: unknown; permissions?: Set<string> }) => {
     request.claims = { schemaName: 'tenant_x', role: 'director' };
+    request.user = { userId: 'user-director' };
     request.permissions = new Set(String(request.headers['x-perms'] ?? '').split(',').filter(Boolean));
   };
   return {
@@ -161,7 +162,12 @@ describe('routes de copie des frais – permission', () => {
     expect((await app.inject({ method: 'GET', url: preview, headers: { 'x-perms': 'tuition.edit' } })).statusCode).toBe(200);
     const ok = await app.inject({ method: 'POST', url: copy, headers: { 'x-perms': 'tuition.edit' }, payload: body });
     expect(ok.statusCode).toBe(200);
-    expect(state.service.copy).toHaveBeenCalledWith(SOURCE, { schoolYearId: YEAR, targets: [{ levelId: L1, overwrite: false, confirmEnrolled: false }] });
+    // Attente changée (retour Serge, 14/11) : la copie reçoit l'auteur, journalisé avec les montants.
+    expect(state.service.copy).toHaveBeenCalledWith(
+      SOURCE,
+      { schoolYearId: YEAR, targets: [{ levelId: L1, overwrite: false, confirmEnrolled: false }] },
+      { userId: 'user-director', role: 'director' },
+    );
   });
 
   it('rejette une requête sans cible', async () => {

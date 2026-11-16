@@ -33,6 +33,7 @@ import type {
   MobileMoneyProvider,
   PaymentMethod,
   UpsertTuitionPlanInput,
+  ChangeHistoryQuery,
 } from './finance.types.js';
 
 /** Élèves qui auraient un trop-perçu avec le tarif demandé (audit F-T7-20). */
@@ -50,6 +51,36 @@ export class FinanceModuleError extends Error {
 
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
 const iso = (value: string | Date | null): string | null => value ? new Date(value).toISOString() : null;
+export type FinancialActor = { userId: string; role: string };
+
+const STUDENT_HISTORY_ACTIONS = [
+  'tuition.override.created', 'tuition.override.withdrawn',
+  'tuition.student_schedule.created', 'tuition.student_schedule.updated', 'tuition.student_schedule.reset',
+] as const;
+
+/** Plan de frais tel qu'il est journalisé (montants et échéances, sans identifiants internes). */
+export const tuitionPlanAuditPayload = (row: object, origin: 'edit' | 'copy' = 'edit') => {
+  const plan = row as Record<string, unknown>;
+  return {
+  levelId: String(plan.level_id),
+  levelName: plan.level_name ?? null,
+  schoolYearId: String(plan.school_year_id),
+  totalAmount: Number(plan.total_amount),
+  registrationAmount: plan.registration_amount === null || plan.registration_amount === undefined ? null : Number(plan.registration_amount),
+  currency: plan.currency ?? null,
+  scheduleSteps: (Array.isArray(plan.schedule_steps) ? plan.schedule_steps as Array<Record<string, unknown>> : [])
+    .map((step) => ({ dueDate: step.dueDate, cumulativeAmountExpected: Number(step.cumulativeAmountExpected) })),
+  origin,
+  };
+};
+
+const providerAuditPayload = (setting: Record<string, unknown>) => ({
+  provider: setting.provider,
+  merchantNumber: setting.merchant_number,
+  isActive: Boolean(setting.is_active),
+  hasCredentials: Boolean(setting.has_credentials),
+});
+
 const scheduleAuditPayload = (agreement: StudentTuitionScheduleAgreement) => ({
   agreementId: agreement.id,
   studentId: agreement.studentId,
@@ -755,7 +786,11 @@ export class FinanceService {
         }
         const override = await repository.createTuitionOverride(input);
         const overrideId = (override as { id: string }).id;
-        await repository.recordTuitionOverrideAudit({ actorUserId: input.grantedByUserId, actorRole: input.actorRole, action: 'tuition.override.created', before: null, after: overrideAuditPayload(override as TuitionOverride) });
+        // `createTuitionOverride` renvoie la ligne brute (student_id…) : le journal lit l'ajustement
+        // converti, sinon élève, année et montants étaient perdus (constaté le 16/11).
+        const createdOverride = await repository.getActiveTuitionOverride(input.studentId, input.schoolYearId);
+        if (!createdOverride) throw new Error('Tuition override not found after creation');
+        await repository.recordTuitionOverrideAudit({ actorUserId: input.grantedByUserId, actorRole: input.actorRole, action: 'tuition.override.created', before: null, after: overrideAuditPayload(createdOverride) });
         const amountLabel = input.overrideTotalAmount !== undefined
           ? `montant personnalisé ${input.overrideTotalAmount} FCFA`
           : `remise ${input.discountAmount} FCFA`;
@@ -815,13 +850,15 @@ export class FinanceService {
       const withdrawn = await repository.withdrawTuitionOverride(current.id, input.grantedByUserId, closureReason);
       if (!withdrawn) throw new FinanceModuleError('Cet ajustement a été modifié entre-temps. Actualisez le registre.', 409, 'TUITION_OVERRIDE_CONCURRENT_UPDATE');
       const override = await repository.createTuitionOverride(input);
+      const createdOverride = await repository.getActiveTuitionOverride(input.studentId, input.schoolYearId);
+      if (!createdOverride) throw new Error('Tuition override not found after creation');
       await repository.recordTuitionOverrideAudit({
         actorUserId: input.grantedByUserId, actorRole: input.actorRole,
         action: 'tuition.override.withdrawn', before: overrideAuditPayload(current), after: overrideAuditPayload(withdrawn, closureReason),
       });
       await repository.recordTuitionOverrideAudit({
         actorUserId: input.grantedByUserId, actorRole: input.actorRole,
-        action: 'tuition.override.created', before: overrideAuditPayload(current), after: overrideAuditPayload(override as TuitionOverride),
+        action: 'tuition.override.created', before: overrideAuditPayload(current), after: overrideAuditPayload(createdOverride),
       });
       await new FinancialCacheService(new FinancialCacheRepository(tx as FinanceDb)).recalcStudent(input.studentId, input.schoolYearId);
       return { override };
@@ -992,7 +1029,7 @@ export class FinanceService {
     });
   }
 
-  async upsertTuitionPlan(levelId: string, input: UpsertTuitionPlanInput) {
+  async upsertTuitionPlan(levelId: string, input: UpsertTuitionPlanInput, actor?: FinancialActor) {
     let previousDate = '';
     let previousAmount = -1;
     for (const step of input.scheduleSteps) {
@@ -1037,7 +1074,18 @@ export class FinanceService {
             }
           );
         }
+        const [previousPlan] = actor ? await repository.listTuitionPlans(input.schoolYearId, levelId) : [];
         const tuitionPlan = await repository.upsertTuitionPlan(levelId, input);
+        if (actor) {
+          const [savedPlan] = await repository.listTuitionPlans(input.schoolYearId, levelId);
+          await repository.recordFinancialAudit({
+            actorUserId: actor.userId,
+            actorRole: actor.role,
+            action: 'tuition.plan.updated',
+            before: previousPlan ? tuitionPlanAuditPayload(previousPlan) : null,
+            after: tuitionPlanAuditPayload(savedPlan ?? { ...input, level_id: levelId, school_year_id: input.schoolYearId, total_amount: input.totalAmount }),
+          });
+        }
         // Le détail financier calcule la situation en temps réel, tandis que
         // les listes et indicateurs s'appuient sur ce cache. Le recalcul est
         // dans la même transaction que le plan pour éviter tout état divergent.
@@ -1054,6 +1102,30 @@ export class FinanceService {
       }
       throw error;
     }
+  }
+
+  /** Historique d'un élément financier, du plus récent au plus ancien (50 au plus). */
+  async getChangeHistory(query: ChangeHistoryQuery) {
+    const scope: { actions: readonly string[]; match: Record<string, string> } = query.subject === 'tuition_plan'
+      ? { actions: ['tuition.plan.updated'], match: { levelId: query.level_id, schoolYearId: query.school_year_id } }
+      : query.subject === 'payment_provider'
+        ? { actions: ['payment_provider.updated'], match: { provider: query.provider } }
+        : query.subject === 'parent_alerts'
+          ? { actions: ['parent_alerts.settings.updated'], match: {} }
+          : {
+              actions: STUDENT_HISTORY_ACTIONS,
+              match: { studentId: query.student_id, ...(query.school_year_id ? { schoolYearId: query.school_year_id } : {}) },
+            };
+    const events = await this.repository.listFinancialAuditEvents({ ...scope, limit: 50 });
+    return events.map((event) => ({
+      id: event.id,
+      action: event.action,
+      actorName: event.actor_name,
+      actorRole: event.actor_role,
+      createdAt: new Date(event.created_at).toISOString(),
+      before: event.payload_before,
+      after: event.payload_after,
+    }));
   }
 
   listTuitionPlans(schoolYearId: string, levelId?: string) {
@@ -1075,13 +1147,28 @@ export class FinanceService {
       manualPaymentChannels: await this.repository.listManualPaymentChannels(),
     };
   }
-  upsertProviderSetting(input: {
+  /** Le numéro affiché aux parents est journalisé (jamais les identifiants d'API). */
+  async upsertProviderSetting(input: {
     provider: MobileMoneyProvider;
     merchantNumber: string;
     apiCredentials: Record<string, unknown>;
     isActive: boolean;
-  }) {
-    return this.repository.upsertProviderSetting({ ...input, isActive: false });
+  }, actor?: FinancialActor) {
+    if (!actor) return this.repository.upsertProviderSetting({ ...input, isActive: false });
+    return this.repository.db.transaction(async (tx) => {
+      const repository = new FinanceRepository(tx as FinanceDb);
+      const previous = (await repository.listProviderSettings() as Array<Record<string, unknown>>)
+        .find((setting) => setting.provider === input.provider);
+      const saved = await repository.upsertProviderSetting({ ...input, isActive: false }) as Record<string, unknown>;
+      await repository.recordFinancialAudit({
+        actorUserId: actor.userId,
+        actorRole: actor.role,
+        action: 'payment_provider.updated',
+        before: previous ? providerAuditPayload(previous) : null,
+        after: providerAuditPayload(saved),
+      });
+      return saved;
+    });
   }
   async getReceiptPayload(paymentId: string) {
     const payment = await this.repository.getReceiptContext(paymentId);

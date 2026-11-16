@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import { FinanceRepository, type FinanceDb } from './finance.repository.js';
 import { FinancialCacheRepository } from './financial-cache.repository.js';
 import { FinancialCacheService } from './financial-cache.service.js';
-import { FinanceModuleError } from './finance.service.js';
+import { FinanceModuleError, tuitionPlanAuditPayload, type FinancialActor } from './finance.service.js';
 import { MAX_TUITION_COPY_TARGETS, type TuitionPlanCopyInput } from './finance.types.js';
 import { logSwallowed } from '../../shared/observability/logger.js';
 
@@ -127,7 +127,7 @@ export class TuitionPlanCopyService {
     return { schoolYearId, schoolYearLabel: year.label, source: { levelId: sourceLevelId, levelName: source.levelName, plan: source.plan }, targets };
   }
 
-  async copy(sourceLevelId: string, input: TuitionPlanCopyInput): Promise<{ results: TuitionCopyResult[]; cacheRefreshed: boolean }> {
+  async copy(sourceLevelId: string, input: TuitionPlanCopyInput, actor?: FinancialActor): Promise<{ results: TuitionCopyResult[]; cacheRefreshed: boolean }> {
     const ids = input.targets.map((target) => target.levelId);
     if (new Set(ids).size !== ids.length || ids.includes(sourceLevelId) || ids.length > MAX_TUITION_COPY_TARGETS) {
       throw new FinanceModuleError('Les niveaux cibles doivent être distincts et différents du niveau source.', 400, 'INVALID_COPY_TARGETS');
@@ -140,7 +140,7 @@ export class TuitionPlanCopyService {
 
     const results: TuitionCopyResult[] = [];
     for (const target of input.targets) {
-      results.push(await this.copyToLevel(source.plan, input.schoolYearId, target));
+      results.push(await this.copyToLevel(source.plan, input.schoolYearId, target, actor));
     }
 
     // Le cache financier (statuts, indicateurs) dérive des plans : recalculé une fois pour tous les niveaux copiés.
@@ -158,7 +158,7 @@ export class TuitionPlanCopyService {
     return { results, cacheRefreshed };
   }
 
-  private async copyToLevel(plan: TuitionPlanSummary, schoolYearId: string, target: TuitionPlanCopyInput['targets'][number]): Promise<TuitionCopyResult> {
+  private async copyToLevel(plan: TuitionPlanSummary, schoolYearId: string, target: TuitionPlanCopyInput['targets'][number], actor?: FinancialActor): Promise<TuitionCopyResult> {
     try {
       return await this.db.transaction(async (tx) => {
         const db = tx as FinanceDb;
@@ -174,13 +174,28 @@ export class TuitionPlanCopyService {
             message: `${state.enrolledStudents} élève(s) inscrit(s) sur ce niveau : confirmation requise, rien n’a été modifié.`,
           };
         }
-        await new FinanceRepository(db).upsertTuitionPlan(target.levelId, {
+        const repository = new FinanceRepository(db);
+        const [previousPlan] = actor ? await repository.listTuitionPlans(schoolYearId, target.levelId) : [];
+        await repository.upsertTuitionPlan(target.levelId, {
           schoolYearId,
           totalAmount: plan.totalAmount,
           registrationAmount: plan.registrationAmount,
           currency: plan.currency,
           scheduleSteps: plan.scheduleSteps,
         });
+        if (actor) {
+          // Même journal que la saisie directe : la copie modifie les montants dus du niveau.
+          const [savedPlan] = await repository.listTuitionPlans(schoolYearId, target.levelId);
+          if (savedPlan) {
+            await repository.recordFinancialAudit({
+              actorUserId: actor.userId,
+              actorRole: actor.role,
+              action: 'tuition.plan.updated',
+              before: previousPlan ? tuitionPlanAuditPayload(previousPlan, 'copy') : null,
+              after: tuitionPlanAuditPayload(savedPlan, 'copy'),
+            });
+          }
+        }
         return { ...base, status: 'copied' };
       });
     } catch (error) {

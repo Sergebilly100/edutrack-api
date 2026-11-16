@@ -441,7 +441,8 @@ describe('parent auth + parent routes integration', () => {
         const response = await request().get('/api/v1/parent/subscription/status')
           .set('authorization', `Bearer ${login.body.accessToken}`);
         expect(response.status).toBe(200);
-        expect(response.body).toEqual({ subscription: null, offer: {
+        // Revue Alertes Parents (14/11) : `children` détaille le statut par enfant (vide sans abonnement).
+        expect(response.body).toEqual({ subscription: null, children: [], offer: {
           available, unit_price_fcfa: available ? price : null, billing: 'per_child_per_month',
         } });
       }

@@ -79,7 +79,6 @@ const UNUSED_IN_PRODUCTION_ALLOWED = new Set([
   'shared/middleware/auth.middleware.ts:requireTeacherOrDirector',
   'shared/database/real-hours-infrastructure.ts:ensureTenantRealHoursInfrastructure',
   'shared/tenancy/tenant-host.ts:resolveTenantSubdomainFromHostname',
-  'shared/utils/parent-alerts.ts:resolveParentAlertsSubscriptionStatus',
   'shared/utils/nationality.ts:listCountries',
   'shared/utils/person-name.ts:formatInitials',
   'shared/utils/users-limit.ts:buildUsersLimitReachedMessage',

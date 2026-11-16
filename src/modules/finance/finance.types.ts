@@ -13,6 +13,26 @@ export const parentReceiptParamsSchema = z.object({ studentId: uuidSchema, id: u
 export const tuitionPlanLevelParamsSchema = z.object({ levelId: uuidSchema }).strict();
 
 export const schoolYearQuerySchema = z.object({ school_year_id: uuidSchema });
+
+/**
+ * Historique d'un élément financier (« qui » et « quand » sur chaque écran, décision de Serge
+ * du 16/11 : pas de menu dédié). Lecture de public.audit_financial_events filtrée par élément.
+ */
+export const changeHistoryQuerySchema = z.discriminatedUnion('subject', [
+  z.object({ subject: z.literal('tuition_plan'), level_id: uuidSchema, school_year_id: uuidSchema }),
+  z.object({ subject: z.literal('payment_provider'), provider: z.enum(['orange_money', 'mtn_momo', 'moov_money', 'wave']) }),
+  z.object({ subject: z.literal('parent_alerts') }),
+  z.object({ subject: z.literal('student'), student_id: uuidSchema, school_year_id: uuidSchema.optional() }),
+]);
+export type ChangeHistoryQuery = z.infer<typeof changeHistoryQuerySchema>;
+
+/** Droits de lecture par sujet : ceux de l'écran où l'historique s'affiche. */
+export const CHANGE_HISTORY_PERMISSIONS = {
+  tuition_plan: ['tuition.view', 'tuition.edit'],
+  payment_provider: ['settings.school'],
+  parent_alerts: ['settings.school'],
+  student: ['tuition.view', 'payments.view', 'payments.record'],
+} as const satisfies Record<ChangeHistoryQuery['subject'], readonly string[]>;
 const cashJournalFiltersSchema = z.object({
   school_year_id: uuidSchema.optional(),
   from: civilDateSchema.optional(),

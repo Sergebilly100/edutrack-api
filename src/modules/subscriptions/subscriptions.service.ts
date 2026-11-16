@@ -8,7 +8,9 @@ import {
   isParentAlertsRenewalEligible,
 } from '../../shared/utils/parent-alerts.js';
 import type { TenantSqlExecutor } from '../../shared/database/sql-executor.js';
+import { formatCivilDate } from '../../shared/pdf/report-card-format.js';
 import {
+  addDaysIso,
   businessDateFromNowPlusDays,
   monthKeyInBusinessTimezone,
   todayInBusinessTimezone,
@@ -56,11 +58,33 @@ const executorRows = <T>(result: unknown): T[] =>
     : [];
 const EDUTRACK_COMMISSION_PCT = 15;
 
+/**
+ * Rappel envoyé 7 jours avant l'échéance. Décision C45 : le renouvellement est
+ * volontaire et se fait après l'échéance, auprès de l'école (l'ancien texte
+ * invitait à renouveler tout de suite, ce que l'API refuse).
+ */
+export const buildSubscriptionExpiryReminder = (studentName: string, endsAt: string): string =>
+  `Alertes Parents : l'abonnement de ${studentName} se termine le ${formatCivilDate(endsAt)}. `
+  + `Pour continuer à recevoir les alertes, renouvelez-le auprès de l'école à partir du ${formatCivilDate(addDaysIso(endsAt, 1))}.`;
+
 // Fenêtre pendant laquelle un abonnement peut être annulé (et donc remboursé
 // intégralement). Passé ce délai, l'annulation est refusée : la fenêtre sert à
 // corriger une erreur de saisie, pas à rembourser un service déjà consommé.
 const CANCELLATION_WINDOW_DAYS = 7;
 const CANCELLATION_WINDOW_MS = CANCELLATION_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+
+type SmsFeatureSnapshot = {
+  sms_unit_price_fcfa: number | null;
+  mandatory_at_enrollment: boolean;
+  imposed_duration_months: number | null;
+  show_on_school_receipt: boolean;
+};
+const parentAlertSettingsPayload = (feature: SmsFeatureSnapshot) => ({
+  smsUnitPriceFcfa: feature.sms_unit_price_fcfa,
+  mandatoryAtEnrollment: feature.mandatory_at_enrollment,
+  imposedDurationMonths: feature.imposed_duration_months,
+  showOnSchoolReceipt: feature.show_on_school_receipt,
+});
 
 export class SubscriptionsService {
   constructor(private readonly repository: SubscriptionsRepository) {}
@@ -174,10 +198,19 @@ export class SubscriptionsService {
                   )
                 )
               : null;
-        const monthlyAmount =
-          resolvedTotalAmount && resolvedDurationMonths
-            ? Math.round(resolvedTotalAmount / resolvedDurationMonths)
+        // Une ligne d'abonnement par enfant : le montant mensuel est la somme des tarifs
+        // mensuels des enfants couverts, pas le total divisé par des durées additionnées.
+        const explicitMonthly = isMonthHistory
+          ? row.month_monthly_amount_fcfa
+          : isActive
+            ? row.active_monthly_amount_fcfa
             : null;
+        const monthlyAmount =
+          explicitMonthly
+            ? explicitMonthly
+            : resolvedTotalAmount && resolvedDurationMonths
+              ? Math.round(resolvedTotalAmount / resolvedDurationMonths)
+              : null;
         return {
           parent_id: row.parent_id,
           full_name: row.full_name,
@@ -440,22 +473,26 @@ export class SubscriptionsService {
     if (!parent) {
       throw new SubscriptionsModuleError('Parent not found', 404, 'PARENT_NOT_FOUND');
     }
-    const latest = await this.repository.getLatestSubscription(input.parentId);
-    if (!latest) {
+    // Un abonnement par enfant : chaque enfant dont le dernier abonnement est échu
+    // (et non annulé) est renouvelé ; un enfant encore couvert ne l'est pas.
+    const candidates = await this.repository.listRenewalCandidates(input.parentId);
+    if (candidates.length === 0) {
       throw new SubscriptionsModuleError('No previous subscription found', 404, 'SUBSCRIPTION_NOT_FOUND');
     }
-    if (!isParentAlertsRenewalEligible(latest.status, latest.ends_at, todayInBusinessTimezone())) {
+    const today = todayInBusinessTimezone();
+    const eligible = candidates.filter((item) => isParentAlertsRenewalEligible(item.status, item.ends_at, today));
+    if (eligible.length === 0) {
       throw new SubscriptionsModuleError(
         'The subscription can only be renewed after it expires',
         409,
         'SUBSCRIPTION_RENEWAL_NOT_ELIGIBLE'
       );
     }
-
-    const students = await this.repository.getSubscriptionStudents(latest.id);
-    if (students.length === 0) {
+    const renewable = eligible.filter((item) => item.enrolled);
+    if (renewable.length === 0) {
       throw new SubscriptionsModuleError('No linked students', 400, 'NO_STUDENTS_LINKED');
     }
+    const lastEndsAt = renewable.reduce((max, item) => (item.ends_at > max ? item.ends_at : max), renewable[0]!.ends_at);
 
     const tenantId = await this.repository.getTenantIdBySchemaName(input.schemaName);
     if (!tenantId) {
@@ -470,25 +507,24 @@ export class SubscriptionsService {
     }
 
     const { startsAt, endsAt } = this.repository.computeRenewalStartsAndEnds(
-      latest.ends_at,
+      lastEndsAt,
       input.payload.duration_months
     );
     const actorUserId = await this.resolveActorUserId(input.actorUserId);
-    const totalAmount = feature.sms_unit_price_fcfa * students.length * input.payload.duration_months;
+    const totalAmount = feature.sms_unit_price_fcfa * renewable.length * input.payload.duration_months;
 
     const { subscriptionId, subscriptionIds } = await this.repository.renewSubscriptionTx({
       parentId: input.parentId,
       unitPriceFcfa: feature.sms_unit_price_fcfa,
-      studentCount: students.length,
+      studentCount: renewable.length,
       totalAmountFcfa: totalAmount,
       platformSharePct: Number(feature.commission_pct),
       durationMonths: input.payload.duration_months,
       startsAt,
       endsAt,
       createdBy: actorUserId,
-      autoRenewAlert: latest.auto_renew_alert,
-      studentIds: students.map((item) => item.id),
-      renewedFromSubscriptionId: latest.id,
+      autoRenewAlert: renewable[0]!.auto_renew_alert,
+      renewals: renewable.map((item) => ({ studentId: item.student_id, previousSubscriptionId: item.subscription_id })),
       paidNow: input.payload.paid_now,
       paymentMethod: input.payload.payment_method,
     });
@@ -630,16 +666,35 @@ export class SubscriptionsService {
     };
   }
 
-  async updateSchoolSmsUnitPrice(input: { schemaName: string; smsUnitPriceFcfa: number }) {
+  /** Journalise un changement de tarif ou de règles (journal financier de l'école). */
+  private async auditParentAlertSettings(
+    schemaName: string,
+    actor: { userId: string; role: string } | undefined,
+    before: SmsFeatureSnapshot | null,
+    after: SmsFeatureSnapshot
+  ): Promise<void> {
+    if (!actor) return;
+    await this.repository.auditParentAlertSettings({
+      schemaName,
+      actorId: await this.resolveActorUserId(actor.userId),
+      actorRole: actor.role,
+      before: before ? parentAlertSettingsPayload(before) : null,
+      after: parentAlertSettingsPayload(after),
+    });
+  }
+
+  async updateSchoolSmsUnitPrice(input: { schemaName: string; smsUnitPriceFcfa: number; actor?: { userId: string; role: string } }) {
     const tenantId = await this.repository.getTenantIdBySchemaName(input.schemaName);
     if (!tenantId) {
       throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
     }
 
+    const previous = input.actor ? await this.repository.getSmsFeatureByTenantId(tenantId) : null;
     const feature = await this.repository.updateSmsUnitPriceByTenantId(
       tenantId,
       input.smsUnitPriceFcfa
     );
+    await this.auditParentAlertSettings(input.schemaName, input.actor, previous, feature);
     return {
       is_enabled: feature.is_enabled,
       monetize_parent_alerts: feature.monetize_parent_alerts,
@@ -660,6 +715,7 @@ export class SubscriptionsService {
     mandatoryAtEnrollment: boolean;
     imposedDurationMonths: 1 | 3 | 6 | 12 | null;
     showOnSchoolReceipt: boolean;
+    actor?: { userId: string; role: string };
   }) {
     const tenantId = await this.repository.getTenantIdBySchemaName(input.schemaName);
     if (!tenantId) {
@@ -681,6 +737,7 @@ export class SubscriptionsService {
       imposedDurationMonths: input.mandatoryAtEnrollment ? input.imposedDurationMonths : null,
       showOnSchoolReceipt: input.showOnSchoolReceipt,
     });
+    await this.auditParentAlertSettings(input.schemaName, input.actor, current, feature);
     return {
       is_enabled: feature.is_enabled,
       monetize_parent_alerts: feature.monetize_parent_alerts,
@@ -936,14 +993,18 @@ export class SubscriptionsService {
   async runDailyMaintenance(): Promise<{
     expired: number;
     alerts: number;
-    reminders: Array<{ subscriptionId: string; studentName: string; parentPhone: string; parentName: string; endsAt: string }>;
+    reminders: Array<{ subscriptionId: string; studentName: string; parentPhone: string; parentName: string; endsAt: string; message: string }>;
   }> {
     const expired = await this.repository.expireOutdatedSubscriptions();
-    const reminders = await this.repository.listRenewalAlertsInSevenDays();
+    const reminders = (await this.repository.listRenewalAlertsInSevenDays()).map((item) => ({
+      ...item,
+      message: buildSubscriptionExpiryReminder(item.studentName, item.endsAt),
+    }));
     for (const item of reminders) {
       await this.repository.insertSubscriptionExpiryAlertLog({
+        subscriptionId: item.subscriptionId,
         parentPhone: item.parentPhone,
-        message: `La souscription Alertes Parents de ${item.studentName} expire le ${item.endsAt}. Vous pouvez la renouveler volontairement depuis le service Alertes Parents.`,
+        message: item.message,
       });
     }
     return { expired, alerts: reminders.length, reminders };

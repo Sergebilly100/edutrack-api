@@ -151,7 +151,7 @@ describe('actions de revue de conduite C28', () => {
     expect(teacherAfterPolicy.body.decisionScopes).toEqual([]);
     const roster = await request().get('/api/v1/conduct/decision-students').set(directorHeaders)
       .query({ class_id: classId, grading_period_id: periodId });
-    expect(roster.body.students).toEqual([expect.objectContaining({ id: studentId })]);
+    expect(roster.body.students).toEqual([expect.objectContaining({ id: studentId, finalNote: null })]);
 
     const opinion = await request().post('/api/v1/conduct/inputs').set(teacherHeaders)
       .send({ student_id: studentId, grading_period_id: periodId, note: 15 });
@@ -166,6 +166,10 @@ describe('actions de revue de conduite C28', () => {
     expect(decision.status, JSON.stringify(decision.body)).toBe(200);
     const decisionResolved = await request().get('/api/v1/conduct/decision-workspace').set(directorHeaders);
     expect(decisionResolved.body.decisionActions).toEqual([]);
+    // Retour Serge (14/11) : la liste des élèves affiche la note arrêtée.
+    const decidedRoster = await request().get('/api/v1/conduct/decision-students').set(directorHeaders)
+      .query({ class_id: classId, grading_period_id: periodId });
+    expect(decidedRoster.body.students).toEqual([expect.objectContaining({ id: studentId, finalNote: 16 })]);
   });
 
   it('garde exactement l’union des affectations et créneaux actifs, sans doublon', async () => {

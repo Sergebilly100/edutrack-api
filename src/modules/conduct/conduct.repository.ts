@@ -170,15 +170,18 @@ export class ConductRepository {
         conductReviewOpen: row.review_open, closedClassIds: row.closed_class_ids }));
   }
 
-  async listDecisionStudents(classId: string, gradingPeriodId: string): Promise<Array<{ id: string; fullName: string }>> {
-    const result = await this.db.execute<{ id: string; full_name: string }>(sql`
-      SELECT s.id::text, format_person_name(s.first_name, s.last_name) AS full_name
+  /** Retour Serge (14/11) : la liste montre la note déjà arrêtée, sans ouvrir chaque dossier. */
+  async listDecisionStudents(classId: string, gradingPeriodId: string): Promise<Array<{ id: string; fullName: string; finalNote: number | null }>> {
+    const result = await this.db.execute<{ id: string; full_name: string; final_note: string | null }>(sql`
+      SELECT s.id::text, format_person_name(s.first_name, s.last_name) AS full_name, cg.note::text AS final_note
       FROM classes c INNER JOIN grading_periods gp ON gp.school_year_id = c.school_year_id
       INNER JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+      LEFT JOIN conduct_grades cg ON cg.student_id = s.id AND cg.grading_period_id = gp.id
       WHERE c.id = ${classId}::uuid AND gp.id = ${gradingPeriodId}::uuid
       ORDER BY s.last_name, s.first_name
     `);
-    return getRows<{ id: string; full_name: string }>(result).map(row => ({ id: row.id, fullName: row.full_name }));
+    return getRows<{ id: string; full_name: string; final_note: string | null }>(result)
+      .map(row => ({ id: row.id, fullName: row.full_name, finalNote: row.final_note === null ? null : Number(row.final_note) }));
   }
 
   async listEligibleEducators(): Promise<Array<{ id: string; name: string }>> {

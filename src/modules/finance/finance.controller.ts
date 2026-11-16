@@ -48,6 +48,8 @@ import {
   paymentHistoryQuerySchema,
   financialAlertLogsQuerySchema,
   paymentMappingProfileBodySchema,
+  changeHistoryQuerySchema,
+  CHANGE_HISTORY_PERMISSIONS,
 } from './finance.types.js';
 
 const canSeeCancelledPayments = (request: FastifyRequest): boolean =>
@@ -590,6 +592,20 @@ export default async function financeController(
     }
   );
 
+  // « Qui » et « quand » sur chaque écran financier (plan de frais, Mobile Money, Alertes Parents, élève).
+  app.get('/api/v1/finance/change-history', {
+    preHandler: requireAnyPermission(['tuition.view', 'tuition.edit', 'settings.school', 'payments.view', 'payments.record']),
+  }, async (request, reply) => {
+    try {
+      const query = changeHistoryQuerySchema.parse(request.query);
+      const allowed: readonly string[] = CHANGE_HISTORY_PERMISSIONS[query.subject];
+      if (!allowed.some((permission) => request.permissions?.has(permission as PermissionKey))) {
+        return reply.code(403).send({ error: `Permission ${allowed.join(' or ')} required`, code: 'FORBIDDEN', statusCode: 403 });
+      }
+      return reply.send({ events: await withService(request, (service) => service.getChangeHistory(query)) });
+    } catch (error) { return handleError(request, reply, error); }
+  });
+
   app.get('/api/v1/students/:studentId/financial-status', {
     preHandler: requireAnyPermission(['tuition.view', 'payments.view', 'payments.record']),
   }, async (request, reply) => {
@@ -689,7 +705,7 @@ export default async function financeController(
       const { levelId } = tuitionPlanLevelParamsSchema.parse(request.params);
       const body = upsertTuitionPlanBodySchema.parse(request.body);
       return reply.send({ tuitionPlan: await withService(request, (service) =>
-        service.upsertTuitionPlan(levelId, body)) });
+        service.upsertTuitionPlan(levelId, body, { userId: request.user!.userId, role: request.claims!.role })) });
     } catch (error) { return handleError(request, reply, error); }
   });
 
@@ -708,7 +724,7 @@ export default async function financeController(
       const { levelId } = tuitionPlanLevelParamsSchema.parse(request.params);
       const body = tuitionPlanCopyBodySchema.parse(request.body);
       return reply.send(await withTenantSchema(request.claims!.schemaName, (db) =>
-        buildTuitionPlanCopyService(db).copy(levelId, body)));
+        buildTuitionPlanCopyService(db).copy(levelId, body, { userId: request.user!.userId, role: request.claims!.role })));
     } catch (error) { return handleError(request, reply, error); }
   });
 
@@ -773,7 +789,8 @@ export default async function financeController(
   app.put('/api/v1/payment-provider-settings', { preHandler: requirePermission('settings.school') }, async (request, reply) => {
     try {
       const body = upsertProviderSettingBodySchema.parse(request.body);
-      return reply.send({ setting: await withService(request, (service) => service.upsertProviderSetting(body)) });
+      return reply.send({ setting: await withService(request, (service) =>
+        service.upsertProviderSetting(body, { userId: request.user!.userId, role: request.claims!.role })) });
     } catch (error) { return handleError(request, reply, error); }
   });
 

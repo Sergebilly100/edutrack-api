@@ -63,6 +63,8 @@ type ParentListRow = {
   month_starts_at: string | null;
   month_created_at: string | null;
   month_days_remaining: number | null;
+  month_monthly_amount_fcfa: number | null;
+  active_monthly_amount_fcfa: number | null;
   created_by: string | null;
   created_by_name: string | null;
   students: Array<{ id: string; full_name: string }>;
@@ -79,6 +81,16 @@ type ParentDetailRow = {
 };
 
 type ParentPhoneRow = { id: string };
+
+/** Dernier abonnement de chaque enfant d'un parent (renouvellement par enfant). */
+export type RenewalCandidateRow = {
+  subscription_id: string;
+  student_id: string;
+  status: SubscriptionStatus;
+  ends_at: string;
+  auto_renew_alert: boolean;
+  enrolled: boolean;
+};
 export type EnrollmentParentContextRow = {
   student_id: string;
   student_name: string;
@@ -212,6 +224,9 @@ const assertNoOverlappingSubscription = async (
     );
   }
 };
+
+/** Référence partagée entre le journal du rappel d'échéance et son job SMS. */
+export const subscriptionExpiryQueueRef = (subscriptionId: string): string => `subscription-expiry-${subscriptionId}`;
 
 export class SubscriptionsRepository {
   constructor(private readonly tenantDb: TenantDb) {}
@@ -580,7 +595,13 @@ export class SubscriptionsRepository {
             ELSE 'expired'
           END::varchar(20) AS month_status,
           SUM(ps.total_amount_fcfa)::int AS month_total_amount_fcfa,
-          SUM(ps.duration_months)::int AS month_duration_months,
+          -- Une ligne par enfant : la durée ne s'additionne pas entre enfants.
+          MAX(ps.duration_months)::int AS month_duration_months,
+          (SUM(ps.unit_price_fcfa * ps.student_count) FILTER (
+            WHERE ps.status <> 'cancelled'
+              AND ps.starts_at <= (${monthDate}::date + INTERVAL '1 month - 1 day')::date
+              AND ps.ends_at >= ${monthDate}::date
+          ))::int AS month_monthly_amount_fcfa,
           MAX(ps.ends_at)::text AS month_ends_at,
           MIN(ps.starts_at)::text AS month_starts_at,
           MIN(ps.created_at)::text AS month_created_at,
@@ -632,7 +653,13 @@ export class SubscriptionsRepository {
             ELSE 'expired'
           END::varchar(20) AS month_status,
           SUM(ps.total_amount_fcfa)::int AS month_total_amount_fcfa,
-          SUM(ps.duration_months)::int AS month_duration_months,
+          -- Une ligne par enfant : la durée ne s'additionne pas entre enfants.
+          MAX(ps.duration_months)::int AS month_duration_months,
+          (SUM(ps.unit_price_fcfa * ps.student_count) FILTER (
+            WHERE ps.status <> 'cancelled'
+              AND ps.starts_at <= (${monthDate}::date + INTERVAL '1 month - 1 day')::date
+              AND ps.ends_at >= ${monthDate}::date
+          ))::int AS month_monthly_amount_fcfa,
           MAX(ps.ends_at)::text AS month_ends_at,
           MIN(ps.starts_at)::text AS month_starts_at,
           MIN(ps.created_at)::text AS month_created_at,
@@ -653,7 +680,8 @@ export class SubscriptionsRepository {
         SELECT
           parent_id,
           SUM(total_amount_fcfa)::int AS active_total_amount_fcfa,
-          SUM(duration_months)::int AS active_duration_months,
+          MAX(duration_months)::int AS active_duration_months,
+          SUM(unit_price_fcfa * student_count)::int AS active_monthly_amount_fcfa,
           MAX(ends_at)::text AS active_ends_at
         FROM parent_subscriptions
         WHERE status = 'active'
@@ -675,6 +703,8 @@ export class SubscriptionsRepository {
         ar.active_total_amount_fcfa,
         ar.active_duration_months,
         ar.active_ends_at,
+        ar.active_monthly_amount_fcfa,
+        mr.month_monthly_amount_fcfa,
         mr.month_total_amount_fcfa,
         mr.month_duration_months,
         mr.month_ends_at,
@@ -1155,6 +1185,36 @@ export class SubscriptionsRepository {
     return result.rows[0] ?? null;
   }
 
+  /**
+   * Dernier abonnement de chaque enfant du parent. Le modèle est « un abonnement par
+   * enfant » : renouveler à partir du seul dernier abonnement du parent ne prolongeait
+   * qu'un enfant (revue Alertes Parents du 14/11). Les anciens abonnements groupés
+   * (sans `student_id`) sont rattachés par leur lien parent-élève.
+   */
+  async listRenewalCandidates(parentId: string): Promise<RenewalCandidateRow[]> {
+    const result = await this.tenantDb.execute<RenewalCandidateRow>(sql`
+      SELECT DISTINCT ON (psl.student_id)
+        ps.id::text AS subscription_id,
+        psl.student_id::text AS student_id,
+        ps.status::text AS status,
+        ps.ends_at::text AS ends_at,
+        ps.auto_renew_alert,
+        EXISTS (
+          SELECT 1
+          FROM classes c
+          INNER JOIN school_years sy ON sy.id = c.school_year_id AND sy.status = 'active'
+          WHERE ${confirmedSchoolStudent(sql`psl.student_id`, sql`c.school_year_id`, sql`c.id`)}
+        ) AS enrolled
+      FROM parent_student_links psl
+      INNER JOIN parent_subscriptions ps
+        ON ps.parent_id = psl.parent_id
+       AND (ps.student_id = psl.student_id OR (ps.student_id IS NULL AND ps.id = psl.subscription_id))
+      WHERE psl.parent_id = ${parentId}::uuid
+      ORDER BY psl.student_id, ps.ends_at DESC, ps.created_at DESC
+    `);
+    return result.rows;
+  }
+
   async getActiveSubscriptionByParentId(parentId: string): Promise<{ id: string } | null> {
     const today = todayInBusinessTimezone();
     const result = await this.tenantDb.execute<{ id: string }>(sql`
@@ -1186,6 +1246,27 @@ export class SubscriptionsRepository {
       throw new Error('Failed to update parent contact');
     }
     return row;
+  }
+
+  /** Retour Serge (14/11) : le tarif et les règles des Alertes Parents changent les montants encaissés. */
+  async auditParentAlertSettings(params: {
+    schemaName: string;
+    actorId: string;
+    actorRole: string;
+    before: Record<string, unknown> | null;
+    after: Record<string, unknown>;
+  }): Promise<void> {
+    await publicDb.execute(sql`
+      INSERT INTO public.audit_financial_events (
+        tenant_id, actor_id, actor_role, action, payload_before, payload_after
+      )
+      SELECT t.id, ${params.actorId}::uuid, ${params.actorRole}, 'parent_alerts.settings.updated',
+             ${params.before === null ? null : JSON.stringify(params.before)}::jsonb,
+             ${JSON.stringify(params.after)}::jsonb
+      FROM public.tenants t
+      WHERE t.schema_name = ${params.schemaName}
+      LIMIT 1
+    `);
   }
 
   async auditParentContactUpdate(params: {
@@ -1341,6 +1422,12 @@ export class SubscriptionsRepository {
     `);
   }
 
+  /**
+   * Revenu proratisé du mois : chaque abonnement encaissé compte pour 1/N de ses
+   * encaissements sur chacun de ses N mois, à partir du mois de début. L'ancienne
+   * lecture ne retenait que les paiements du mois (un abonnement de 12 mois comptait
+   * 1/12 le premier mois puis plus rien).
+   */
   async computeMonthlyRevenue(month: string): Promise<{ total_subscriptions_fcfa: number; subscription_count: number }> {
     const monthDate = firstDayOfMonth(month);
     const result = await this.tenantDb.execute<{ total: string | number; count: number }>(sql`
@@ -1349,8 +1436,10 @@ export class SubscriptionsRepository {
         COUNT(DISTINCT ps.id)::int AS count
       FROM subscription_payments sp
       INNER JOIN parent_subscriptions ps ON ps.id = sp.subscription_id
-      WHERE DATE_TRUNC('month', sp.paid_at)::date = ${monthDate}::date
-        AND ps.status <> 'cancelled'
+      WHERE ps.status <> 'cancelled'
+        AND ps.duration_months > 0
+        AND DATE_TRUNC('month', ps.starts_at)::date <= ${monthDate}::date
+        AND (DATE_TRUNC('month', ps.starts_at) + (ps.duration_months - 1) * INTERVAL '1 month')::date >= ${monthDate}::date
     `);
     return {
       total_subscriptions_fcfa: Math.round(Number(result.rows[0]?.total ?? 0)),
@@ -1379,6 +1468,7 @@ export class SubscriptionsRepository {
       SELECT COUNT(*)::int AS count
       FROM parent_subscriptions
       WHERE DATE_TRUNC('month', created_at)::date = ${monthDate}::date
+        AND status <> 'cancelled'
     `);
     const collectedResult = await this.tenantDb.execute<{ total: string | number }>(sql`
       SELECT COALESCE(SUM(sp.amount_fcfa), 0) AS total
@@ -1841,13 +1931,21 @@ export class SubscriptionsRepository {
     }));
   }
 
+  /**
+   * Le worker SMS met le journal à jour par `provider_ref = queueRef` : sans cette
+   * référence, la ligne restait « en file » pour toujours (revue du 14/11).
+   */
   async insertSubscriptionExpiryAlertLog(params: {
+    subscriptionId: string;
     parentPhone: string;
     message: string;
   }): Promise<void> {
     await this.tenantDb.execute(sql`
-      INSERT INTO notifications_log (type, recipient_phone, message, status)
-      VALUES ('subscription_expiry_alert', ${params.parentPhone}, ${params.message}, 'queued')
+      INSERT INTO notifications_log (type, recipient_phone, message, status, provider_ref, related_id)
+      VALUES (
+        'subscription_expiry_alert', ${params.parentPhone}, ${params.message}, 'queued',
+        ${subscriptionExpiryQueueRef(params.subscriptionId)}, ${params.subscriptionId}::uuid
+      )
     `);
   }
 
@@ -1949,8 +2047,8 @@ export class SubscriptionsRepository {
     endsAt: string;
     createdBy: string;
     autoRenewAlert: boolean;
-    studentIds: string[];
-    renewedFromSubscriptionId?: string;
+    /** Un renouvellement par enfant, rattaché à son dernier abonnement. */
+    renewals: Array<{ studentId: string; previousSubscriptionId: string }>;
     paidNow: boolean;
     paymentMethod: string;
   }): Promise<{ subscriptionId: string; subscriptionIds: string[] }> {
@@ -1958,11 +2056,12 @@ export class SubscriptionsRepository {
       // Audit F-T7-22 : un double clic ou un rejeu ne renouvelle (et n'encaisse)
       // qu'une fois. L'éligibilité est relue sous le verrou du parent.
       await lockParentSubscriptions(tx, params.parentId);
-      if (params.renewedFromSubscriptionId) {
+      const previousIds = params.renewals.map((item) => item.previousSubscriptionId);
+      if (previousIds.length > 0) {
         const already = await tx.execute<{ id: string }>(sql`
           SELECT id::text FROM parent_subscriptions
           WHERE parent_id = ${params.parentId}::uuid
-            AND renewed_from_subscription_id = ${params.renewedFromSubscriptionId}::uuid
+            AND renewed_from_subscription_id IN (${sql.join(previousIds.map((id) => sql`${id}::uuid`), sql`, `)})
           LIMIT 1
         `);
         if (already.rows.length > 0) {
@@ -1970,10 +2069,13 @@ export class SubscriptionsRepository {
         }
       }
       await assertNoOverlappingSubscription(tx, {
-        parentId: params.parentId, studentIds: params.studentIds, startsAt: params.startsAt, endsAt: params.endsAt,
+        parentId: params.parentId,
+        studentIds: params.renewals.map((item) => item.studentId),
+        startsAt: params.startsAt,
+        endsAt: params.endsAt,
       });
       const subscriptionIds: string[] = [];
-      for (const studentId of params.studentIds) {
+      for (const { studentId, previousSubscriptionId } of params.renewals) {
         const studentAmount = params.unitPriceFcfa * params.durationMonths;
         const platformShareAmount = Math.round(studentAmount * params.platformSharePct / 100);
         const subResult = await tx.execute<{ id: string }>(sql`
@@ -1985,7 +2087,7 @@ export class SubscriptionsRepository {
           ) VALUES (
             ${studentId}::uuid, ${params.parentId}::uuid, ${params.unitPriceFcfa}, 1, ${studentAmount},
             ${params.platformSharePct}, ${platformShareAmount}, ${params.durationMonths},
-            ${params.renewedFromSubscriptionId ?? null}::uuid,
+            ${previousSubscriptionId}::uuid,
             ${params.startsAt}::date, ${params.endsAt}::date, 'active',
             ${params.autoRenewAlert}, 0, ${params.createdBy}::uuid
           )
@@ -2014,7 +2116,7 @@ export class SubscriptionsRepository {
         await tx.execute(sql`
           INSERT INTO parent_subscription_events (subscription_id, action, actor_user_id, metadata)
           VALUES (${subscriptionId}::uuid, 'renewed', ${params.createdBy}::uuid,
-            jsonb_build_object('previousSubscriptionId', ${params.renewedFromSubscriptionId ?? null}::text,
+            jsonb_build_object('previousSubscriptionId', ${previousSubscriptionId}::text,
               'studentId', ${studentId}::text, 'startsAt', ${params.startsAt}::text, 'endsAt', ${params.endsAt}::text,
               'paidNow', ${params.paidNow}::boolean))
         `);

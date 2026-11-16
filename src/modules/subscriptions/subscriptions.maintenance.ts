@@ -5,7 +5,7 @@ import { Redis } from 'ioredis';
 
 import { db, withTenantSchema } from '../../shared/database/db.js';
 import type { NotificationJobData } from '../notifications/notifications.queue.js';
-import { SubscriptionsRepository } from './subscriptions.repository.js';
+import { SubscriptionsRepository, subscriptionExpiryQueueRef } from './subscriptions.repository.js';
 import { SubscriptionsService } from './subscriptions.service.js';
 import { logger } from '../../shared/observability/logger.js';
 import { listOperationalTenantSchemas } from '../../shared/queue/tenant-dispatch.js';
@@ -69,11 +69,11 @@ export const createSubscriptionMaintenanceWorker = (
             type: 'send-sms',
             to: reminder.parentPhone,
             recipientPhone: reminder.parentPhone,
-            message: `La souscription Alertes Parents de ${reminder.studentName} expire le ${reminder.endsAt}. Vous pouvez la renouveler volontairement depuis le service Alertes Parents.`,
+            message: reminder.message,
             notificationType: 'subscription_expiry_alert',
             schemaName,
             relatedId: reminder.subscriptionId,
-            queueRef: `subscription-expiry-${reminder.subscriptionId}`,
+            queueRef: subscriptionExpiryQueueRef(reminder.subscriptionId),
           }, {
             jobId: `subscription-expiry-${schemaName}-${reminder.subscriptionId}`,
             removeOnComplete: 100,

@@ -1,7 +1,9 @@
 import argon2 from 'argon2';
 import { resolveScheduleSubjectDisplay } from '../../shared/utils/schedule-subject-display.js';
+import { resolveParentAlertsSubscriptionStatus } from '../../shared/utils/parent-alerts.js';
+import { todayInBusinessTimezone } from '../../shared/utils/business-time.js';
 
-import { ParentPortalRepository } from './parent-portal.repository.js';
+import { ParentPortalRepository, type ChildSubscriptionRow } from './parent-portal.repository.js';
 import type { TenantDb } from './parent-portal.repository.js';
 import type {
   ParentGradeEvaluation,
@@ -437,8 +439,24 @@ export class ParentPortalService {
       auto_renew_alert: boolean;
     } | null;
     offer: { available: boolean; unit_price_fcfa: number | null; billing: 'per_child_per_month' };
+    children: Array<{ student_id: string; student_name: string; status: ParentSubscriptionStatus; ends_at: string; days_remaining: number }>;
   }> {
-    const row = await this.repository.getActiveOrLatestSubscription(context.parentId);
+    const today = todayInBusinessTimezone();
+    const daysUntil = (endsAt: string) => Math.max(0, Math.round(
+      (new Date(`${endsAt}T00:00:00.000Z`).getTime() - new Date(`${today}T00:00:00.000Z`).getTime()) / 86_400_000
+    ));
+    const childRows = await this.repository.listChildSubscriptions(context.parentId);
+    const children = childRows.map((child) => ({
+      student_id: child.student_id,
+      student_name: child.student_name,
+      // Revue du 14/11 : un abonnement échu reste « actif » jusqu'à l'expiration nocturne.
+      status: resolveParentAlertsSubscriptionStatus(child.status, child.ends_at, today),
+      ends_at: child.ends_at,
+      days_remaining: daysUntil(child.ends_at),
+    }));
+    const row = childRows.length > 0
+      ? summarizeChildSubscriptions(childRows, today)
+      : await this.repository.getActiveOrLatestSubscription(context.parentId);
     const feature = await this.repository.getSmsOfferSettings();
     const unitPrice = feature?.sms_unit_price_fcfa ?? null;
     const available = feature?.is_enabled === true && feature.monetize_parent_alerts === true
@@ -449,22 +467,22 @@ export class ParentPortalService {
       billing: 'per_child_per_month' as const,
     };
     if (!row) {
-      return { subscription: null, offer };
+      return { subscription: null, offer, children };
     }
 
-    const now = new Date();
-    const end = new Date(`${row.ends_at}T00:00:00.000Z`);
-    const daysRemaining = Math.max(0, Math.ceil((end.getTime() - now.getTime()) / (24 * 3600 * 1000)));
-
+    const status = resolveParentAlertsSubscriptionStatus(row.status, row.ends_at, today);
     return {
       offer,
+      children,
       subscription: {
-        status: row.status,
+        status,
         starts_at: row.starts_at,
         ends_at: row.ends_at,
-        days_remaining: daysRemaining,
+        days_remaining: status === 'active' ? daysUntil(row.ends_at) : 0,
         student_count: row.student_count,
-        monthly_amount_fcfa: Math.round(row.total_amount_fcfa / Math.max(1, row.duration_months)),
+        monthly_amount_fcfa: 'monthly_amount_fcfa' in row
+          ? row.monthly_amount_fcfa
+          : Math.round(row.total_amount_fcfa / Math.max(1, row.duration_months)),
         total_amount_fcfa: row.total_amount_fcfa,
         duration_months: row.duration_months,
         auto_renew_alert: row.auto_renew_alert,
@@ -488,6 +506,30 @@ export class ParentPortalService {
     await this.repository.updateParentPassword(context.parentId, hash);
   }
 }
+
+/**
+ * Synthèse des abonnements des enfants : les enfants couverts s'il y en a (échéance
+ * la plus proche, tarif mensuel cumulé), sinon les derniers abonnements échus.
+ */
+const summarizeChildSubscriptions = (rows: ChildSubscriptionRow[], today: string) => {
+  const active = rows.filter((row) => resolveParentAlertsSubscriptionStatus(row.status, row.ends_at, today) === 'active');
+  const scope = active.length > 0 ? active : rows.filter((row) => row.status !== 'cancelled');
+  const selected = scope.length > 0 ? scope : rows;
+  const reference = active.length > 0
+    ? selected.reduce((soonest, row) => (row.ends_at < soonest.ends_at ? row : soonest))
+    : selected.reduce((latest, row) => (row.ends_at > latest.ends_at ? row : latest));
+  const distinct = [...new Map(selected.map((row) => [row.id, row])).values()];
+  return {
+    status: reference.status,
+    starts_at: reference.starts_at,
+    ends_at: reference.ends_at,
+    student_count: selected.length,
+    monthly_amount_fcfa: selected.reduce((sum, row) => sum + row.unit_price_fcfa, 0),
+    total_amount_fcfa: distinct.reduce((sum, row) => sum + row.total_amount_fcfa, 0),
+    duration_months: Math.max(...selected.map((row) => row.duration_months)),
+    auto_renew_alert: selected.some((row) => row.auto_renew_alert),
+  };
+};
 
 export const buildParentPortalService = (db: TenantDb): ParentPortalService => {
   return new ParentPortalService(new ParentPortalRepository(db));

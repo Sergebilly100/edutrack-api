@@ -61,6 +61,12 @@ type ActiveSubscriptionRow = {
   auto_renew_alert: boolean;
 };
 
+export type ChildSubscriptionRow = ActiveSubscriptionRow & {
+  student_id: string;
+  student_name: string;
+  unit_price_fcfa: number;
+};
+
 type ScheduleRow = {
   schedule_id: string;
   day_of_week: number;
@@ -560,6 +566,40 @@ export class ParentPortalRepository {
     `);
 
     return result.rows[0] ?? null;
+  }
+
+  /**
+   * Abonnement en vigueur (sinon le plus récent) de chaque enfant du parent : une
+   * ligne d'abonnement par enfant, le portail ne peut plus n'en montrer qu'une.
+   */
+  async listChildSubscriptions(parentId: string): Promise<ChildSubscriptionRow[]> {
+    const businessToday = todayInBusinessTimezone();
+    const result = await this.db.execute<ChildSubscriptionRow>(sql`
+      SELECT DISTINCT ON (psl.student_id)
+        psl.student_id::text AS student_id,
+        format_person_name(s.first_name, s.last_name) AS student_name,
+        ps.id::text,
+        ps.status::text AS status,
+        ps.starts_at::text,
+        ps.ends_at::text,
+        ps.unit_price_fcfa,
+        ps.student_count,
+        ps.total_amount_fcfa,
+        ps.duration_months,
+        ps.auto_renew_alert
+      FROM parent_student_links psl
+      INNER JOIN students s ON s.id = psl.student_id
+      INNER JOIN parent_subscriptions ps
+        ON ps.parent_id = psl.parent_id
+       AND (ps.student_id = psl.student_id OR (ps.student_id IS NULL AND ps.id = psl.subscription_id))
+      WHERE psl.parent_id = ${parentId}::uuid
+      ORDER BY
+        psl.student_id,
+        CASE WHEN ps.status = 'active' AND ps.ends_at >= ${businessToday}::date THEN 0 ELSE 1 END,
+        ps.ends_at DESC,
+        ps.created_at DESC
+    `);
+    return result.rows;
   }
 
   async countAbsencesForStudentInRange(input: {

@@ -844,8 +844,45 @@ export class FinanceRepository {
     return row ? { id: String(row.id), studentId: String(row.student_id), schoolYearId: String(row.school_year_id), overrideTotalAmount: row.override_total_amount === null ? null : FinanceRepository.toNumber(row.override_total_amount as string | number), discountAmount: row.discount_amount === null ? null : FinanceRepository.toNumber(row.discount_amount as string | number), reason: String(row.reason), grantedByUserId: String(row.granted_by_user_id), status: 'withdrawn', createdAt: row.created_at as string | Date } : null;
   }
 
+  /**
+   * Journal financier de l'école (public.audit_financial_events), dans la transaction
+   * de l'appelant. Retour Serge (14/11) : toute action financière doit être retraçable.
+   */
+  async recordFinancialAudit(input: { actorUserId: string; actorRole: string; action: string; before: Record<string, unknown> | null; after: Record<string, unknown> }): Promise<void> {
+    await this.db.execute(sql`
+      INSERT INTO public.audit_financial_events (
+        tenant_id, actor_id, actor_role, action, payload_before, payload_after
+      )
+      SELECT id, ${input.actorUserId}::uuid, ${input.actorRole}, ${input.action},
+             ${input.before === null ? null : JSON.stringify(input.before)}::jsonb,
+             ${JSON.stringify(input.after)}::jsonb
+      FROM public.tenants WHERE schema_name = current_schema()
+    `);
+  }
+
+  /** Lecture du journal financier de l'école, filtrée par actions et par champs du contenu. */
+  async listFinancialAuditEvents(input: { actions: readonly string[]; match: Record<string, string>; limit: number }) {
+    const conditions = Object.entries(input.match).map(([key, value]) =>
+      sql`(event.payload_after->>${key} = ${value} OR event.payload_before->>${key} = ${value})`);
+    const result = await this.db.execute(sql`
+      SELECT event.id::text AS id, event.action, event.actor_role, event.created_at,
+             actor.name AS actor_name, event.payload_before, event.payload_after
+      FROM public.audit_financial_events event
+      LEFT JOIN users actor ON actor.id = event.actor_id
+      WHERE event.tenant_id = (SELECT id FROM public.tenants WHERE schema_name = current_schema())
+        AND event.action IN (${sql.join(input.actions.map((action) => sql`${action}`), sql`, `)})
+        ${conditions.length > 0 ? sql`AND ${sql.join(conditions, sql` AND `)}` : sql``}
+      ORDER BY event.created_at DESC, event.id DESC
+      LIMIT ${input.limit}
+    `);
+    return rows<{
+      id: string; action: string; actor_role: string | null; created_at: string | Date; actor_name: string | null;
+      payload_before: Record<string, unknown> | null; payload_after: Record<string, unknown>;
+    }>(result);
+  }
+
   async recordTuitionOverrideAudit(input: { actorUserId: string; actorRole: string; action: 'tuition.override.created' | 'tuition.override.withdrawn'; before: Record<string, unknown> | null; after: Record<string, unknown> }) {
-    await this.db.execute(sql`INSERT INTO public.audit_financial_events (tenant_id, actor_id, actor_role, action, payload_before, payload_after) SELECT id, ${input.actorUserId}::uuid, ${input.actorRole}, ${input.action}, ${input.before === null ? null : JSON.stringify(input.before)}::jsonb, ${JSON.stringify(input.after)}::jsonb FROM public.tenants WHERE schema_name=current_schema()`);
+    await this.recordFinancialAudit(input);
   }
 
   async getSchoolYearDateRange(schoolYearId: string): Promise<{ startDate: string; endDate: string } | null> {
@@ -958,15 +995,7 @@ export class FinanceRepository {
     before: Record<string, unknown> | null;
     after: Record<string, unknown>;
   }): Promise<void> {
-    await this.db.execute(sql`
-      INSERT INTO public.audit_financial_events (
-        tenant_id, actor_id, actor_role, action, payload_before, payload_after
-      )
-      SELECT id, ${input.actorUserId}::uuid, ${input.actorRole}, ${input.action},
-             ${input.before === null ? null : JSON.stringify(input.before)}::jsonb,
-             ${JSON.stringify(input.after)}::jsonb
-      FROM public.tenants WHERE schema_name = current_schema()
-    `);
+    await this.recordFinancialAudit(input);
   }
 
   async notifyDirectorOfOverride(input: {

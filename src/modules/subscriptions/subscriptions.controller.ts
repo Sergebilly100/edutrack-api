@@ -152,6 +152,7 @@ export default async function subscriptionsController(
           return service.updateSchoolSmsUnitPrice({
             schemaName: claims.schemaName,
             smsUnitPriceFcfa: body.sms_unit_price_fcfa,
+            actor: { userId: request.user!.userId, role: claims.role },
           });
         });
         return reply.send(result);
@@ -176,6 +177,7 @@ export default async function subscriptionsController(
             mandatoryAtEnrollment: body.mandatory_at_enrollment,
             imposedDurationMonths: body.imposed_duration_months,
             showOnSchoolReceipt: body.show_on_school_receipt,
+            actor: { userId: request.user!.userId, role: claims.role },
           });
         });
         return reply.send(result);

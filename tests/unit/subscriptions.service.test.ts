@@ -22,6 +22,7 @@ const buildRepositoryMock = () => ({
   getParentById: vi.fn(),
   getLatestSubscription: vi.fn(),
   getSubscriptionStudents: vi.fn(),
+  listRenewalCandidates: vi.fn(),
   getSubscriptionById: vi.fn(),
   updateSubscriptionStatus: vi.fn(),
   auditSubscriptionCancellation: vi.fn(),
@@ -265,8 +266,9 @@ describe('subscriptions.service', () => {
     it('renouvelle une souscription expirée à partir du jour courant', async () => {
       const repository = buildRepositoryMock();
       repository.getParentById.mockResolvedValue({ id: 'parent-1' });
-      repository.getLatestSubscription.mockResolvedValue({ id: 'sub-old', status: 'expired', ends_at: '2020-02-15', auto_renew_alert: false });
-      repository.getSubscriptionStudents.mockResolvedValue([{ id: 'student-1' }]);
+      repository.listRenewalCandidates.mockResolvedValue([
+        { subscription_id: 'sub-old', student_id: 'student-1', status: 'expired', ends_at: '2020-02-15', auto_renew_alert: false, enrolled: true },
+      ]);
       repository.getTenantIdBySchemaName.mockResolvedValue('tenant-1');
       repository.getSmsFeatureByTenantId.mockResolvedValue({ sms_unit_price_fcfa: 1000, is_enabled: true, monetize_parent_alerts: true, sms_cap_per_student: 60 });
       const today = new Date().toISOString().slice(0, 10);
@@ -286,8 +288,9 @@ describe('subscriptions.service', () => {
     it('starts_at = today si abonnement expiré depuis longtemps', async () => {
       const repository = buildRepositoryMock();
       repository.getParentById.mockResolvedValue({ id: 'parent-1' });
-      repository.getLatestSubscription.mockResolvedValue({ id: 'sub-old', status: 'expired', ends_at: '2020-01-01', auto_renew_alert: false });
-      repository.getSubscriptionStudents.mockResolvedValue([{ id: 'student-1' }]);
+      repository.listRenewalCandidates.mockResolvedValue([
+        { subscription_id: 'sub-old', student_id: 'student-1', status: 'expired', ends_at: '2020-01-01', auto_renew_alert: false, enrolled: true },
+      ]);
       repository.getTenantIdBySchemaName.mockResolvedValue('tenant-1');
       repository.getSmsFeatureByTenantId.mockResolvedValue({ sms_unit_price_fcfa: 1000, is_enabled: true, monetize_parent_alerts: true, sms_cap_per_student: 60 });
       const today = new Date().toISOString().slice(0, 10);
@@ -303,10 +306,42 @@ describe('subscriptions.service', () => {
       expect(result.starts_at).toBe(today);
     });
 
+    it('revue Alertes Parents : renouvelle chaque enfant échu, pas celui encore couvert', async () => {
+      const repository = buildRepositoryMock();
+      repository.getParentById.mockResolvedValue({ id: 'parent-1' });
+      repository.listRenewalCandidates.mockResolvedValue([
+        { subscription_id: 'sub-a', student_id: 'student-a', status: 'expired', ends_at: '2020-02-15', auto_renew_alert: false, enrolled: true },
+        { subscription_id: 'sub-b', student_id: 'student-b', status: 'expired', ends_at: '2020-02-10', auto_renew_alert: false, enrolled: true },
+        { subscription_id: 'sub-c', student_id: 'student-c', status: 'active', ends_at: '2099-02-15', auto_renew_alert: false, enrolled: true },
+      ]);
+      repository.getTenantIdBySchemaName.mockResolvedValue('tenant-1');
+      repository.getSmsFeatureByTenantId.mockResolvedValue({ sms_unit_price_fcfa: 1000, is_enabled: true, monetize_parent_alerts: true, commission_pct: 15 });
+      repository.computeRenewalStartsAndEnds.mockReturnValue({ startsAt: '2026-11-14', endsAt: '2027-01-14' });
+      repository.renewSubscriptionTx.mockResolvedValue({ subscriptionId: 'sub-new', subscriptionIds: ['n1', 'n2'] });
+
+      const service = new SubscriptionsService(repository as never);
+      const result = await service.renewParentSubscription({
+        parentId: 'parent-1', actorUserId: 'user-1', schemaName: 'school_test',
+        payload: { duration_months: 2, payment_method: 'cash', paid_now: true },
+      });
+
+      expect(repository.computeRenewalStartsAndEnds).toHaveBeenCalledWith('2020-02-15', 2);
+      expect(repository.renewSubscriptionTx).toHaveBeenCalledWith(expect.objectContaining({
+        totalAmountFcfa: 4000,
+        renewals: [
+          { studentId: 'student-a', previousSubscriptionId: 'sub-a' },
+          { studentId: 'student-b', previousSubscriptionId: 'sub-b' },
+        ],
+      }));
+      expect(result.total_amount_fcfa).toBe(4000);
+    });
+
     it('refuse le renouvellement avant expiration', async () => {
       const repository = buildRepositoryMock();
       repository.getParentById.mockResolvedValue({ id: 'parent-1' });
-      repository.getLatestSubscription.mockResolvedValue({ id: 'sub-active', status: 'active', ends_at: '2099-02-15' });
+      repository.listRenewalCandidates.mockResolvedValue([
+        { subscription_id: 'sub-active', student_id: 'student-1', status: 'active', ends_at: '2099-02-15', auto_renew_alert: false, enrolled: true },
+      ]);
       const service = new SubscriptionsService(repository as never);
 
       await expect(service.renewParentSubscription({

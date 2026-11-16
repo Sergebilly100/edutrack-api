@@ -151,7 +151,8 @@ describe('C16 — statut abonnement parent sur API et base réelles', () => {
       await setOffer(true, false, price);
       const free = await statusFor(parents.absent);
       expect(free.status).toBe(200);
-      expect(free.body).toEqual({ subscription: null, offer: hidden });
+      // Revue Alertes Parents (14/11) : `children` détaille le statut par enfant (vide sans abonnement).
+      expect(free.body).toEqual({ subscription: null, offer: hidden, children: [] });
       // Monétisé sans tarif : le parent abonné garde son abonnement, l'offre reste cachée.
       for (const unitPrice of [null, 0] as const) {
         await setOffer(true, true, unitPrice);
