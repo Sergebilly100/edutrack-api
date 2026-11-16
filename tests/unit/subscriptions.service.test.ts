@@ -604,7 +604,7 @@ describe('subscriptions.service', () => {
     it('ajoute le statut d’abonnement et préfixe le téléphone', async () => {
       const repository = buildRepositoryMock();
       repository.listEnrolledParents.mockResolvedValue({ total: 2, rows: [
-        { phone_key: '0700000001', parent_name: 'Koné Awa', parent_email: null, students: [{ id: 's1', full_name: 'A', class_name: '6e A', matricule: 'M1' }, { id: 's2', full_name: 'B', class_name: '4e B', matricule: null }], parent_id: null, subscription_id: null, subscription_status: null, subscription_ends_at: null },
+        { phone_key: '0700000001', parent_name: 'Koné Awa', parent_email: null, students: [{ id: 's1', full_name: 'A', class_id: 'c1', class_name: '6e A', matricule: 'M1' }, { id: 's2', full_name: 'B', class_id: 'c2', class_name: '4e B', matricule: null }], parent_id: null, subscription_id: null, subscription_status: null, subscription_ends_at: null },
         { phone_key: '0700000002', parent_name: 'Yao', parent_email: null, students: [], parent_id: 'p2', subscription_id: 'sub2', subscription_status: 'active', subscription_ends_at: '2000-01-01' },
       ] });
       const service = new SubscriptionsService(repository as never);

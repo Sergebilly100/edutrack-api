@@ -86,6 +86,21 @@ describe('subscriptions integration (real db)', () => {
     assignmentId = assignmentRows[0]?.id ?? null;
   });
 
+  it('GET /api/v1/subscriptions/enrolled-parents renvoie la classe (id et nom) de chaque élève du parent', async () => {
+    const headers = await getAuthHeaders('director');
+    const response = await request().get('/api/v1/subscriptions/enrolled-parents?search=2250700001111').set(headers);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    const parent = response.body.data.find((item: { phone: string }) => item.phone === '2250700001111');
+    expect(parent).toBeDefined();
+    expect(parent.students).toEqual([
+      expect.objectContaining({ id: studentIds[0], class_id: expect.any(String), class_name: expect.any(String) }),
+    ]);
+
+    // Même résultat avec le numéro national (10 chiffres) ou un fragment.
+    const national = await request().get('/api/v1/subscriptions/enrolled-parents?search=0700001111').set(headers);
+    expect(national.body.data.map((item: { phone: string }) => item.phone)).toContain('2250700001111');
+  });
+
   it('POST /api/v1/subscriptions/parents sans feature activée → 422', async () => {
     const headers = await getAuthHeaders('director');
     const response = await request()

@@ -22,6 +22,7 @@ import {
   cancelPaymentBodySchema,
   grantTuitionOverrideBodySchema,
   agreementsRegisterQuerySchema,
+  overridesSummaryQuerySchema,
   agreementDetailParamsSchema,
   withdrawTuitionOverrideBodySchema,
   parentReceiptParamsSchema,
@@ -640,6 +641,9 @@ export default async function financeController(
   });
   app.get('/api/v1/finance/agreements', { preHandler: requireAnyPermission(['tuition.view', 'tuition.grant_discount', 'tuition.manage_student_schedule']) }, async (request, reply) => {
     try { const query = agreementsRegisterQuerySchema.parse(request.query); return reply.send(await withService(request, (service) => service.listAgreementsRegister({ schoolYearId: query.school_year_id, kind: query.kind, search: query.search, studentId: query.student_id, classId: query.class_id, levelId: query.level_id, from: query.from, to: query.to, status: query.status, page: query.page, limit: query.limit }))); } catch (error) { return handleError(request, reply, error); }
+  });
+  app.get('/api/v1/finance/agreements/overrides-summary', { preHandler: requireAnyPermission(['tuition.view', 'tuition.grant_discount', 'tuition.manage_student_schedule']) }, async (request, reply) => {
+    try { const query = overridesSummaryQuerySchema.parse(request.query); return reply.send(await withService(request, (service) => service.getOverridesSummary(query.school_year_id))); } catch (error) { return handleError(request, reply, error); }
   });
   app.get('/api/v1/finance/agreements/:kind/:agreementId', { preHandler: requireAnyPermission(['tuition.view', 'tuition.grant_discount', 'tuition.manage_student_schedule']) }, async (request, reply) => {
     try { const params = agreementDetailParamsSchema.parse(request.params); return reply.send(await withService(request, (service) => service.getAgreementDetail(params.kind, params.agreementId))); } catch (error) { return handleError(request, reply, error); }

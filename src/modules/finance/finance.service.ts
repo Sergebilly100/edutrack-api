@@ -240,6 +240,7 @@ export class FinanceService {
     return detail;
   }
   async getAgreementsMetrics(schoolYearId: string) { return this.repository.getAgreementsMetrics(schoolYearId); }
+  async getOverridesSummary(schoolYearId: string) { return this.repository.getOverridesSummary(schoolYearId); }
 
   async listFinancialRecentPayments(schoolYearId?: string) {
     const cache = new FinancialCacheService(new FinancialCacheRepository(this.repository.db));

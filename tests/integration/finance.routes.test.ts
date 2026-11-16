@@ -456,6 +456,21 @@ describe('finance routes integration', () => {
     expect(summary.status, JSON.stringify(summary.body)).toBe(200);
     expect(summary.body.agreementMetrics).toMatchObject({ activeOverrides: 1, activeSchedules: 0 });
 
+    const overridesSummary = await request()
+      .get(`/api/v1/finance/agreements/overrides-summary?school_year_id=${context.schoolYearId}`)
+      .set(context.headers);
+    expect(overridesSummary.status, JSON.stringify(overridesSummary.body)).toBe(200);
+    expect(overridesSummary.body).toEqual({
+      beneficiaries: 1,
+      discountCount: 1,
+      customTotalCount: 0,
+      totalDiscounts: 15_000,
+      lateCount: expect.any(Number),
+      lateAmount: expect.any(Number),
+      totalPaid: 0,
+      remainingDue: expect.any(Number),
+    });
+
     const detail = await request()
       .get(`/api/v1/finance/agreements/overrides/${response.body.override.id}`)
       .set(context.headers);
@@ -490,6 +505,13 @@ describe('finance routes integration', () => {
       expect.objectContaining({ id: response.body.override.id, status: 'withdrawn' }),
       expect.objectContaining({ id: replacement.body.override.id, status: 'active', discount_amount: 15_000 }),
     ]));
+
+    // L'accord remplacé n'est plus compté : un seul bénéficiaire actif, pas de double comptage.
+    const afterReplacement = await request()
+      .get(`/api/v1/finance/agreements/overrides-summary?school_year_id=${context.schoolYearId}`)
+      .set(context.headers);
+    expect(afterReplacement.status, JSON.stringify(afterReplacement.body)).toBe(200);
+    expect(afterReplacement.body).toMatchObject({ beneficiaries: 1, discountCount: 1, totalDiscounts: 15_000 });
   });
 
   it('enregistre un échéancier négocié complet et audité, recalcule son statut, puis revient au plan commun', async () => {

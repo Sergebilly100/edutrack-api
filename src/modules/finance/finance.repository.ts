@@ -219,6 +219,42 @@ export class FinanceRepository {
   }
 
   /**
+   * Synthèse des remises et ajustements actifs d'une année scolaire (onglet « Remises et ajustements »).
+   * Même périmètre que le registre : accords actifs d'élèves à l'inscription confirmée. Un élève a au plus
+   * un accord actif par année (index unique), donc une ligne = un bénéficiaire.
+   * « En retard » reprend la règle du moteur financier (statut `late`, échu − encaissé borné à zéro).
+   */
+  async getOverridesSummary(schoolYearId: string) {
+    type SummaryRow = { beneficiaries: string; discount_count: string; custom_total_count: string; total_discounts: string; late_count: string; late_amount: string; total_paid: string; remaining_due: string };
+    const result = await this.db.execute<SummaryRow>(sql`
+      SELECT
+        COUNT(*)::text AS beneficiaries,
+        (COUNT(*) FILTER (WHERE o.discount_amount IS NOT NULL))::text AS discount_count,
+        (COUNT(*) FILTER (WHERE o.override_total_amount IS NOT NULL))::text AS custom_total_count,
+        COALESCE(SUM(o.discount_amount), 0)::text AS total_discounts,
+        (COUNT(*) FILTER (WHERE sfs.status = 'late'))::text AS late_count,
+        COALESCE(SUM(GREATEST(COALESCE(sfs.total_expected_to_date, 0) - COALESCE(sfs.total_paid, 0), 0)) FILTER (WHERE sfs.status = 'late'), 0)::text AS late_amount,
+        COALESCE(SUM(sfs.total_paid), 0)::text AS total_paid,
+        COALESCE(SUM(GREATEST(COALESCE(sfs.total_due_year, 0) - COALESCE(sfs.total_paid, 0), 0)), 0)::text AS remaining_due
+      FROM student_tuition_overrides o
+      JOIN enrollments e ON e.student_id = o.student_id AND e.school_year_id = o.school_year_id AND e.status = 'confirmed'
+      LEFT JOIN student_financial_status sfs ON sfs.student_id = o.student_id AND sfs.school_year_id = o.school_year_id
+      WHERE o.school_year_id = ${schoolYearId}::uuid AND o.status = 'active'
+    `);
+    const row = rows<SummaryRow>(result)[0];
+    return {
+      beneficiaries: Number(row?.beneficiaries ?? 0),
+      discountCount: Number(row?.discount_count ?? 0),
+      customTotalCount: Number(row?.custom_total_count ?? 0),
+      totalDiscounts: FinanceRepository.toNumber(row?.total_discounts),
+      lateCount: Number(row?.late_count ?? 0),
+      lateAmount: FinanceRepository.toNumber(row?.late_amount),
+      totalPaid: FinanceRepository.toNumber(row?.total_paid),
+      remainingDue: FinanceRepository.toNumber(row?.remaining_due),
+    };
+  }
+
+  /**
    * Numéro de reçu REC-AAAAMMJJ-NNNN : jour d'enregistrement (fuseau de l'école) + compteur du jour
    * (4 chiffres minimum, 5 et plus au-delà de 9 999 reçus dans la journée).
    * À appeler dans la transaction qui insère le paiement : l'incrément verrouille la ligne du jour (deux paiements

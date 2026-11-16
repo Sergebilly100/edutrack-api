@@ -99,6 +99,10 @@ export const agreementsRegisterQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 
+export const overridesSummaryQuerySchema = z.object({
+  school_year_id: uuidSchema,
+});
+
 export const agreementDetailParamsSchema = z.object({
   kind: z.enum(['overrides', 'schedules']),
   agreementId: uuidSchema,

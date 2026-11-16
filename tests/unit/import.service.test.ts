@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import path from 'node:path';
 import ExcelJS from 'exceljs';
 
 import { ImportModuleError, ImportService } from '../../src/modules/import-export/import.service.js';
@@ -626,6 +627,19 @@ describe('import.service - teachers confirm', () => {
 // ---------------------------------------------------------------------------
 
 describe('import.service - schedule dry-run', () => {
+  it('accepts the shipped schedule template once a course row is added (extra INSTRUCTIONS sheet ignored)', async () => {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(path.join(process.cwd(), 'templates', 'schedule.xlsx'));
+    workbook.getWorksheet('EDT')!.addRow(['Ibrahim Diallo', '3ème A', 'Mathématiques', 'Lundi', '07:15 - 08:05', 'Salle A1']);
+    const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+
+    const report = await new ImportService(repository).dryRun('schedule', buffer, db, {
+      schedulePeriod: { weekStart: '2026-04-27', weekEnd: '2026-05-03' },
+    });
+    expect(report.errors).toEqual([]);
+    expect(report.valid).toBe(1);
+  });
+
   it('accepts flexible minutes and rejects malformed, zero or reversed ranges without a partial row', async () => {
     const service = new ImportService(repository);
     const row = (slot: string, day = 'Lundi') => ({

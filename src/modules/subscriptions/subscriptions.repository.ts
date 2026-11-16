@@ -19,7 +19,7 @@ export type EnrolledParentRow = {
   phone_key: string;
   parent_name: string | null;
   parent_email: string | null;
-  students: Array<{ id: string; full_name: string; class_name: string; matricule: string | null }>;
+  students: Array<{ id: string; full_name: string; class_id: string; class_name: string; matricule: string | null }>;
   parent_id: string | null;
   subscription_id: string | null;
   subscription_status: string | null;
@@ -2146,11 +2146,13 @@ export class SubscriptionsRepository {
     const offset = (params.page - 1) * params.limit;
     const nameSearch = foldSearchTerm(params.search);
     const digits = params.search?.replace(/\D/g, '') ?? '';
-    const phoneSearch = digits.length >= 3 ? `%${digits}%` : null;
+    // phone_key = 10 derniers chiffres : un numéro saisi avec l'indicatif (225…) doit être ramené à cette forme.
+    const nationalDigits = digits.length > 10 ? digits.slice(-10) : digits;
+    const phoneSearch = nationalDigits.length >= 3 ? `%${nationalDigits}%` : null;
     const result = await this.tenantDb.execute<EnrolledParentRow & { total: number }>(sql`
       WITH active_year AS (SELECT id FROM school_years WHERE status = 'active' LIMIT 1),
       contacts AS (
-        SELECT s.id AS student_id, format_person_name(s.first_name, s.last_name) AS student_name, c.name AS class_name, s.matricule AS student_matricule,
+        SELECT s.id AS student_id, format_person_name(s.first_name, s.last_name) AS student_name, c.id AS class_id, c.name AS class_name, s.matricule AS student_matricule,
                NULLIF(btrim(v.name), '') AS contact_name, NULLIF(btrim(v.email), '') AS contact_email,
                RIGHT(regexp_replace(COALESCE(v.phone, ''), '\D', '', 'g'), 10) AS phone_key
         FROM students s
@@ -2164,7 +2166,7 @@ export class SubscriptionsRepository {
         SELECT phone_key,
                (ARRAY_AGG(contact_name ORDER BY length(contact_name) DESC NULLS LAST))[1] AS parent_name,
                (ARRAY_AGG(contact_email) FILTER (WHERE contact_email IS NOT NULL))[1] AS parent_email,
-               jsonb_agg(DISTINCT jsonb_build_object('id', student_id::text, 'full_name', student_name, 'class_name', class_name, 'matricule', student_matricule)) AS students
+               jsonb_agg(DISTINCT jsonb_build_object('id', student_id::text, 'full_name', student_name, 'class_id', class_id::text, 'class_name', class_name, 'matricule', student_matricule)) AS students
         FROM contacts WHERE length(phone_key) = 10 GROUP BY phone_key
       )
       SELECT g.phone_key, g.parent_name, g.parent_email, g.students,
