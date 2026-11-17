@@ -26,6 +26,7 @@ import {
   salaryHistoryQuerySchema,
   paymentHistoryExportBodySchema,
   salaryBulkExportBodySchema,
+  salaryExportQuerySchema,
   salarySingleExportBodySchema,
   teacherParamsSchema,
   updateSalaryStatusBodySchema,
@@ -508,7 +509,7 @@ export default async function billingController(
       try {
         const claims = request.claims!;
         const params = teacherParamsSchema.parse(request.params ?? {});
-        const query = monthQuerySchema.parse(request.query ?? {});
+        const query = salaryExportQuerySchema.parse(request.query ?? {});
 
         const job = await billingPdfQueue.add(
           'salary-export-teacher',
@@ -517,6 +518,7 @@ export default async function billingController(
             schemaName: claims.schemaName,
             month: query.month,
             teacherId: params.teacherId,
+            includeChiefBox: query.include_chief_box,
           },
           {
             removeOnComplete: 100,
@@ -546,6 +548,7 @@ export default async function billingController(
             schemaName: claims.schemaName,
             month: body.periodMonth,
             teacherId: body.teacherId,
+            includeChiefBox: body.includeChiefBox,
           },
           {
             removeOnComplete: 100,
@@ -566,7 +569,7 @@ export default async function billingController(
     async (request, reply) => {
       try {
         const claims = request.claims!;
-        const query = monthQuerySchema.parse(request.query ?? {});
+        const query = salaryExportQuerySchema.parse(request.query ?? {});
 
         const job = await billingPdfQueue.add(
           'salary-export-school',
@@ -574,6 +577,7 @@ export default async function billingController(
             type: 'salary-export-school',
             schemaName: claims.schemaName,
             month: query.month,
+            includeChiefBox: query.include_chief_box,
           },
           {
             removeOnComplete: 100,
@@ -604,6 +608,7 @@ export default async function billingController(
             periodFrom: body.periodFrom,
             periodTo: body.periodTo,
             teacherId: body.teacherId ?? null,
+            includeChiefBox: body.includeChiefBox,
           },
           {
             removeOnComplete: 100,

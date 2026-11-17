@@ -5,6 +5,13 @@ export const monthQuerySchema = z.object({
   month: civilMonthSchema,
 });
 
+/** Option d'export PDF « Ajouter le visa du chef de l'établissement » (paramètre de requête GET). */
+const includeChiefBoxQuery = z.enum(['true', 'false']).transform((value) => value === 'true').optional();
+
+export const salaryExportQuerySchema = monthQuerySchema.extend({
+  include_chief_box: includeChiefBoxQuery,
+});
+
 export const teacherParamsSchema = z.object({
   teacherId: z.string().uuid(),
 });
@@ -33,6 +40,7 @@ export const updateSalaryStatusBodySchema = z.object({
 export const salarySingleExportBodySchema = z.object({
   teacherId: z.string().uuid(),
   periodMonth: civilMonthSchema,
+  includeChiefBox: z.boolean().optional(),
 });
 
 export const salaryBulkExportBodySchema = z
@@ -40,6 +48,7 @@ export const salaryBulkExportBodySchema = z
     teacherId: z.string().uuid().optional().nullable(),
     periodFrom: civilMonthSchema,
     periodTo: civilMonthSchema,
+    includeChiefBox: z.boolean().optional(),
   })
   .refine((value) => value.periodFrom <= value.periodTo, {
     message: 'periodFrom must be before or equal to periodTo',

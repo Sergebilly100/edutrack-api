@@ -200,11 +200,14 @@ export type BillingPdfJobData =
       schemaName: string;
       month: string;
       teacherId: string;
+      /** Option d'export « Ajouter le visa du chef de l'établissement ». */
+      includeChiefBox?: boolean;
     }
   | {
       type: 'salary-export-school';
       schemaName: string;
       month: string;
+      includeChiefBox?: boolean;
     }
   | {
       type: 'salary-export-bulk';
@@ -212,6 +215,7 @@ export type BillingPdfJobData =
       periodFrom: string;
       periodTo: string;
       teacherId: string | null;
+      includeChiefBox?: boolean;
     }
   | {
       type: 'salary-export-payment-history';
@@ -310,11 +314,14 @@ export const processBillingPdfJob = async (
 
   return withTenantSchema(job.data.schemaName, async (tenantDb) => {
     const service = buildBillingService(tenantDb);
+    // Téléphone de l'école (celui du directeur) pour l'en-tête des bilans de salaire ; omis s'il est absent.
+    const withPhone = async (): Promise<DocumentBranding> => ({ ...branding, schoolPhone: await fetchSchoolPhone(tenantDb, pdfLogger) });
 
     if (job.data.type === 'salary-export-teacher') {
       const payload = await service.getExportTeacherPayload(job.data.teacherId, job.data.month);
       const fileName = `bilan_salaire_${toSafeFilePart(payload.teacher.name)}_${toSafeFilePart(job.data.month)}.pdf`;
-      const bytes = await renderTeacherSalaryBilan(branding, toTeacherDetails(payload));
+      const seals = await loadChiefSealsForDocument('salary-teacher', job.data.includeChiefBox, job.data.schemaName, pdfLogger);
+      const bytes = await renderTeacherSalaryBilan(await withPhone(), toTeacherDetails(payload), { seals, includeChiefBox: job.data.includeChiefBox, logger: pdfLogger });
       const result = await persistPdf(bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
@@ -322,7 +329,8 @@ export const processBillingPdfJob = async (
     if (job.data.type === 'salary-export-school') {
       const summary = await service.getExportSchoolPayload(job.data.month);
       const fileName = `bilan_salaires_ecole_${toSafeFilePart(job.data.month)}.pdf`;
-      const bytes = await renderSchoolSalaryBilan(branding, summary);
+      const seals = await loadChiefSealsForDocument('salary-school', job.data.includeChiefBox, job.data.schemaName, pdfLogger);
+      const bytes = await renderSchoolSalaryBilan(await withPhone(), summary, { seals, includeChiefBox: job.data.includeChiefBox, logger: pdfLogger });
       const result = await persistPdf(bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
@@ -551,6 +559,10 @@ export const processBillingPdfJob = async (
     }
 
     // salary-export-bulk : un prof (multi-période, un seul PDF) ou tous (zip).
+    // Image cachet-signature lue une seule fois, et seulement si l'option d'export le demande.
+    const bulkBranding = await withPhone();
+    const bulkSeals = await loadChiefSealsForDocument('salary-teacher', job.data.includeChiefBox, job.data.schemaName, pdfLogger);
+    const bulkOptions = { seals: bulkSeals, includeChiefBox: job.data.includeChiefBox, logger: pdfLogger };
     const months = iterateMonths(job.data.periodFrom, job.data.periodTo);
     const rangeSafe = `${toSafeFilePart(job.data.periodFrom)}_${toSafeFilePart(job.data.periodTo)}`;
 
@@ -565,10 +577,11 @@ export const processBillingPdfJob = async (
 
       const fileName = `bilan_salaire_${toSafeFilePart(teacherName)}_${rangeSafe}.pdf`;
       const bytes = await renderTeacherMultiPeriodBilan(
-        branding,
+        bulkBranding,
         job.data.periodFrom,
         job.data.periodTo,
-        monthly
+        monthly,
+        bulkOptions
       );
       const result = await persistPdf(bytes, fileName);
       return { ...result, fileType: 'pdf' };
@@ -592,10 +605,11 @@ export const processBillingPdfJob = async (
       }
       const entryFileName = `bilan_salaire_${toSafeFilePart(teacher.name)}_${rangeSafe}.pdf`;
       const bytes = await renderTeacherMultiPeriodBilan(
-        branding,
+        bulkBranding,
         job.data.periodFrom,
         job.data.periodTo,
-        monthly
+        monthly,
+        bulkOptions
       );
       entries.push({ fileName: entryFileName, bytes });
     }
