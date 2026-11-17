@@ -1055,6 +1055,7 @@ export class AttendanceService {
     courses: Array<{
       schedule_id: string;
       teacher_name: string;
+      teacher_matricule: string | null;
       subject: string;
       class: string;
       class_name: string;
@@ -1130,6 +1131,7 @@ export class AttendanceService {
       date: string;
       schedule_id: string;
       teacher_name: string;
+      teacher_matricule: string | null;
       subject: string;
       class_name: string;
       room_name: string;
@@ -1162,6 +1164,7 @@ export class AttendanceService {
       date: string;
       schedule_id: string;
       teacher_name: string;
+      teacher_matricule: string | null;
       subject: string;
       class_name: string;
       room_name: string;
@@ -1195,6 +1198,7 @@ export class AttendanceService {
     Array<{
       teacherId: string;
       teacherName: string;
+      teacherMatricule: string | null;
       totalScheduled: number;
       hasScheduledLessons: boolean;
       totalCheckins: number;
@@ -1229,6 +1233,7 @@ export class AttendanceService {
     return rows.map((row, index) => ({
       teacherId: row.teacher_id,
       teacherName: row.teacher_name,
+      teacherMatricule: row.teacher_matricule,
       totalScheduled: Number(row.total_scheduled),
       hasScheduledLessons: Number(row.total_scheduled) > 0,
       totalCheckins: Number(row.total_checkins),
@@ -1248,6 +1253,7 @@ export class AttendanceService {
       rows.map((row) => ({
         attendanceId: row.attendance_id,
         teacherName: row.teacher_name,
+        teacherMatricule: row.teacher_matricule,
         courseName: row.course_name,
         date: row.date,
         checkedInAt: row.checked_in_at,

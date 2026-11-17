@@ -58,6 +58,7 @@ export type TeacherRiskListInput = {
 export type StudentRiskRow = {
   student_id: string;
   student_name: string;
+  student_matricule: string | null;
   school_level_id: string | null;
   school_level_name: string | null;
   class_id: string | null;
@@ -73,6 +74,7 @@ export type StudentRiskRow = {
 export type TeacherRiskRow = {
   teacher_id: string;
   teacher_name: string;
+  teacher_matricule: string | null;
   absence_count: number;
   lateness_count: number;
   attendance_rate: number;
@@ -354,6 +356,7 @@ export class RiskRepository {
         scoped_student_risks AS (
           SELECT srs.student_id,
                  format_person_name(s.first_name, s.last_name) AS student_name,
+                 s.matricule AS student_matricule,
                  l.id AS school_level_id,
                  l.name AS school_level_name,
                  c.id AS class_id,
@@ -373,6 +376,7 @@ export class RiskRepository {
         )
         SELECT scoped.student_id::text,
                scoped.student_name,
+               scoped.student_matricule,
                scoped.school_level_id::text,
                scoped.school_level_name,
                scoped.class_id::text,
@@ -442,6 +446,7 @@ export class RiskRepository {
     const teacherCounts = sql`
       SELECT t.id::text AS teacher_id,
              u.name AS teacher_name,
+             t.matricule AS teacher_matricule,
              COUNT(at.id) FILTER (WHERE at.status = 'absent')::int AS absence_count,
              COALESCE(lc.cnt, 0)::int AS lateness_count,
              CASE WHEN COUNT(at.id) > 0
@@ -452,7 +457,7 @@ export class RiskRepository {
       LEFT JOIN attendances_teacher at ON at.teacher_id = t.id AND ${dateRange}
       LEFT JOIN (${latenessCounts}) lc ON lc.teacher_id = t.id
       WHERE t.is_blocked = false
-      GROUP BY t.id, u.name, lc.cnt
+      GROUP BY t.id, t.matricule, u.name, lc.cnt
     `;
     const absenceSignal = sql`(${ruleConfig.isActive} AND absence_count >= ${ruleConfig.thresholdValue})`;
     const latenessSignal = latenessRule
@@ -466,6 +471,7 @@ export class RiskRepository {
         WITH teacher_counts AS (${teacherCounts})
         SELECT teacher_id,
                teacher_name,
+               teacher_matricule,
                absence_count,
                lateness_count,
                attendance_rate,

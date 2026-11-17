@@ -27,6 +27,7 @@ type PendingValidationRow = {
   teacher_id: string;
   teacher_user_id: string;
   teacher_name: string;
+  teacher_matricule: string | null;
   teacher_phone: string | null;
   teacher_email: string | null;
   course_name: string;
@@ -79,6 +80,7 @@ const mapPendingRow = (row: PendingValidationRow): PendingValidationItem => ({
   attendanceId: row.attendance_id,
   teacherId: row.teacher_id,
   teacherName: row.teacher_name,
+  teacherMatricule: row.teacher_matricule,
   courseName: row.course_name,
   className: row.class_name,
   date: row.date,
@@ -125,6 +127,7 @@ export class ValidationsRepository {
           t.id AS teacher_id,
           u.id AS teacher_user_id,
           u.name AS teacher_name,
+          t.matricule AS teacher_matricule,
           u.phone AS teacher_phone,
           u.email AS teacher_email,
           s.subject AS course_name,
@@ -237,6 +240,7 @@ export class ValidationsRepository {
         teacher_id::text AS teacher_id,
         teacher_user_id::text AS teacher_user_id,
         teacher_name,
+        teacher_matricule,
         teacher_phone,
         teacher_email,
         course_name,
@@ -417,6 +421,7 @@ export class ValidationsRepository {
         t.id::text AS teacher_id,
         u.id::text AS teacher_user_id,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         u.phone AS teacher_phone,
         u.email AS teacher_email,
         s.subject AS course_name,
@@ -735,6 +740,7 @@ export class ValidationsRepository {
     type MissingRow = {
       teacher_id: string;
       teacher_name: string;
+      teacher_matricule: string | null;
       attendance_id: string;
       schedule_id: string;
       date: string;
@@ -773,6 +779,7 @@ export class ValidationsRepository {
       SELECT
         t.id::text AS teacher_id,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         at.id::text AS attendance_id,
         at.schedule_id::text AS schedule_id,
         at.date::text AS date,
@@ -841,6 +848,7 @@ export class ValidationsRepository {
         entry = {
           teacherId: row.teacher_id,
           teacherName: row.teacher_name,
+          teacherMatricule: row.teacher_matricule,
           hourlyRate: row.hourly_rate,
           missingEndScanCount: Number(row.missing_count),
           warningCount: Number(row.warning_count),
@@ -1262,6 +1270,7 @@ export class ValidationsRepository {
       attendance_id: string;
       teacher_id: string;
       teacher_name: string;
+      teacher_matricule: string | null;
       course_name: string;
       class_name: string;
       date: string;
@@ -1294,6 +1303,7 @@ export class ValidationsRepository {
           at.id::text AS attendance_id,
           t.id::text AS teacher_id,
           u.name AS teacher_name,
+          t.matricule AS teacher_matricule,
           s.subject AS course_name,
           c.name AS class_name,
           at.date,
@@ -1377,12 +1387,13 @@ export class ValidationsRepository {
           )
           ${params.status ? sql`AND at.validation_status = ${params.status}` : sql``}
           ${monthStart && monthEnd ? sql`AND at.date BETWEEN ${monthStart}::date AND ${monthEnd}::date` : sql``}
-          ${params.search ? sql`AND u.name ILIKE ${'%' + params.search + '%'}` : sql``}
+          ${params.search ? sql`AND (u.name ILIKE ${'%' + params.search + '%'} OR t.matricule ILIKE ${'%' + params.search + '%'})` : sql``}
       )
       SELECT
         attendance_id,
         teacher_id,
         teacher_name,
+        teacher_matricule,
         course_name,
         class_name,
         date::text AS date,
@@ -1425,6 +1436,7 @@ export class ValidationsRepository {
         attendanceId: row.attendance_id,
         teacherId: row.teacher_id,
         teacherName: row.teacher_name,
+        teacherMatricule: row.teacher_matricule,
         courseName: row.course_name,
         className: row.class_name,
         date: row.date,

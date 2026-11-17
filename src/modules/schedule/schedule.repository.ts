@@ -24,6 +24,7 @@ type ActiveScheduleRow = {
   teacher_id: string;
   teacher_name: string;
   teacher_username: string;
+  teacher_matricule: string | null;
   class_id: string;
   class_name: string;
   class_level_id: string | null;
@@ -62,6 +63,7 @@ export type ActiveSchedule = {
     id: string;
     name: string;
     username: string;
+    matricule: string | null;
   };
   class: {
     id: string;
@@ -119,6 +121,7 @@ type TeacherCatalogRow = {
   id: string;
   name: string;
   username: string;
+  matricule: string | null;
   is_blocked?: boolean;
   subjects: string[];
   teaching_assignments: Array<{ subjectId: string; subjectName: string; classId: string; className: string }>;
@@ -128,6 +131,7 @@ export type TeacherCatalogItem = {
   id: string;
   name: string;
   username: string;
+  matricule: string | null;
   isBlocked?: boolean;
   subjects: string[];
   teachingAssignments: Array<{ subjectId: string; subjectName: string; classId: string; className: string }>;
@@ -257,6 +261,7 @@ const mapTeacherCatalogItem = (row: TeacherCatalogRow): TeacherCatalogItem => ({
   id: row.id,
   name: row.name,
   username: row.username,
+  matricule: row.matricule,
   isBlocked: row.is_blocked,
   subjects: row.subjects ?? [],
   teachingAssignments: row.teaching_assignments ?? [],
@@ -291,6 +296,7 @@ const mapActiveSchedule = (row: ActiveScheduleRow): ScheduleWithSubjectReference
     id: row.teacher_id,
     name: row.teacher_name,
     username: row.teacher_username,
+    matricule: row.teacher_matricule,
   },
   class: {
     id: row.class_id,
@@ -597,6 +603,7 @@ export const listSchedulesForPeriodAndDay = async (
       s.teacher_id,
       u.name AS teacher_name,
       t.username AS teacher_username,
+      t.matricule AS teacher_matricule,
       s.class_id,
       c.name AS class_name,
       c.level_id::text AS class_level_id,
@@ -717,6 +724,7 @@ export const listSchedulesForPeriod = async (
       s.teacher_id,
       u.name AS teacher_name,
       t.username AS teacher_username,
+      t.matricule AS teacher_matricule,
       s.class_id,
       c.name AS class_name,
       c.level_id::text AS class_level_id,
@@ -777,7 +785,7 @@ export const listTeachersCatalog = async (
 ): Promise<TeacherCatalogItem[]> => {
   const result = await db.execute<TeacherCatalogRow>(sql`
     SELECT
-      t.id, u.name, t.username, t.is_blocked, t.subjects,
+      t.id, u.name, t.username, t.matricule, t.is_blocked, t.subjects,
       COALESCE((
         SELECT json_agg(json_build_object(
           'subjectId', tsa.subject_id::text,

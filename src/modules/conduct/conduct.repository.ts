@@ -601,6 +601,7 @@ export class ConductRepository {
       id: string | null;
       teacher_id: string;
       teacher_name: string;
+      teacher_matricule: string | null;
       subject_label: string | null;
       note: string | null;
       observation: string | null;
@@ -625,6 +626,7 @@ export class ConductRepository {
         tci.id::text,
         t.id::text AS teacher_id,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         (
           SELECT string_agg(labels.subject_name, ', ' ORDER BY labels.subject_name)
           FROM (
@@ -657,6 +659,7 @@ export class ConductRepository {
       id: string | null;
       teacher_id: string;
       teacher_name: string;
+      teacher_matricule: string | null;
       subject_label: string | null;
       note: string | null;
       observation: string | null;
@@ -665,6 +668,7 @@ export class ConductRepository {
       id: row.id,
       teacherId: row.teacher_id,
       teacherName: row.teacher_name,
+      teacherMatricule: row.teacher_matricule,
       subjectLabel: row.subject_label,
       note: row.note === null ? null : Number(row.note),
       observation: row.observation,

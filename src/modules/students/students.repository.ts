@@ -119,6 +119,7 @@ type TodayAbsenceDbRow = {
   student_id: string;
   student_first_name: string;
   student_last_name: string;
+  student_matricule: string | null;
   schedule_id: string | null;
   date: string;
   created_at: Date;
@@ -142,6 +143,7 @@ type StudentRecentAbsenceRow = {
   date: string;
   subject: string | null;
   teacher_name: string | null;
+  teacher_matricule: string | null;
   start_time: string | null;
   end_time: string | null;
   room_name: string | null;
@@ -167,6 +169,7 @@ type StudentParentSmsRow = {
 type StudentAbsenceStatsDbRow = {
   student_id: string;
   student_name: string;
+  student_matricule: string | null;
   class_name: string;
   class_id: string;
   parent_phone: string | null;
@@ -183,6 +186,7 @@ type StudentAbsenceDetailDbRow = {
   date: string;
   subject: string;
   teacher_name: string | null;
+  teacher_matricule: string | null;
   class_name: string;
   start_time: string;
   end_time: string;
@@ -956,6 +960,7 @@ export class StudentsRepository {
             a.date::text AS date,
             sch.subject,
             u.name AS teacher_name,
+            t.matricule AS teacher_matricule,
             ts.start_time::text AS start_time,
             ts.end_time::text AS end_time,
             r.name AS room_name,
@@ -1025,6 +1030,7 @@ export class StudentsRepository {
         date: row.date,
         subject: row.subject ?? 'Matière non renseignée',
         teacherName: row.teacher_name ?? 'Professeur non renseigné',
+        teacherMatricule: row.teacher_matricule,
         startTime: row.start_time,
         endTime: row.end_time,
         roomName: row.room_name,
@@ -1278,6 +1284,7 @@ export class StudentsRepository {
         s.id AS student_id,
         s.first_name AS student_first_name,
         s.last_name AS student_last_name,
+        s.matricule AS student_matricule,
         a.schedule_id,
         a.date::text AS date,
         a.created_at,
@@ -1313,6 +1320,7 @@ export class StudentsRepository {
       studentId: row.student_id,
       studentFirstName: row.student_first_name,
       studentLastName: row.student_last_name,
+      studentMatricule: row.student_matricule,
       scheduleId: row.schedule_id,
       date: row.date,
       createdAt: toIsoDateTime(row.created_at),
@@ -1426,6 +1434,7 @@ export class StudentsRepository {
       SELECT
         st.id::text AS student_id,
         (st.last_name || ' ' || st.first_name) AS student_name,
+        st.matricule AS student_matricule,
         c.name AS class_name,
         c.id::text AS class_id,
         st.parent_phone,
@@ -1453,6 +1462,7 @@ export class StudentsRepository {
     return getRows<StudentAbsenceStatsDbRow>(result).map((row) => ({
       studentId: row.student_id,
       studentName: row.student_name,
+      studentMatricule: row.student_matricule,
       className: row.class_name,
       classId: row.class_id,
       parentPhone: row.parent_phone,
@@ -1486,6 +1496,7 @@ export class StudentsRepository {
         ast.date::text AS date,
         s.subject,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         c.name AS class_name,
         ts.start_time::text AS start_time,
         ts.end_time::text AS end_time,
@@ -1541,6 +1552,7 @@ export class StudentsRepository {
       date: row.date,
       subject: row.subject ?? 'Non renseigné',
       teacherName: row.teacher_name ?? 'Professeur non renseigné',
+      teacherMatricule: row.teacher_matricule,
       className: row.class_name ?? 'Non renseignée',
       startTime: row.start_time ?? '-',
       endTime: row.end_time ?? '-',

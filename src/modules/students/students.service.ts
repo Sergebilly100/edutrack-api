@@ -377,6 +377,7 @@ export class StudentsService {
         studentId: row.studentId,
         studentFirstName: row.studentFirstName,
         studentLastName: row.studentLastName,
+        studentMatricule: row.studentMatricule,
         scheduleId: row.scheduleId,
         date: row.date,
         createdAt: row.createdAt,

@@ -116,6 +116,7 @@ type TeacherAttendanceByDateRow = {
 type DirectorTodayCourseRow = {
   schedule_id: string;
   teacher_name: string;
+  teacher_matricule: string | null;
   subject: string;
   class_name: string;
   room_name: string;
@@ -149,6 +150,7 @@ type DirectorHistoryDetailRow = {
   date: string;
   schedule_id: string;
   teacher_name: string;
+  teacher_matricule: string | null;
   subject: string;
   class_name: string;
   room_name: string;
@@ -178,6 +180,7 @@ type FeatureFlagsRow = {
 type TeacherComplianceRow = {
   teacher_id: string;
   teacher_name: string;
+  teacher_matricule: string | null;
   total_scheduled: number;
   total_checkins: number;
   total_checkouts: number;
@@ -191,6 +194,7 @@ type TeacherComplianceRow = {
 type SuspiciousAttendanceRow = {
   attendance_id: string;
   teacher_name: string;
+  teacher_matricule: string | null;
   course_name: string;
   date: string;
   checked_in_at: string | null;
@@ -841,6 +845,7 @@ export class AttendanceRepository {
         SELECT
           t.id AS teacher_id,
           u.name AS teacher_name,
+          t.matricule AS teacher_matricule,
           COUNT(sc.schedule_id)::int AS total_scheduled,
           COUNT(sc.attendance_id) FILTER (
             WHERE sc.checked_in_at IS NOT NULL
@@ -873,11 +878,12 @@ export class AttendanceRepository {
         LEFT JOIN scored sc ON sc.teacher_id = t.id
         WHERE 1=1
           ${teacherFilter}
-        GROUP BY t.id, u.name
+        GROUP BY t.id, t.matricule, u.name
       )
       SELECT
         teacher_id::text AS teacher_id,
         teacher_name,
+        teacher_matricule,
         total_scheduled,
         total_checkins,
         total_checkouts,
@@ -924,6 +930,7 @@ export class AttendanceRepository {
       SELECT
         at.id::text AS attendance_id,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         s.subject AS course_name,
         at.date::text AS date,
         at.checked_in_at::text AS checked_in_at,
@@ -1465,6 +1472,7 @@ export class AttendanceRepository {
       SELECT
         s.id::text AS schedule_id,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         s.subject,
         c.name AS class_name,
         r.name AS room_name,
@@ -1510,6 +1518,7 @@ export class AttendanceRepository {
       GROUP BY
         s.id,
         u.name,
+        t.matricule,
         s.subject,
         c.name,
         r.name,
@@ -1667,6 +1676,7 @@ export class AttendanceRepository {
         d.date::text,
         s.id::text AS schedule_id,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         s.subject,
         c.name AS class_name,
         r.name AS room_name,
@@ -1707,7 +1717,7 @@ export class AttendanceRepository {
       LEFT JOIN attendances_student ast
         ON ast.schedule_id = s.id AND ast.date = d.date
       GROUP BY
-        d.date, s.id, u.name, s.subject, c.name, r.name,
+        d.date, s.id, u.name, t.matricule, s.subject, c.name, r.name,
         ts.start_time, ts.end_time,
         at.status, at.late_minutes, at.checked_in_at,
         at.room_mismatch, scanned_room.name, at.room_scan_start_at, at.room_scan_end_at
@@ -1742,6 +1752,7 @@ export class AttendanceRepository {
         d.date::text,
         s.id::text AS schedule_id,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         s.subject,
         c.name AS class_name,
         r.name AS room_name,
@@ -1781,7 +1792,7 @@ export class AttendanceRepository {
       LEFT JOIN attendances_student ast
         ON ast.schedule_id = s.id AND ast.date = d.date
       GROUP BY
-        d.date, s.id, u.name, s.subject, c.name, r.name,
+        d.date, s.id, u.name, t.matricule, s.subject, c.name, r.name,
         ts.start_time, ts.end_time,
         at.status, at.late_minutes, at.checked_in_at,
         at.room_mismatch, scanned_room.name, at.room_scan_start_at, at.room_scan_end_at

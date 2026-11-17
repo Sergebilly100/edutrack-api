@@ -81,6 +81,7 @@ export type ConductInputItem = {
   id: string | null;
   teacherId: string;
   teacherName: string;
+  teacherMatricule: string | null;
   subjectLabel: string | null;
   note: number | null;
   observation: string | null;

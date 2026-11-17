@@ -23,6 +23,7 @@ export type FinancialAlertRule = {
 export type FinancialAlertLog = {
   id: string;
   student_name: string;
+  student_matricule: string | null;
   rule_type: string;
   channel: string;
   status: string;
@@ -252,6 +253,7 @@ export class FinancialAlertsRepository {
     const result = await this.db.execute<FinancialAlertLog>(sql`
       SELECT l.id::text, l.student_id::text,
              format_person_name(s.first_name, s.last_name) AS student_name,
+             s.matricule AS student_matricule,
              r.type::text AS rule_type, l.channel::text, l.status, l.sent_at::text
       FROM financial_alert_logs l
       INNER JOIN students_with_class s ON s.id = l.student_id

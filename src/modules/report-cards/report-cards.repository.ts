@@ -15,7 +15,7 @@ type ClaimRow = {
   requested_by_user_id: string; reason: string; status: string; phase: string | null;
 };
 type ClaimListRow = ClaimRow & {
-  school_year_id: string; subject_name: string; class_name: string; student_name: string | null;
+  school_year_id: string; subject_name: string; class_name: string; student_name: string | null; student_matricule: string | null;
   decided_by_user_id: string | null; decision_reason: string | null;
   created_at: string; decided_at: string | null; revalidated_at: string | null;
   regenerated_at: string | null; republished_at: string | null;
@@ -149,6 +149,7 @@ export class ReportCardsRepository {
       SELECT r.id::text, r.class_id::text, r.student_id::text, r.subject_id::text, r.grading_period_id::text,
         gp.school_year_id::text, s.name AS subject_name, c.name AS class_name,
         CASE WHEN student.id IS NULL THEN NULL ELSE format_person_name(student.first_name, student.last_name) END AS student_name,
+        student.matricule AS student_matricule,
         r.status, r.reason, r.phase, r.requested_by_user_id::text,
         r.decided_by_user_id::text, r.decision_reason, r.created_at::text,
         r.decided_at::text, r.revalidated_at::text, r.regenerated_at::text, r.republished_at::text
@@ -686,18 +687,19 @@ export class ReportCardsRepository {
   }
 
   async listCardsOfClass(classId: string, gradingPeriodId: string): Promise<
-    Array<{ id: string; studentName: string; generalAverage: number; rank: number; rankTied: boolean; status: 'generated' | 'published' }>
+    Array<{ id: string; studentName: string; studentMatricule: string | null; generalAverage: number; rank: number; rankTied: boolean; status: 'generated' | 'published' }>
   > {
     const result = await this.db.execute<{
       id: string;
       student_name: string;
+      student_matricule: string | null;
       general_average: string;
       rank: number;
       rank_tied: boolean;
       status: string;
     }>(sql`
       SELECT rc.id::text,
-             format_person_name(s.first_name, s.last_name) AS student_name,
+             format_person_name(s.first_name, s.last_name) AS student_name, s.matricule AS student_matricule,
              rc.general_average::text, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied, rc.status::text
       FROM report_cards rc
       INNER JOIN students s ON s.id = rc.student_id
@@ -712,6 +714,7 @@ export class ReportCardsRepository {
     return getRows<{
       id: string;
       student_name: string;
+      student_matricule: string | null;
       general_average: string;
       rank: number;
       rank_tied: boolean;
@@ -719,6 +722,7 @@ export class ReportCardsRepository {
     }>(result).map((row) => ({
       id: row.id,
       studentName: row.student_name,
+      studentMatricule: row.student_matricule,
       generalAverage: Number(row.general_average),
       rank: row.rank,
       rankTied: row.rank_tied === true,

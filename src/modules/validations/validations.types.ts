@@ -29,6 +29,7 @@ export type PendingValidationItem = {
   attendanceId: string;
   teacherId: string;
   teacherName: string;
+  teacherMatricule: string | null;
   courseName: string;
   className: string;
   date: string;
@@ -137,6 +138,7 @@ export type ValidationHistoryItem = {
   attendanceId: string;
   teacherId: string;
   teacherName: string;
+  teacherMatricule: string | null;
   courseName: string;
   className: string;
   date: string;
@@ -201,6 +203,7 @@ export type MissingEndScanSession = {
 export type MissingEndScanTeacher = {
   teacherId: string;
   teacherName: string;
+  teacherMatricule: string | null;
   hourlyRate: number | null;
   missingEndScanCount: number;
   warningCount: number;

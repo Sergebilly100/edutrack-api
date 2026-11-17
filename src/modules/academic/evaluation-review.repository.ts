@@ -131,7 +131,7 @@ export class EvaluationReviewRepository {
       LEFT JOIN graded ON graded.evaluation_id = e.id`))[0]!;
     const evaluations = rows(await this.db.execute<{
       id: string; label: string; evaluation_date: string | null; type: 'scheduled' | 'spontaneous'; coefficient: string;
-      subject_id: string; subject_name: string; teacher_id: string; teacher_name: string;
+      subject_id: string; subject_name: string; teacher_id: string; teacher_name: string; teacher_matricule: string | null;
       class_id: string; class_name: string; level_id: string; level_name: string; period_id: string; period_name: string;
       last_reminder_at: Date | null; expected_count: string; entered_count: string;
     }>(sql`
@@ -148,7 +148,7 @@ export class EvaluationReviewRepository {
         GROUP BY e.id
       )
       SELECT e.id::text, e.label, e.evaluation_date::text, e.type::text, e.coefficient::text,
-        s.id::text AS subject_id, s.name AS subject_name, t.id::text AS teacher_id, u.name AS teacher_name,
+        s.id::text AS subject_id, s.name AS subject_name, t.id::text AS teacher_id, u.name AS teacher_name, t.matricule AS teacher_matricule,
         c.id::text AS class_id, c.name AS class_name, l.id::text AS level_id, l.name AS level_name,
         gp.id::text AS period_id, gp.label AS period_name,
         counts.expected_count, counts.entered_count,
@@ -173,7 +173,7 @@ export class EvaluationReviewRepository {
     if (!evaluations.length) return { items: [], summary: { evaluations: Number(summary.evaluation_count), grades: Number(summary.grade_count), missing: Number(summary.missing_count) }, policy: { graceDays: policy.grace_days, lateDays: policy.late_days }, page, pageSize, total: Number(summary.evaluation_count) };
     const ids = evaluations.map((item) => item.id);
     const notes = rows(await this.db.execute<{
-      evaluation_id: string; student_id: string; first_name: string; last_name: string;
+      evaluation_id: string; student_id: string; first_name: string; last_name: string; matricule: string | null;
       score: string | null; max_score: string | null; comment: string | null;
     }>(sql`
       WITH selected AS (SELECT id, class_id FROM evaluations WHERE id = ANY(ARRAY[${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}]::uuid[])),
@@ -184,23 +184,23 @@ export class EvaluationReviewRepository {
         JOIN (SELECT DISTINCT class_id FROM selected) classes_in_scope ON classes_in_scope.class_id = en.class_id
         WHERE en.school_year_id = ${schoolYearId}::uuid AND en.status = 'confirmed'
       )
-      SELECT e.id::text AS evaluation_id, st.id::text AS student_id, st.first_name, st.last_name,
+      SELECT e.id::text AS evaluation_id, st.id::text AS student_id, st.first_name, st.last_name, st.matricule,
         eg.score::text, eg.max_score::text, eg.comment
       FROM selected e JOIN eligible en ON en.class_id = e.class_id
       JOIN students st ON st.id = en.student_id
       LEFT JOIN evaluation_grades eg ON eg.evaluation_id = e.id AND eg.student_id = st.id
       ORDER BY st.last_name, st.first_name, st.id`));
-    const notesByEvaluation = new Map<string, Array<{ studentId: string; studentName: string; score: number | null; maxScore: number | null; comment: string | null }>>();
+    const notesByEvaluation = new Map<string, Array<{ studentId: string; studentName: string; studentMatricule: string | null; score: number | null; maxScore: number | null; comment: string | null }>>();
     for (const note of notes) {
       const list = notesByEvaluation.get(note.evaluation_id) ?? [];
-      list.push({ studentId: note.student_id, studentName: formatPersonName({ lastName: note.last_name, firstName: note.first_name }), score: note.score === null ? null : Number(note.score), maxScore: note.max_score === null ? null : Number(note.max_score), comment: note.comment });
+      list.push({ studentId: note.student_id, studentName: formatPersonName({ lastName: note.last_name, firstName: note.first_name }), studentMatricule: note.matricule, score: note.score === null ? null : Number(note.score), maxScore: note.max_score === null ? null : Number(note.max_score), comment: note.comment });
       notesByEvaluation.set(note.evaluation_id, list);
     }
     return {
       items: evaluations.map((e) => ({ id: e.id, label: e.label, date: e.evaluation_date, type: e.type,
         lastReminderAt: e.last_reminder_at, expectedCount: Number(e.expected_count), enteredCount: Number(e.entered_count),
         coefficient: Number(e.coefficient), subject: { id: e.subject_id, name: e.subject_name },
-        teacher: { id: e.teacher_id, name: e.teacher_name }, class: { id: e.class_id, name: e.class_name },
+        teacher: { id: e.teacher_id, name: e.teacher_name, matricule: e.teacher_matricule }, class: { id: e.class_id, name: e.class_name },
         level: { id: e.level_id, name: e.level_name }, period: { id: e.period_id, name: e.period_name },
         notes: notesByEvaluation.get(e.id) ?? [] })),
       summary: { evaluations: Number(summary.evaluation_count), grades: Number(summary.grade_count), missing: Number(summary.missing_count) },
@@ -309,12 +309,12 @@ export class EvaluationReviewRepository {
     const ids = students.map((student) => student.id);
     const notes = rows(await this.db.execute<{
       evaluation_id: string; student_id: string; subject_id: string; subject_name: string;
-      class_name: string; teacher_id: string; teacher_name: string;
+      class_name: string; teacher_id: string; teacher_name: string; teacher_matricule: string | null;
       evaluation_date: string | null; adjustment: string; comment: string | null;
     }>(sql`
       SELECT e.id::text AS evaluation_id, eg.student_id::text, s.id::text AS subject_id,
         s.name AS subject_name, c.name AS class_name, t.id::text AS teacher_id,
-        u.name AS teacher_name, e.evaluation_date::text,
+        u.name AS teacher_name, t.matricule AS teacher_matricule, e.evaluation_date::text,
         (CASE WHEN e.label LIKE 'Note spontanée -%' THEN -eg.score ELSE eg.score END)::text AS adjustment,
         eg.comment
       FROM evaluations e JOIN classes c ON c.id = e.class_id
@@ -330,7 +330,7 @@ export class EvaluationReviewRepository {
       name: formatPersonName({ lastName: student.last_name, firstName: student.first_name }),
       matricule: student.matricule,
       subjects: [] as Array<{ id: string; name: string; notes: Array<{
-        evaluationId: string; date: string | null; adjustment: number; teacher: { id: string; name: string };
+        evaluationId: string; date: string | null; adjustment: number; teacher: { id: string; name: string; matricule: string | null };
         className: string; comment: string | null;
       }> }>,
     }));
@@ -344,7 +344,7 @@ export class EvaluationReviewRepository {
         student.subjects.push(subject);
       }
       subject.notes.push({ evaluationId: note.evaluation_id, date: note.evaluation_date,
-        adjustment: Number(note.adjustment), teacher: { id: note.teacher_id, name: note.teacher_name },
+        adjustment: Number(note.adjustment), teacher: { id: note.teacher_id, name: note.teacher_name, matricule: note.teacher_matricule },
         className: note.class_name, comment: note.comment });
     }
     return { students: grouped, totalStudents: Number(total.students), totalNotes: Number(total.notes), page, pageSize };

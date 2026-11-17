@@ -904,7 +904,7 @@ export class AcademicGradingService {
             normalizeSubjectKey(candidate.subjectName) === normalizeSubjectKey(subject.subjectName)
         );
         return scheduled
-          ? { ...subject, teacher: { id: scheduled.teacherId, name: scheduled.teacherName } }
+          ? { ...subject, teacher: { id: scheduled.teacherId, name: scheduled.teacherName, matricule: scheduled.teacherMatricule } }
           : subject;
       }),
     };

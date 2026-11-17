@@ -550,16 +550,18 @@ export class AcademicGradingRepository {
   async listScheduleAssignmentsForLevel(levelId: string): Promise<Array<{
     teacherId: string;
     teacherName: string;
+    teacherMatricule: string | null;
     classId: string;
     subjectName: string;
   }>> {
     const result = await this.db.execute<{
       teacher_id: string;
       teacher_name: string;
+      teacher_matricule: string | null;
       class_id: string;
       subject: string;
     }>(sql`
-      SELECT DISTINCT s.teacher_id, u.name AS teacher_name, s.class_id, s.subject
+      SELECT DISTINCT s.teacher_id, u.name AS teacher_name, t.matricule AS teacher_matricule, s.class_id, s.subject
       FROM schedules s
       INNER JOIN classes c ON c.id = s.class_id
       INNER JOIN teachers t ON t.id = s.teacher_id
@@ -569,6 +571,7 @@ export class AcademicGradingRepository {
     return rows(result).map((row) => ({
       teacherId: row.teacher_id,
       teacherName: row.teacher_name,
+      teacherMatricule: row.teacher_matricule,
       classId: row.class_id,
       subjectName: row.subject,
     }));
@@ -943,12 +946,12 @@ export class AcademicGradingRepository {
   async getCompletion(classId: string, gradingPeriodId: string) {
     const result = await this.db.execute<{
       subject_id: string; subject_name: string; subject_coefficient: string | number;
-      teacher_id: string | null; teacher_name: string | null;
+      teacher_id: string | null; teacher_name: string | null; teacher_matricule: string | null;
       status: 'in_progress' | 'completed'; completed_at: Date | string | null;
       calculation_started: boolean;
     }>(sql`
       SELECT s.id AS subject_id, s.name AS subject_name, s.coefficient AS subject_coefficient,
-             tsa.teacher_id, u.name AS teacher_name,
+             tsa.teacher_id, u.name AS teacher_name, t.matricule AS teacher_matricule,
              COALESCE(csc.status, 'in_progress'::class_subject_completion_status) AS status,
              csc.completed_at,
              csc.id IS NOT NULL AS calculation_started
@@ -966,7 +969,7 @@ export class AcademicGradingRepository {
       subjectId: row.subject_id,
       subjectName: row.subject_name,
       subjectCoefficient: decimal(row.subject_coefficient),
-      teacher: row.teacher_id ? { id: row.teacher_id, name: row.teacher_name } : null,
+      teacher: row.teacher_id ? { id: row.teacher_id, name: row.teacher_name, matricule: row.teacher_matricule } : null,
       status: row.status,
       completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
       calculationStarted: row.calculation_started,

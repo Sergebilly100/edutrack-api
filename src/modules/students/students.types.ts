@@ -182,6 +182,7 @@ export type StudentRecentAbsence = {
   date: string;
   subject: string;
   teacherName: string;
+  teacherMatricule: string | null;
   startTime: string | null;
   endTime: string | null;
   roomName: string | null;
@@ -282,6 +283,7 @@ export type TodayAbsenceRow = {
   studentId: string;
   studentFirstName: string;
   studentLastName: string;
+  studentMatricule: string | null;
   scheduleId: string | null;
   date: string;
   createdAt: string;
@@ -297,6 +299,7 @@ export type TodayAbsenceGroup = {
     studentId: string;
     studentFirstName: string;
     studentLastName: string;
+    studentMatricule: string | null;
     scheduleId: string | null;
     date: string;
     createdAt: string;
@@ -309,6 +312,7 @@ export type TodayAbsenceGroup = {
 export type StudentAbsenceStatRecord = {
   studentId: string;
   studentName: string;
+  studentMatricule: string | null;
   className: string;
   classId: string;
   parentPhone: string | null;
@@ -325,6 +329,7 @@ export type StudentAbsenceDetailRecord = {
   date: string;
   subject: string;
   teacherName: string;
+  teacherMatricule: string | null;
   className: string;
   startTime: string;
   endTime: string;

@@ -329,6 +329,7 @@ export class BillingService {
         return {
           teacherId: row.teacher_id,
           teacherName: row.teacher_name,
+          teacherMatricule: row.teacher_matricule,
           teacherType: row.teacher_type,
           hoursPlanned: roundHours(hoursPlanned),
           hoursDone: roundHours(hoursDone),
@@ -371,6 +372,7 @@ export class BillingService {
       return {
         teacherId: row.teacher_id,
         teacherName: row.teacher_name,
+        teacherMatricule: row.teacher_matricule,
         teacherType: row.teacher_type,
         hoursPlanned: roundHours(hoursPlanned),
         hoursDone: roundHours(hoursDone),
@@ -486,6 +488,7 @@ export class BillingService {
       teacher: {
         id: teacher.teacher_id,
         name: teacher.teacher_name,
+        matricule: teacher.teacher_matricule,
         type: teacher.teacher_type,
         hourlyRate: teacher.hourly_rate,
         monthlySalary: teacher.monthly_salary,
@@ -805,6 +808,7 @@ export class BillingService {
       teacher: {
         id: teacher.teacher_id,
         name: teacher.teacher_name,
+        matricule: teacher.teacher_matricule,
         type: teacher.teacher_type,
       },
       items: rows.map((row) => ({

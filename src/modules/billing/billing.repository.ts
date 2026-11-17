@@ -12,6 +12,7 @@ export type SalaryRecordStatus = 'pending' | 'paid' | 'disputed' | 'nothing_to_p
 type SalaryMetricRow = {
   teacher_id: string;
   teacher_name: string;
+  teacher_matricule: string | null;
   teacher_type: 'vacataire' | 'permanent';
   hourly_rate: number | null;
   monthly_salary: number | null;
@@ -41,6 +42,7 @@ type SalaryMetricRow = {
 type TeacherDetailsRow = {
   teacher_id: string;
   teacher_name: string;
+  teacher_matricule: string | null;
   teacher_type: 'vacataire' | 'permanent';
   hourly_rate: number | null;
   monthly_salary: number | null;
@@ -185,6 +187,7 @@ export class BillingRepository {
       SELECT
         t.id AS teacher_id,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         t.type::text AS teacher_type,
         t.hourly_rate,
         t.monthly_salary,
@@ -291,6 +294,7 @@ export class BillingRepository {
       SELECT
         t.id AS teacher_id,
         u.name AS teacher_name,
+        t.matricule AS teacher_matricule,
         t.type::text AS teacher_type,
         t.hourly_rate,
         t.monthly_salary
