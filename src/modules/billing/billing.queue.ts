@@ -255,6 +255,8 @@ export type BillingPdfJobData =
       schemaName: string;
       periodFrom: string;
       periodTo: string;
+      /** Option d'export « Ajouter le visa du chef de l'établissement ». */
+      includeChiefBox?: boolean;
     }
   | {
       type: 'tuition-receipt';
@@ -458,9 +460,14 @@ export const processBillingPdfJob = async (
         (item) => item.month >= periodFrom && item.month <= periodTo
       );
       const fileName = `bilan_reversements_${toSafeFilePart(periodFrom)}_${toSafeFilePart(periodTo)}.pdf`;
-      const bytes = await renderRevenueReport(branding, {
+      const schoolYearLabel = await subscriptionsService.schoolYearLabelForPeriod(periodFrom, periodTo);
+      // Cachet et signature : lus uniquement si l'option d'export le demande (politique `optional-off`).
+      const seals = await loadChiefSealsForDocument('revenue-report', job.data.includeChiefBox, schemaName, pdfLogger);
+      const schoolPhone = await fetchSchoolPhone(tenantDb, pdfLogger);
+      const bytes = await renderRevenueReport({ ...branding, schoolPhone }, {
         periodFrom,
         periodTo,
+        schoolYearLabel,
         rows: filtered.map((item) => ({
           month: item.month,
           subscriptionsNewThisMonth: item.subscriptions_new_this_month,
@@ -471,7 +478,7 @@ export const processBillingPdfJob = async (
           commissionRemainingFcfa: item.commission_remaining_fcfa,
           paymentStatus: item.payment_status,
         })),
-      });
+      }, { seals, includeChiefBox: job.data.includeChiefBox, logger: pdfLogger });
       const result = await persistPdf(bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }

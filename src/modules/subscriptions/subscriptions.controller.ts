@@ -87,6 +87,8 @@ const revenueExportBodySchema = z
   .object({
     periodFrom: civilMonthSchema,
     periodTo: civilMonthSchema,
+    /** Option d'export « Ajouter le visa du chef de l'établissement ». */
+    includeChiefBox: z.boolean().optional(),
   })
   .refine((value) => value.periodFrom <= value.periodTo, {
     message: 'La date de fin doit être postérieure ou égale à la date de début.',
@@ -587,6 +589,7 @@ export default async function subscriptionsController(
             schemaName: claims.schemaName,
             periodFrom: body.periodFrom,
             periodTo: body.periodTo,
+            includeChiefBox: body.includeChiefBox,
           },
           { removeOnComplete: 100, removeOnFail: 100 }
         );

@@ -253,6 +253,22 @@ export class SubscriptionsRepository {
     return fallbackResult.rows[0]?.id ?? null;
   }
 
+  /**
+   * Libellés des années scolaires qui chevauchent la période (mois `AAAA-MM`), de la plus ancienne à la plus récente.
+   * Affichage seul (sous-titre du bilan PDF) : aucune règle de gestion.
+   */
+  async listSchoolYearLabelsOverlapping(periodFrom: string, periodTo: string): Promise<string[]> {
+    const result = await this.tenantDb.execute<{ label: string }>(sql`
+      SELECT label
+      FROM school_years
+      WHERE status <> 'draft'
+        AND start_date <= (date_trunc('month', ${`${periodTo}-01`}::date) + interval '1 month - 1 day')::date
+        AND end_date >= ${`${periodFrom}-01`}::date
+      ORDER BY start_date ASC
+    `);
+    return result.rows.map((row) => row.label);
+  }
+
   async getTenantIdBySchemaName(schemaName: string): Promise<string | null> {
     const result = await publicDb.execute<{ id: string }>(sql`
       SELECT id::text AS id

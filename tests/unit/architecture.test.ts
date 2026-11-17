@@ -82,10 +82,9 @@ const UNUSED_IN_PRODUCTION_ALLOWED = new Set([
   'shared/utils/nationality.ts:listCountries',
   'shared/utils/person-name.ts:formatInitials',
   'shared/utils/users-limit.ts:buildUsersLimitReachedMessage',
-  // Socle PDF commun (phase 0) : branchés par la phase 3 (bilan des reversements).
+  // Socle PDF commun : branché par la phase 4 (listes d'élèves / de professeurs avec prénoms et noms séparés).
   // Retirer chaque entrée dès qu'un gabarit l'utilise (le test échoue sinon).
   'shared/pdf/kit/formats.ts:formatName',
-  'shared/pdf/kit/formats.ts:formatMonthSpan',
   // Point d'accès de test volontaire (cache Redis du lot 6).
   'modules/admin/admin.tenant-churn.ts:invalidateTenantChurnIndex',
 ]);

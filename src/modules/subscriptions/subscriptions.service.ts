@@ -953,6 +953,13 @@ export class SubscriptionsService {
     return this.repository.listRevenueHistory({ tenantId, months });
   }
 
+  /** « 03/2026 – 12/2026 » pour une seule année ; « première – dernière » si la période en couvre plusieurs ; null sinon. */
+  async schoolYearLabelForPeriod(periodFrom: string, periodTo: string): Promise<string | null> {
+    const labels = await this.repository.listSchoolYearLabelsOverlapping(periodFrom, periodTo);
+    if (labels.length === 0) return null;
+    return labels.length === 1 ? labels[0]! : `${labels[0]} – ${labels[labels.length - 1]}`;
+  }
+
   async revenuePayments(schemaName: string, month: string) {
     const tenantId = await this.repository.getTenantIdBySchemaName(schemaName);
     if (!tenantId) {
