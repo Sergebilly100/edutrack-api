@@ -124,7 +124,7 @@ describe('academic grading integration', () => {
       .set(teacherHeaders);
     expect(teacherContext.status, JSON.stringify(teacherContext.body)).toBe(200);
     expect(teacherContext.body.classes).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: classId, name: context.className }),
+      expect.objectContaining({ id: classId, name: context.className, newEvaluationsOpen: true }),
     ]));
     expect(teacherContext.body.gradingPeriods).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: gradingPeriodId, label: 'Premier trimestre' }),

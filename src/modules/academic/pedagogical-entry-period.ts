@@ -13,6 +13,21 @@ export type EntryPeriodResolution =
   | { period: GradingPeriodItem; state: 'open'; code: null }
   | { period: null; state: 'unavailable'; code: EntryPeriodCode };
 
+/**
+ * Arrêt des notes de fin d'année : dès que la revue de la dernière période commence, plus aucune nouvelle
+ * évaluation ni note spontanée ne peut être créée. Même règle que le refus de `resolvePedagogicalEntryPeriod`.
+ */
+export const isFinalPeriodCalculationStarted = (
+  periods: GradingPeriodItem[],
+  asOfDate = new Date().toISOString().slice(0, 10),
+): boolean => {
+  const ordered = [...periods].sort((a, b) => a.orderIndex - b.orderIndex);
+  const finalPeriod = ordered[ordered.length - 1];
+  return Boolean(finalPeriod)
+    && finalPeriod!.orderIndex === (finalPeriod!.type === 'trimester' ? 3 : 2)
+    && asOfDate >= finalPeriod!.reviewStartDate;
+};
+
 /** Résout uniquement les nouvelles activités. Une correction garde sa période enregistrée. */
 export const resolvePedagogicalEntryPeriod = (
   periods: GradingPeriodItem[],
@@ -31,8 +46,7 @@ export const resolvePedagogicalEntryPeriod = (
   })) return { period: null, state: 'unavailable', code: 'GRADING_PERIOD_CALENDAR_INVALID' };
 
   const finalPeriod = ordered[ordered.length - 1]!;
-  if (finalPeriod.orderIndex === (finalPeriod.type === 'trimester' ? 3 : 2)
-    && asOfDate >= finalPeriod.reviewStartDate) {
+  if (isFinalPeriodCalculationStarted(ordered, asOfDate)) {
     return { period: null, state: 'unavailable', code: 'FINAL_PERIOD_CALCULATION_STARTED' };
   }
 

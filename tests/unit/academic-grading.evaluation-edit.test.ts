@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AcademicGradingRepository } from '../../src/modules/academic/academic-grading.repository.js';
+import { isFinalPeriodCalculationStarted } from '../../src/modules/academic/pedagogical-entry-period.js';
 import { AcademicGradingService, isEvaluationEditable, isGradeEntryOpen } from '../../src/modules/academic/academic-grading.service.js';
 
 // Audit espace prof (nov. 2026) : un professeur corrige ou supprime une évaluation programmée.
@@ -201,5 +202,34 @@ describe('règles de dates d’une évaluation', () => {
     repository.findEvaluation.mockResolvedValue({ ...evaluation, evaluationDate: '2026-10-25' });
     await expect(service.upsertGrade(ids.evaluation, { studentId: ids.studentA, score: 12, maxScore: 20 }, ids.user))
       .rejects.toMatchObject({ code: 'GRADE_BEFORE_EVALUATION_DATE', statusCode: 409 });
+  });
+});
+
+describe('arrêt des notes de fin d’année', () => {
+  const periods = (reviewStartDate: string) => [
+    { id: 'p1', schoolYearId: ids.schoolYear, type: 'trimester', orderIndex: 1, label: 'T1', startDate: '2026-09-01', reviewStartDate: '2026-12-01', endDate: '2026-12-20', isCompleted: false, closedClassIds: [] },
+    { id: 'p3', schoolYearId: ids.schoolYear, type: 'trimester', orderIndex: 3, label: 'T3', startDate: '2027-03-01', reviewStartDate, endDate: '2027-06-30', isCompleted: false, closedClassIds: [] },
+  ] as unknown as Parameters<typeof isFinalPeriodCalculationStarted>[0];
+
+  it('commence le jour du début de la revue de la dernière période', () => {
+    expect(isFinalPeriodCalculationStarted(periods('2027-05-31'), '2027-05-30')).toBe(false);
+    expect(isFinalPeriodCalculationStarted(periods('2027-05-31'), '2027-05-31')).toBe(true);
+  });
+
+  it('ne s’applique pas tant que la dernière période n’est pas la troisième (trimestres)', () => {
+    expect(isFinalPeriodCalculationStarted(periods('2027-05-31').slice(0, 1), '2027-12-01')).toBe(false);
+    expect(isFinalPeriodCalculationStarted([], '2027-12-01')).toBe(false);
+  });
+
+  it('indique sur chaque classe du contexte prof si de nouvelles évaluations sont possibles', async () => {
+    const classes = [{ id: ids.schoolClass, name: '6A', levelId: ids.level, levelName: '6e', schoolYearId: ids.schoolYear, schoolYearLabel: '2026-2027', isHomeroomTeacher: false }];
+    (repository as unknown as { listTeacherAcademicClasses: ReturnType<typeof vi.fn> }).listTeacherAcademicClasses = vi.fn().mockResolvedValue(classes);
+    (repository as unknown as { listTeacherGradingPeriods: ReturnType<typeof vi.fn> }).listTeacherGradingPeriods = vi.fn().mockResolvedValue([]);
+    repository.listGradingPeriods.mockResolvedValue(periods('2027-05-31'));
+
+    vi.setSystemTime(new Date('2027-05-20T09:00:00.000Z'));
+    expect((await service.getTeacherAcademicContext(ids.user)).classes[0]).toMatchObject({ newEvaluationsOpen: true });
+    vi.setSystemTime(new Date('2027-06-02T09:00:00.000Z'));
+    expect((await service.getTeacherAcademicContext(ids.user)).classes[0]).toMatchObject({ newEvaluationsOpen: false });
   });
 });

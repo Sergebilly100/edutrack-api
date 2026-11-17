@@ -6,7 +6,7 @@ import {
 } from './academic-grading.calculations.js';
 import { AcademicGradingRepository } from './academic-grading.repository.js';
 import { validatePeriodChange, validatePeriodSequence } from './grading-period-capabilities.js';
-import { resolvePedagogicalEntryPeriod } from './pedagogical-entry-period.js';
+import { isFinalPeriodCalculationStarted, resolvePedagogicalEntryPeriod } from './pedagogical-entry-period.js';
 import type {
   CompletionInput,
   CreateEvaluationInput,
@@ -134,10 +134,10 @@ export class AcademicGradingService {
       return subject;
     } catch (error) {
       if (dbCode(error) === '23503') {
-        throw new AcademicGradingError('Level not found', 400, 'SUBJECT_LEVEL_NOT_FOUND');
+        throw new AcademicGradingError('Niveau introuvable', 400, 'SUBJECT_LEVEL_NOT_FOUND');
       }
       if (dbCode(error) === '23505') {
-        throw new AcademicGradingError('Subject already exists for this level', 409, 'SUBJECT_CONFLICT');
+        throw new AcademicGradingError('Cette matière existe déjà pour ce niveau', 409, 'SUBJECT_CONFLICT');
       }
       throw error;
     }
@@ -170,10 +170,10 @@ export class AcademicGradingService {
       return subjects;
     } catch (error) {
       if (dbCode(error) === '23503') {
-        throw new AcademicGradingError('Level not found', 400, 'SUBJECT_LEVEL_NOT_FOUND');
+        throw new AcademicGradingError('Niveau introuvable', 400, 'SUBJECT_LEVEL_NOT_FOUND');
       }
       if (dbCode(error) === '23505') {
-        throw new AcademicGradingError('Subject already exists for one of the selected levels', 409, 'SUBJECT_BATCH_CONFLICT');
+        throw new AcademicGradingError('Cette matière existe déjà pour l’un des niveaux choisis', 409, 'SUBJECT_BATCH_CONFLICT');
       }
       throw error;
     }
@@ -191,7 +191,7 @@ export class AcademicGradingService {
     );
     const missingSubject = currentSubjects.find((item) => !item.subject);
     if (missingSubject) {
-      throw new AcademicGradingError('Subject not found', 404, 'SUBJECT_NOT_FOUND');
+      throw new AcademicGradingError('Matière introuvable', 404, 'SUBJECT_NOT_FOUND');
     }
 
     const originalNameKeys = new Set(
@@ -237,7 +237,7 @@ export class AcademicGradingService {
           abbreviation: input.abbreviation,
           coefficient: assignment.coefficient,
         });
-        if (!subject) throw new AcademicGradingError('Subject not found', 404, 'SUBJECT_NOT_FOUND');
+        if (!subject) throw new AcademicGradingError('Matière introuvable', 404, 'SUBJECT_NOT_FOUND');
         await this.syncAssignmentsFromSchedule(subject);
         subjects.push(subject);
       }
@@ -255,10 +255,10 @@ export class AcademicGradingService {
     } catch (error) {
       if (error instanceof AcademicGradingError) throw error;
       if (dbCode(error) === '23503') {
-        throw new AcademicGradingError('Level not found', 400, 'SUBJECT_LEVEL_NOT_FOUND');
+        throw new AcademicGradingError('Niveau introuvable', 400, 'SUBJECT_LEVEL_NOT_FOUND');
       }
       if (dbCode(error) === '23505') {
-        throw new AcademicGradingError('Subject already exists for one of the selected levels', 409, 'SUBJECT_BATCH_CONFLICT');
+        throw new AcademicGradingError('Cette matière existe déjà pour l’un des niveaux choisis', 409, 'SUBJECT_BATCH_CONFLICT');
       }
       throw error;
     }
@@ -270,13 +270,13 @@ export class AcademicGradingService {
         ...input,
         ...(input.name ? { name: canonicalizeSubject(input.name) } : {}),
       });
-      if (!subject) throw new AcademicGradingError('Subject not found', 404, 'SUBJECT_NOT_FOUND');
+      if (!subject) throw new AcademicGradingError('Matière introuvable', 404, 'SUBJECT_NOT_FOUND');
       await this.syncAssignmentsFromSchedule(subject);
       return subject;
     } catch (error) {
       if (error instanceof AcademicGradingError) throw error;
       if (dbCode(error) === '23505') {
-        throw new AcademicGradingError('Subject already exists for this level', 409, 'SUBJECT_CONFLICT');
+        throw new AcademicGradingError('Cette matière existe déjà pour ce niveau', 409, 'SUBJECT_CONFLICT');
       }
       throw error;
     }
@@ -285,12 +285,12 @@ export class AcademicGradingService {
   async deleteSubject(id: string) {
     try {
       if (!(await this.repository.deleteSubject(id))) {
-        throw new AcademicGradingError('Subject not found', 404, 'SUBJECT_NOT_FOUND');
+        throw new AcademicGradingError('Matière introuvable', 404, 'SUBJECT_NOT_FOUND');
       }
     } catch (error) {
       if (error instanceof AcademicGradingError) throw error;
       if (dbCode(error) === '23503') {
-        throw new AcademicGradingError('Subject is in use and cannot be deleted', 409, 'SUBJECT_IN_USE');
+        throw new AcademicGradingError('Cette matière est utilisée : elle ne peut pas être supprimée', 409, 'SUBJECT_IN_USE');
       }
       throw error;
     }
@@ -304,7 +304,7 @@ export class AcademicGradingService {
     assertPeriodOrder(input.type, input.orderIndex);
     const schoolYear = await this.repository.getSchoolYear(input.schoolYearId);
     if (!schoolYear) {
-      throw new AcademicGradingError('School year not found', 400, 'GRADING_PERIOD_SCHOOL_YEAR_NOT_FOUND');
+      throw new AcademicGradingError('Année scolaire introuvable', 400, 'GRADING_PERIOD_SCHOOL_YEAR_NOT_FOUND');
     }
     if (schoolYear.status !== 'active') {
       throw new AcademicGradingError('L’année scolaire doit être ouverte par le support.', 409, 'SCHOOL_YEAR_NOT_OPEN');
@@ -313,10 +313,10 @@ export class AcademicGradingService {
       throw new AcademicGradingError('Cette année scolaire n’a pas encore commencé.', 409, 'SCHOOL_YEAR_NOT_STARTED');
     }
     if (input.startDate < schoolYear.startDate || input.endDate > schoolYear.endDate) {
-      throw new AcademicGradingError('Grading period must be within its school year', 400, 'GRADING_PERIOD_OUTSIDE_SCHOOL_YEAR');
+      throw new AcademicGradingError('La période doit être comprise dans son année scolaire', 400, 'GRADING_PERIOD_OUTSIDE_SCHOOL_YEAR');
     }
     if (schoolYear.gradingPeriodType !== input.type) {
-      throw new AcademicGradingError('The grading period must match the school year cycle', 409, 'GRADING_PERIOD_TYPE_CONFLICT');
+      throw new AcademicGradingError('La période doit suivre le découpage de l’année scolaire (trimestres ou semestres)', 409, 'GRADING_PERIOD_TYPE_CONFLICT');
     }
     const existing = await this.repository.listGradingPeriods(input.schoolYearId);
     const error = validatePeriodSequence([...existing.filter((period) => period.orderIndex !== input.orderIndex), input]);
@@ -329,7 +329,7 @@ export class AcademicGradingService {
       return await this.repository.createGradingPeriod(input);
     } catch (error) {
       if (dbCode(error) === '23505') {
-        throw new AcademicGradingError('Grading period already exists', 409, 'GRADING_PERIOD_CONFLICT');
+        throw new AcademicGradingError('Cette période existe déjà', 409, 'GRADING_PERIOD_CONFLICT');
       }
       throw error;
     }
@@ -337,7 +337,7 @@ export class AcademicGradingService {
 
   async updateGradingPeriod(id: string, input: UpdateGradingPeriodInput) {
     const current = await this.repository.findGradingPeriod(id);
-    if (!current) throw new AcademicGradingError('Grading period not found', 404, 'GRADING_PERIOD_NOT_FOUND');
+    if (!current) throw new AcademicGradingError('Période introuvable', 404, 'GRADING_PERIOD_NOT_FOUND');
     if (await this.repository.hasGeneratedCards(id)) {
       throw new AcademicGradingError('Le calendrier est figé depuis la génération des bulletins', 409, 'GRADING_PERIOD_CARDS_EXIST');
     }
@@ -359,7 +359,7 @@ export class AcademicGradingService {
     assertPeriodOrder(merged.type, merged.orderIndex);
     const schoolYear = await this.repository.getSchoolYear(merged.schoolYearId);
     if (!schoolYear || merged.startDate < schoolYear.startDate || merged.endDate > schoolYear.endDate) {
-      throw new AcademicGradingError('Grading period must be within its school year', 400, 'GRADING_PERIOD_OUTSIDE_SCHOOL_YEAR');
+      throw new AcademicGradingError('La période doit être comprise dans son année scolaire', 400, 'GRADING_PERIOD_OUTSIDE_SCHOOL_YEAR');
     }
     if (schoolYear.status !== 'active') {
       throw new AcademicGradingError('L’année scolaire doit être ouverte par le support.', 409, 'SCHOOL_YEAR_NOT_OPEN');
@@ -371,7 +371,7 @@ export class AcademicGradingService {
       return await this.repository.updateGradingPeriod(id, input);
     } catch (error) {
       if (dbCode(error) === '23505') {
-        throw new AcademicGradingError('Grading period already exists', 409, 'GRADING_PERIOD_CONFLICT');
+        throw new AcademicGradingError('Cette période existe déjà', 409, 'GRADING_PERIOD_CONFLICT');
       }
       throw error;
     }
@@ -387,12 +387,12 @@ export class AcademicGradingService {
         }
       }
       if (!(await this.repository.deleteGradingPeriod(id))) {
-        throw new AcademicGradingError('Grading period not found', 404, 'GRADING_PERIOD_NOT_FOUND');
+        throw new AcademicGradingError('Période introuvable', 404, 'GRADING_PERIOD_NOT_FOUND');
       }
     } catch (error) {
       if (error instanceof AcademicGradingError) throw error;
       if (dbCode(error) === '23503') {
-        throw new AcademicGradingError('Grading period is in use and cannot be deleted', 409, 'GRADING_PERIOD_IN_USE');
+        throw new AcademicGradingError('Cette période est utilisée : elle ne peut pas être supprimée', 409, 'GRADING_PERIOD_IN_USE');
       }
       throw error;
     }
@@ -400,7 +400,7 @@ export class AcademicGradingService {
 
   private async teacherIdForUser(userId: string): Promise<string> {
     const teacherId = await this.repository.findTeacherByUserId(userId);
-    if (!teacherId) throw new AcademicGradingError('Teacher profile not found', 403, 'TEACHER_PROFILE_NOT_FOUND');
+    if (!teacherId) throw new AcademicGradingError('Profil professeur introuvable', 403, 'TEACHER_PROFILE_NOT_FOUND');
     return teacherId;
   }
 
@@ -415,7 +415,7 @@ export class AcademicGradingService {
       this.repository.getClassScope(classId),
     ]);
     if (!period) {
-      throw new AcademicGradingError('Grading period not found', 400, 'GRADING_PERIOD_NOT_FOUND');
+      throw new AcademicGradingError('Période introuvable', 400, 'GRADING_PERIOD_NOT_FOUND');
     }
     if (schoolClass?.schoolYearStatus === 'closed') {
       throw new AcademicGradingError('L’année scolaire est clôturée', 409, 'SCHOOL_YEAR_CLOSED');
@@ -454,13 +454,22 @@ export class AcademicGradingService {
       this.repository.listTeacherAcademicClasses(teacherId),
       this.repository.listTeacherGradingPeriods(teacherId),
     ]);
-    return { classes, gradingPeriods };
+    // Arrêt des notes de fin d'année : calculé une fois par année scolaire, indiqué sur chaque classe pour
+    // que l'interface masque « Programmer une évaluation » et « Note spontanée ».
+    const closedYears = new Set<string>();
+    for (const yearId of new Set(classes.map((item) => item.schoolYearId))) {
+      if (isFinalPeriodCalculationStarted(await this.repository.listGradingPeriods(yearId))) closedYears.add(yearId);
+    }
+    return {
+      classes: classes.map((item) => ({ ...item, newEvaluationsOpen: !closedYears.has(item.schoolYearId) })),
+      gradingPeriods,
+    };
   }
 
   async getEntryPeriod(classId: string, date: string, userId: string) {
     const teacherId = await this.teacherIdForUser(userId);
     if (!(await this.repository.findTeacherClassScope(teacherId, classId))) {
-      throw new AcademicGradingError('Class is outside the teacher scope', 403, 'EVALUATION_SCOPE_FORBIDDEN');
+      throw new AcademicGradingError('Cette classe ne fait pas partie de vos classes', 403, 'EVALUATION_SCOPE_FORBIDDEN');
     }
     return this.resolveEntryPeriodForClass(classId, date);
   }
@@ -484,14 +493,14 @@ export class AcademicGradingService {
     const teacherId = await this.teacherIdForUser(userId);
     const scope = await this.repository.findTeacherClassScope(teacherId, classId);
     if (!scope) {
-      throw new AcademicGradingError('Class is outside the teacher scope', 403, 'EVALUATION_SCOPE_FORBIDDEN');
+      throw new AcademicGradingError('Cette classe ne fait pas partie de vos classes', 403, 'EVALUATION_SCOPE_FORBIDDEN');
     }
     const [schoolClass, period] = await Promise.all([
       this.repository.getClassScope(classId),
       this.repository.findGradingPeriod(gradingPeriodId),
     ]);
     if (!schoolClass || !period || schoolClass.schoolYearId !== period.schoolYearId) {
-      throw new AcademicGradingError('Period is outside the teacher class scope', 403, 'EVALUATION_PERIOD_FORBIDDEN');
+      throw new AcademicGradingError('Cette période ne correspond pas à l’année de la classe', 403, 'EVALUATION_PERIOD_FORBIDDEN');
     }
     if (schoolClass.schoolYearStatus === 'draft') {
       throw new AcademicGradingError('L’année scolaire doit être ouverte par le support.', 409, 'SCHOOL_YEAR_NOT_OPEN');
@@ -575,14 +584,14 @@ export class AcademicGradingService {
       this.repository.getClassScope(input.classId),
     ]);
     let slot = initialSlot;
-    if (!subject) throw new AcademicGradingError('Subject not found', 400, 'SUBJECT_NOT_FOUND');
-    if (!period) throw new AcademicGradingError('Grading period not found', 400, 'GRADING_PERIOD_NOT_FOUND');
-    if (!schoolClass) throw new AcademicGradingError('Class not found', 400, 'CLASS_NOT_FOUND');
+    if (!subject) throw new AcademicGradingError('Matière introuvable', 400, 'SUBJECT_NOT_FOUND');
+    if (!period) throw new AcademicGradingError('Période introuvable', 400, 'GRADING_PERIOD_NOT_FOUND');
+    if (!schoolClass) throw new AcademicGradingError('Classe introuvable', 400, 'CLASS_NOT_FOUND');
     if (input.evaluationDate && (input.evaluationDate < period.startDate || input.evaluationDate > period.endDate)) {
-      throw new AcademicGradingError('Evaluation date must fall within the grading period', 400, 'EVALUATION_DATE_OUTSIDE_PERIOD');
+      throw new AcademicGradingError('La date de l’évaluation doit être comprise dans la période', 400, 'EVALUATION_DATE_OUTSIDE_PERIOD');
     }
     if (schoolClass.levelId !== subject.levelId || schoolClass.schoolYearId !== period.schoolYearId) {
-      throw new AcademicGradingError('Subject or period does not match the lesson class', 400, 'EVALUATION_SCOPE_MISMATCH');
+      throw new AcademicGradingError('La matière ou la période ne correspond pas à la classe', 400, 'EVALUATION_SCOPE_MISMATCH');
     }
     const entry = await this.resolveEntryPeriodForClass(input.classId, input.evaluationDate ?? '');
     if (!entry.period || entry.period.id !== input.gradingPeriodId) {
@@ -598,11 +607,11 @@ export class AcademicGradingService {
     }
     const assigned = await this.repository.hasTeacherSubjectAssignment(teacherId, subject.id, input.classId);
     if (!assigned) {
-      throw new AcademicGradingError('Subject is outside the teacher scope', 403, 'EVALUATION_SCOPE_FORBIDDEN');
+      throw new AcademicGradingError('Cette matière ne vous est pas attribuée dans cette classe', 403, 'EVALUATION_SCOPE_FORBIDDEN');
     }
-    if (input.lessonSlotId && !slot) throw new AcademicGradingError('Lesson slot not found', 400, 'LESSON_SLOT_NOT_FOUND');
+    if (input.lessonSlotId && !slot) throw new AcademicGradingError('Créneau introuvable', 400, 'LESSON_SLOT_NOT_FOUND');
     if (slot && (slot.teacherId !== teacherId || slot.classId !== input.classId)) {
-      throw new AcademicGradingError('Lesson slot is outside the teacher scope', 403, 'EVALUATION_SCOPE_FORBIDDEN');
+      throw new AcademicGradingError('Ce créneau ne fait pas partie de votre emploi du temps', 403, 'EVALUATION_SCOPE_FORBIDDEN');
     }
     if (input.type === 'spontaneous' && slot && !slot.subjectId && input.lessonSlotId) {
       const repaired = await this.repository.repairUnambiguousLessonSubject(
@@ -614,7 +623,7 @@ export class AcademicGradingService {
       throw new AcademicGradingError('Corrigez la matière officielle de ce créneau auprès de la direction', 409, 'SCHEDULE_SUBJECT_REPAIR_REQUIRED');
     }
     if (slot && slot.subjectId !== subject.id) {
-      throw new AcademicGradingError('Subject does not match the lesson slot', 400, 'EVALUATION_SUBJECT_MISMATCH');
+      throw new AcademicGradingError('La matière ne correspond pas à celle du créneau', 400, 'EVALUATION_SUBJECT_MISMATCH');
     }
 
     await this.assertSubjectOpen(input.classId, input.subjectId, input.gradingPeriodId);
@@ -736,9 +745,9 @@ export class AcademicGradingService {
   private async upsertGradeInTransaction(evaluationId: string, input: UpsertEvaluationGradeInput, userId: string) {
     const teacherId = await this.teacherIdForUser(userId);
     const evaluation = await this.repository.findEvaluation(evaluationId);
-    if (!evaluation) throw new AcademicGradingError('Evaluation not found', 404, 'EVALUATION_NOT_FOUND');
+    if (!evaluation) throw new AcademicGradingError('Évaluation introuvable', 404, 'EVALUATION_NOT_FOUND');
     if (evaluation.teacherId !== teacherId) {
-      throw new AcademicGradingError('Evaluation is outside the teacher scope', 403, 'EVALUATION_SCOPE_FORBIDDEN');
+      throw new AcademicGradingError('Cette évaluation ne fait pas partie de vos évaluations', 403, 'EVALUATION_SCOPE_FORBIDDEN');
     }
     if (evaluation.type === 'scheduled' && input.score !== null && !isGradeEntryOpen(evaluation.evaluationDate)) {
       throw new AcademicGradingError(
@@ -748,10 +757,10 @@ export class AcademicGradingService {
       );
     }
     const period = await this.repository.findGradingPeriod(evaluation.gradingPeriodId);
-    if (!period) throw new AcademicGradingError('Grading period not found', 400, 'GRADING_PERIOD_NOT_FOUND');
+    if (!period) throw new AcademicGradingError('Période introuvable', 400, 'GRADING_PERIOD_NOT_FOUND');
     await this.assertSubjectOpen(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId);
     if (!(await this.repository.studentBelongsToClass(input.studentId, evaluation.classId))) {
-      throw new AcademicGradingError('Student is not enrolled in the evaluation class', 400, 'STUDENT_CLASS_MISMATCH');
+      throw new AcademicGradingError('Cet élève n’est pas inscrit dans la classe de l’évaluation', 400, 'STUDENT_CLASS_MISMATCH');
     }
 
     if (input.score !== null) {
@@ -793,7 +802,7 @@ export class AcademicGradingService {
     const teacherId = await this.teacherIdForUser(userId);
     const slot = await this.repository.getLessonSlotScope(input.lessonSlotId);
     if (!slot || slot.teacherId !== teacherId || slot.classId !== input.classId) {
-      throw new AcademicGradingError('Lesson slot is outside the teacher scope', 403, 'EVALUATION_SCOPE_FORBIDDEN');
+      throw new AcademicGradingError('Ce créneau ne fait pas partie de votre emploi du temps', 403, 'EVALUATION_SCOPE_FORBIDDEN');
     }
     if (!(await this.repository.isLessonSlotOccurrence(input.lessonSlotId, input.evaluationDate))) {
       throw new AcademicGradingError('Aucun cours réel ne correspond à ce créneau et à cette date.', 409, 'LESSON_OCCURRENCE_UNAVAILABLE');
@@ -826,7 +835,7 @@ export class AcademicGradingService {
       evaluationDate: input.evaluationDate,
     }, teacherId);
     if (!(await this.repository.studentBelongsToClass(input.studentId, input.classId))) {
-      throw new AcademicGradingError('Student is not enrolled in the lesson class', 400, 'STUDENT_CLASS_MISMATCH');
+      throw new AcademicGradingError('Cet élève n’est pas inscrit dans la classe du cours', 400, 'STUDENT_CLASS_MISMATCH');
     }
     const evaluation = await this.repository.createSpontaneousEvaluation(input, teacherId);
     const claimId = await this.repository.activeCorrectionClaimId(input.classId, input.subjectId, input.gradingPeriodId);
@@ -916,7 +925,7 @@ export class AcademicGradingService {
     const period = await this.repository.findGradingPeriod(input.gradingPeriodId);
     const schoolClass = await this.repository.getClassScope(input.classId);
     if (!subject || !period || !schoolClass || subject.levelId !== schoolClass.levelId || period.schoolYearId !== schoolClass.schoolYearId) {
-      throw new AcademicGradingError('Completion scope is invalid', 400, 'COMPLETION_SCOPE_MISMATCH');
+      throw new AcademicGradingError('Classe, matière ou période incohérente', 400, 'COMPLETION_SCOPE_MISMATCH');
     }
     if (schoolClass.schoolYearStatus === 'closed') {
       throw new AcademicGradingError('L’année scolaire est clôturée', 409, 'SCHOOL_YEAR_CLOSED');
@@ -937,7 +946,7 @@ export class AcademicGradingService {
     }
     const assigned = await this.repository.hasTeacherSubjectAssignment(teacherId, input.subjectId, input.classId);
     if (!assigned) {
-      throw new AcademicGradingError('Subject is outside the teacher scope', 403, 'COMPLETION_SCOPE_FORBIDDEN');
+      throw new AcademicGradingError('Cette matière ne vous est pas attribuée dans cette classe', 403, 'COMPLETION_SCOPE_FORBIDDEN');
     }
     const current = await this.repository.getSubjectCompletion(
       input.classId,
@@ -995,10 +1004,10 @@ export class AcademicGradingService {
       this.repository.getClassScope(classId),
       this.repository.findGradingPeriod(gradingPeriodId),
     ]);
-    if (!schoolClass) throw new AcademicGradingError('Class not found', 404, 'CLASS_NOT_FOUND');
-    if (!period) throw new AcademicGradingError('Grading period not found', 404, 'GRADING_PERIOD_NOT_FOUND');
+    if (!schoolClass) throw new AcademicGradingError('Classe introuvable', 404, 'CLASS_NOT_FOUND');
+    if (!period) throw new AcademicGradingError('Période introuvable', 404, 'GRADING_PERIOD_NOT_FOUND');
     if (schoolClass.schoolYearId !== period.schoolYearId) {
-      throw new AcademicGradingError('Class and grading period do not belong to the same school year', 400, 'COMPLETION_SCOPE_MISMATCH');
+      throw new AcademicGradingError('La classe et la période ne sont pas de la même année scolaire', 400, 'COMPLETION_SCOPE_MISMATCH');
     }
     const subjects = await this.repository.getCompletion(classId, gradingPeriodId);
     const scheduleAssignments = schoolClass.levelId
