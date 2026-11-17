@@ -30,11 +30,13 @@ const expectPdf = (bytes: Uint8Array): void => {
 describe('export PDF templates', () => {
   it('renders the cash journal with filtered entries and totals', async () => {
     expectPdf(await renderCashJournal(branding, {
-      from: '2026-08-01', to: '2026-08-31',
+      from: '2026-08-01', to: '2026-08-31', schoolYearLabel: '2026-2027',
+      filters: { className: null, editorName: 'Direction' },
       totals: { cash: 25_000, mobile_money: 15_000, bank_transfer: 0, grandTotal: 40_000 },
+      cancelled: { visible: false, count: 0, total: 0 },
       entries: [{
-        paymentDate: '2026-08-19', studentName: 'Awa Koné', className: '6ème A',
-        amount: 25_000, method: 'cash', reference: 'CAISSE-001', status: 'confirmed',
+        paymentDate: '2026-08-19', studentName: 'Awa Koné', studentMatricule: 'M-1', className: '6ème A',
+        amount: 25_000, method: 'cash', reference: 'CAISSE-001', receiptNumber: 'REC-1', status: 'confirmed',
       }],
     }));
   });

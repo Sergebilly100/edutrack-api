@@ -599,6 +599,20 @@ export class FinanceRepository {
     return rows<CashJournalRow>(result);
   }
 
+  /** Libellés affichés par le PDF du journal : année scolaire, classe filtrée, utilisateur qui exporte. */
+  async getCashJournalPdfContext(input: { schoolYearId?: string; classId?: string; userId?: string }): Promise<{
+    school_year_label: string | null; class_name: string | null; editor_name: string | null;
+  }> {
+    const result = await this.db.execute<{ school_year_label: string | null; class_name: string | null; editor_name: string | null }>(sql`
+      SELECT
+        (SELECT label FROM school_years WHERE id = ${input.schoolYearId ?? null}::uuid) AS school_year_label,
+        (SELECT name FROM classes WHERE id = ${input.classId ?? null}::uuid) AS class_name,
+        (SELECT name FROM users WHERE id = ${input.userId ?? null}::uuid) AS editor_name
+    `);
+    return rows<{ school_year_label: string | null; class_name: string | null; editor_name: string | null }>(result)[0]
+      ?? { school_year_label: null, class_name: null, editor_name: null };
+  }
+
   async listCashJournalPage(input: CashJournalFilterInput & { limit: number; offset: number }): Promise<CashJournalRow[]> {
     const result = await this.db.execute<CashJournalRow>(sql`
       SELECT p.*, p.id::text, p.student_id::text, p.school_year_id::text,

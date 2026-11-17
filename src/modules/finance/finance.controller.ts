@@ -346,6 +346,7 @@ export default async function financeController(
         schoolYearId: query.school_year_id, from: query.from, to: query.to,
         classId: query.class_id, method: query.method,
         status: filter.status, includeCancelled: filter.includeCancelled,
+        requestedByUserId: request.user!.userId, includeChiefBox: query.include_chief_box,
       }, { removeOnComplete: 100, removeOnFail: 100 });
       return reply.code(202).send({ jobId: job.id });
     } catch (error) { return handleError(request, reply, error); }

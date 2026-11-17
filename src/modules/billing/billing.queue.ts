@@ -10,6 +10,7 @@ import { logger as appLogger } from '../../shared/observability/logger.js';
 import {
   fetchSchoolBranding,
   fetchSchoolPhone,
+  loadChiefSealsForDocument,
   loadSchoolSealsForBulletin,
   renderPaymentHistory,
   renderReportCard,
@@ -277,6 +278,10 @@ export type BillingPdfJobData =
       method?: 'cash' | 'mobile_money' | 'bank_transfer';
       status?: 'confirmed' | 'cancelled';
       includeCancelled?: boolean;
+      /** Utilisateur qui exporte (« Édité par »). */
+      requestedByUserId?: string;
+      /** Option d'export « Ajouter le visa du chef de l'établissement ». */
+      includeChiefBox?: boolean;
     };
 
 export type BillingPdfJobResult = {
@@ -493,7 +498,7 @@ export const processBillingPdfJob = async (
     }
 
     if (job.data.type === 'cash-journal') {
-      const journal = await buildFinanceService(tenantDb).getCashJournal({
+      const journal = await buildFinanceService(tenantDb).getCashJournalPdfPayload({
         schoolYearId: job.data.schoolYearId,
         from: job.data.from,
         to: job.data.to,
@@ -501,25 +506,39 @@ export const processBillingPdfJob = async (
         method: job.data.method,
         status: job.data.status,
         includeCancelled: job.data.includeCancelled === true,
-      });
+      }, job.data.requestedByUserId);
       const fileName = `journal_caisse_${toSafeFilePart(job.data.from ?? 'debut')}_${toSafeFilePart(job.data.to ?? 'jour')}.pdf`;
-      const bytes = await renderCashJournal(branding, {
+      // Cachet et signature : lus uniquement si l'option d'export le demande (politique `optional-off`).
+      const seals = await loadChiefSealsForDocument('cash-journal', job.data.includeChiefBox, job.data.schemaName, pdfLogger);
+      const schoolPhone = await fetchSchoolPhone(tenantDb, pdfLogger);
+      const bytes = await renderCashJournal({ ...branding, schoolPhone }, {
         from: job.data.from,
         to: job.data.to,
+        schoolYearLabel: journal.schoolYearLabel,
+        filters: {
+          className: journal.className,
+          method: job.data.method,
+          status: job.data.status,
+          editorName: journal.editorName,
+        },
         totals: journal.totals,
+        cancelled: { visible: job.data.includeCancelled === true, ...journal.cancelled },
         entries: journal.entries.map((entry) => ({
           paymentDate: entry.paymentDate,
           studentName: entry.studentName,
+          studentMatricule: entry.studentMatricule,
+          studentDeleted: entry.studentDeleted,
           className: entry.className,
           amount: entry.amount,
           method: entry.method,
-          reference: entry.providerReference ?? entry.schoolReceiptReference ?? '',
+          reference: entry.providerReference ?? entry.schoolReceiptReference,
+          receiptNumber: entry.receiptNumber,
           status: entry.status,
           cancelledBy: entry.cancelledBy,
           cancelledAt: entry.cancelledAt,
           cancellationReason: entry.cancellationReason,
         })),
-      });
+      }, { seals, includeChiefBox: job.data.includeChiefBox, logger: pdfLogger });
       const result = await persistPdf(bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }

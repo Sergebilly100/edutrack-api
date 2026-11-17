@@ -51,6 +51,8 @@ export const cashJournalQuerySchema = cashJournalFiltersSchema.extend({
 
 export const cashJournalExportQuerySchema = cashJournalFiltersSchema.extend({
   format: z.enum(['xlsx', 'pdf']),
+  /** Option d'export PDF « Ajouter le visa du chef de l'établissement » (ignorée pour l'Excel). */
+  include_chief_box: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
 });
 
 export const paymentHistoryQuerySchema = z.object({

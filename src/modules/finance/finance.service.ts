@@ -460,12 +460,34 @@ export class FinanceService {
       bank_transfer: 0,
       grandTotal: 0,
     };
+    // Paiements annulés de la sélection (visibles seulement avec la permission payments.cancel) : jamais dans les totaux.
+    const cancelled = { count: 0, total: 0 };
     for (const entry of basis) {
-      if (entry.status !== 'confirmed') continue;
+      if (entry.status !== 'confirmed') {
+        if (entry.status === 'cancelled') {
+          cancelled.count += 1;
+          cancelled.total += entry.amount;
+        }
+        continue;
+      }
       totals[entry.method] += entry.amount;
       totals.grandTotal += entry.amount;
     }
-    return { entries, totals, count: entries.length };
+    return { entries, totals, count: entries.length, cancelled };
+  }
+
+  /** Données du PDF du journal : même source que l'écran (getCashJournal) + libellés des filtres et éditeur. */
+  async getCashJournalPdfPayload(filter: CashJournalFilterInput, actorUserId?: string) {
+    const journal = await this.getCashJournal(filter);
+    const context = await this.repository.getCashJournalPdfContext({
+      schoolYearId: filter.schoolYearId, classId: filter.classId, userId: actorUserId,
+    });
+    return {
+      ...journal,
+      schoolYearLabel: context.school_year_label,
+      className: context.class_name,
+      editorName: context.editor_name,
+    };
   }
 
   async getPaginatedCashJournal(filter: CashJournalFilterInput & { page: number; limit: number }) {
