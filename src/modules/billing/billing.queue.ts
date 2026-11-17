@@ -406,7 +406,7 @@ export const processBillingPdfJob = async (
         ...(smsStatus !== undefined ? { sms_status: smsStatus } : {}),
       });
       const fileName = `bilan_absences_eleves_${toSafeFilePart(from)}_${toSafeFilePart(to)}.pdf`;
-      const bytes = await renderStudentAbsencesReport(branding, {
+      const bytes = await renderStudentAbsencesReport(await withPhone(), {
         studentLabel,
         levelName: levelId ? (await studentsService.getLevelName(levelId)) ?? 'inconnu' : undefined,
         from,
