@@ -1175,9 +1175,20 @@ export class FinanceService {
     const payment = await this.repository.getReceiptContext(paymentId);
     if (!payment) throw new FinanceModuleError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
     const status = await this.getFinancialStatus(payment.student_id, payment.school_year_id);
+    // Situation APRÈS ce paiement : mêmes mouvements chronologiques et même règle que le relevé de compte
+    // (calculateRunningBalances) ; le total dû tient compte des remises comme le détail financier de l'élève.
+    const movements = calculateRunningBalances(
+      status.totalDue,
+      (await this.repository.listPaymentsChronological(payment.student_id, payment.school_year_id)).map(mapPayment)
+    );
+    const movement = movements.find((item) => item.id === payment.id);
     return {
       receiptNumber: payment.receipt_number,
       studentName: payment.student_name,
+      studentMatricule: payment.student_matricule,
+      totalDue: status.totalDue,
+      cumulativePaidAfterPayment: movement?.runningPaid ?? null,
+      remainingAfterPayment: movement?.balanceAfter ?? null,
       className: payment.class_name,
       schoolYearLabel: payment.school_year_label,
       amount: FinanceRepository.toNumber(

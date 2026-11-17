@@ -119,6 +119,7 @@ export type StudentTuitionScheduleAgreement = {
 
 export type ReceiptContextRow = PaymentRow & {
   student_name: string;
+  student_matricule: string | null;
   class_name: string;
   school_year_label: string;
   currency: string;
@@ -1188,6 +1189,7 @@ export class FinanceRepository {
       SELECT p.*, p.id::text, p.student_id::text, p.school_year_id::text,
              p.confirmed_by_user_id::text, p.cancelled_by_user_id::text,
              format_person_name(s.first_name, s.last_name) AS student_name,
+             s.matricule AS student_matricule,
              c.name AS class_name, sy.label AS school_year_label,
              COALESCE(tp.currency, 'FCFA') AS currency,
              allocation.total_amount AS enrollment_total_amount,

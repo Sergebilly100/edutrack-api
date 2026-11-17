@@ -9,6 +9,7 @@ import type { Redis } from 'ioredis';
 import { logger as appLogger } from '../../shared/observability/logger.js';
 import {
   fetchSchoolBranding,
+  fetchSchoolPhone,
   loadSchoolSealsForBulletin,
   renderPaymentHistory,
   renderReportCard,
@@ -473,7 +474,9 @@ export const processBillingPdfJob = async (
     if (job.data.type === 'tuition-receipt') {
       const payload = await buildFinanceService(tenantDb).getReceiptPayload(job.data.paymentId);
       const fileName = `recu_${toSafeFilePart(payload.receiptNumber)}.pdf`;
-      const bytes = await renderTuitionReceipt(branding, payload);
+      // Téléphone de l'école (celui du directeur, comme le bulletin) pour l'en-tête ; omis s'il est absent.
+      const schoolPhone = await fetchSchoolPhone(tenantDb, pdfLogger);
+      const bytes = await renderTuitionReceipt({ ...branding, schoolPhone }, payload, { logger: pdfLogger });
       const result = await persistPdf(bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
