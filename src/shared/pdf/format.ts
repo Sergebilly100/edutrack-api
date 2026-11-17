@@ -45,45 +45,6 @@ export const formatDateTime = (value: string | Date | null | undefined): string 
   }).format(date);
 };
 
-const MONTH_FORMAT = new Intl.DateTimeFormat('fr-FR', {
-  month: 'long',
-  year: 'numeric',
-  timeZone: 'UTC',
-});
-const MONTH_ONLY = new Intl.DateTimeFormat('fr-FR', { month: 'long', timeZone: 'UTC' });
-
-const monthToUtc = (month: string): Date | null => {
-  const [y, m] = month.split('-').map(Number);
-  if (!y || !m || m < 1 || m > 12) return null;
-  return new Date(Date.UTC(y, m - 1, 1));
-};
-
-/** « 2026-05 » → « mai 2026 ». */
-export const formatMonthLabel = (month: string): string => {
-  const date = monthToUtc(month);
-  return date ? capitalize(MONTH_FORMAT.format(date)) : month;
-};
-
-/**
- * Libellé de période couverte : « Janvier – Avril 2026 ».
- * Gère le changement d'année : « Décembre 2025 – Mars 2026 ».
- */
-export const formatPeriodCoverage = (from: string, to: string): string => {
-  const start = monthToUtc(from);
-  const end = monthToUtc(to);
-  if (!start || !end) return `${from} – ${to}`;
-  if (from === to) return formatMonthLabel(from);
-
-  const sameYear = start.getUTCFullYear() === end.getUTCFullYear();
-  if (sameYear) {
-    return `${capitalize(MONTH_ONLY.format(start))} – ${capitalize(MONTH_ONLY.format(end))} ${end.getUTCFullYear()}`;
-  }
-  return `${formatMonthLabel(from)} – ${formatMonthLabel(to)}`;
-};
-
-const capitalize = (value: string): string =>
-  value.length ? value[0]!.toUpperCase() + value.slice(1) : value;
-
 // ── Statuts métier ────────────────────────────────────────────────────────
 
 export type SalaryStatus = 'paid' | 'pending' | 'disputed' | 'nothing_to_pay' | string;

@@ -412,6 +412,20 @@ describe('kit : couleurs', () => {
   });
 });
 
+describe('socle unique : plus d\'ancien gabarit bleu', () => {
+  it('aucun gabarit ne déclare de couleur ni n\'utilise l\'ancien PdfBuilder ou son thème', () => {
+    const root = join(process.cwd(), 'src', 'shared', 'pdf');
+    expect(readdirSync(root)).not.toContain('theme.ts');
+    // Le bulletin (référence validée, non modifié) a son propre garde-fou dans report-card.template.test.ts.
+    const templates = readdirSync(join(root, 'templates')).filter((name) => name.endsWith('.ts') && name !== 'report-card.ts');
+    expect(templates.length).toBeGreaterThanOrEqual(8);
+    for (const file of templates) {
+      const source = readFileSync(join(root, 'templates', file), 'utf8');
+      expect([file, /PdfBuilder|theme\.js|\bhsl\(|brandColor|\bbrand\b|#[0-9a-fA-F]{6}\b|gradient/i.test(source)]).toEqual([file, false]);
+    }
+  });
+});
+
 // ── Outils de mesure ───────────────────────────────────────────────────────
 
 type Draw = { text: string; x: number; y: number; width: number; size: number; color: unknown };

@@ -49,33 +49,6 @@ const loadFontBytes = async (weight: BulletinFontKey): Promise<Uint8Array> => {
   return bytes;
 };
 
-export type PdfFonts = Record<FontWeight, PDFFont>;
-
-/**
- * Enregistre fontkit sur le document et embarque les 4 graisses Noto Sans.
- * Doit être appelé une fois par document, juste après PDFDocument.create().
- */
-export const embedFonts = async (pdf: PDFDocument): Promise<PdfFonts> => {
-  pdf.registerFontkit(fontkit);
-
-  const [regular, medium, semibold, bold] = await Promise.all([
-    loadFontBytes('regular'),
-    loadFontBytes('medium'),
-    loadFontBytes('semibold'),
-    loadFontBytes('bold'),
-  ]);
-
-  // subset: true → seuls les glyphes utilisés sont embarqués, le PDF reste léger.
-  const [r, m, s, b] = await Promise.all([
-    pdf.embedFont(regular, { subset: true }),
-    pdf.embedFont(medium, { subset: true }),
-    pdf.embedFont(semibold, { subset: true }),
-    pdf.embedFont(bold, { subset: true }),
-  ]);
-
-  return { regular: r, medium: m, semibold: s, bold: b };
-};
-
 /**
  * Fichiers déjà réduits au latin (≈25 Ko) : embarqués tels quels, car le sous-ensemble dynamique de
  * fontkit corrompt ces fontes. Un fichier de rechange doit rester un Noto Serif / Sans Italic latin.

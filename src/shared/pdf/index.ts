@@ -1,9 +1,6 @@
-export { PdfBuilder } from './builder.js';
 export type { DocumentBranding, LoadedLogo } from './builder.js';
 export { fetchSchoolBranding, fetchSchoolPhone, loadLogo } from './branding.js';
 export { loadSchoolSealsForBulletin, type BulletinSeals } from './school-seal.js';
-export { buildTheme, defaultTheme } from './theme.js';
-export type { PdfTheme } from './theme.js';
 export * from './format.js';
 export {
   renderTeacherSalaryBilan,
