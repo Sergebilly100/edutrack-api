@@ -120,10 +120,16 @@ export const drawDataTable = async (doc: KitDocument, props: DataTableProps): Pr
   const fontFor = (bold: boolean): PDFFont => (bold ? fonts.bold : fonts.regular);
 
   // Contenu de chaque colonne → largeurs.
-  const natural = columns.map((col) => {
+  const natural = columns.map((col, colIndex) => {
     let widest = doc.widthOf(fonts.semibold, col.header.toLocaleUpperCase('fr-FR'), 7);
     for (const item of items) {
       if (item.kind === 'group') continue;
+      // Le libellé d'une ligne de total s'étend sur les colonnes qui précèdent la première valeur : quand
+      // c'est la première colonne seule, elle doit pouvoir l'afficher en entier.
+      if (item.kind === 'total' && colIndex === 0) {
+        const firstValue = columns.findIndex((c, i) => i > 0 && item.cells[c.key] !== undefined);
+        if (firstValue === 1) widest = Math.max(widest, doc.widthOf(fonts.bold, item.label, BODY));
+      }
       const cell = item.cells[col.key];
       if (cell === undefined) continue;
       widest = Math.max(widest, doc.widthOf(boldOf(cell) || col.kind === 'amount' ? fonts.bold : fonts.regular, textOf(cell), BODY));
@@ -131,7 +137,7 @@ export const drawDataTable = async (doc: KitDocument, props: DataTableProps): Pr
     return widest + PAD * 2;
   });
   const widths = computeColumnWidths(
-    columns.map((col, i) => ({ nowrap: col.nowrap === true || col.kind === 'amount', fixed: col.kind === 'amount', weight: col.weight ?? 1, natural: natural[i]!, min: col.minWidth ?? (col.nowrap || col.kind === 'amount' ? 40 : 90) })),
+    columns.map((col, i) => ({ nowrap: col.nowrap === true || col.kind === 'amount', fixed: col.kind === 'amount', weight: col.weight ?? 1, natural: natural[i]!, min: col.minWidth ?? Math.min(col.nowrap || col.kind === 'amount' ? 40 : 90, natural[i]!) })),
     CONTENT_W
   );
   const xs: number[] = [];

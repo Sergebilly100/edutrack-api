@@ -39,9 +39,9 @@ export const documentPolicies: Readonly<Record<DocumentType, DocumentPolicy>> = 
   'salary-school': { headerLabel: 'BILAN DES SALAIRES', footerLabel: 'Bilan', chiefBox: 'optional-off' },
   'salary-teacher': { headerLabel: 'BILAN DE SALAIRE', footerLabel: 'Bilan', chiefBox: 'optional-off' },
   'salary-payment-history': { headerLabel: 'HISTORIQUE DES PAIEMENTS', footerLabel: 'Historique', chiefBox: 'none' },
-  'teacher-hours': { headerLabel: 'HEURES DE COURS', footerLabel: 'Rapport', chiefBox: 'none' },
-  'teacher-attendance': { headerLabel: 'PRÉSENCE DES PROFESSEURS', footerLabel: 'Rapport', chiefBox: 'none' },
-  'student-absences': { headerLabel: 'ABSENCES DES ÉLÈVES', footerLabel: 'Rapport', chiefBox: 'none' },
+  'teacher-hours': { headerLabel: 'BILAN DES HEURES', footerLabel: 'Bilan', chiefBox: 'none' },
+  'teacher-attendance': { headerLabel: 'BILAN DE PRÉSENCE DES PROFESSEURS', footerLabel: 'Bilan', chiefBox: 'none' },
+  'student-absences': { headerLabel: 'BILAN DES ABSENCES', footerLabel: 'Bilan', chiefBox: 'none' },
 };
 
 export type ChiefBoxDecision = {

@@ -30,6 +30,9 @@ export type TextStyle = {
   strike?: boolean;
 };
 
+/** Tolérance (pt) des comparaisons de largeur de texte. */
+const FIT_TOLERANCE = 0.5;
+
 const WIDE_SPACES = new RegExp('[\\u2000-\\u200B\\u202F\\u205F]', 'g');
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F]/g;
@@ -108,9 +111,12 @@ export class KitDocument {
   }
 
   truncate(font: PDFFont, value: string, size: number, maxWidth: number): string {
-    if (this.widthOf(font, value, size) <= maxWidth) return value;
+    // Tolérance d'un demi-point : les largeurs de colonnes sont des flottants recalculés (réduction proportionnelle),
+    // un texte qui tient « à l'epsilon près » ne doit pas être tronqué.
+    const limit = maxWidth + FIT_TOLERANCE;
+    if (this.widthOf(font, value, size) <= limit) return value;
     let result = value;
-    while (result.length > 1 && this.widthOf(font, `${result}…`, size) > maxWidth) result = result.slice(0, -1);
+    while (result.length > 1 && this.widthOf(font, `${result}…`, size) > limit) result = result.slice(0, -1);
     return `${result.trimEnd()}…`;
   }
 
@@ -121,7 +127,7 @@ export class KitDocument {
     let current = '';
     for (const word of words) {
       const candidate = current ? `${current} ${word}` : word;
-      if (this.widthOf(font, candidate, size) <= maxWidth) {
+      if (this.widthOf(font, candidate, size) <= maxWidth + FIT_TOLERANCE) {
         current = candidate;
       } else {
         if (current) lines.push(current);

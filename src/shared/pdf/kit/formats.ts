@@ -103,6 +103,14 @@ export const formatShortDayTime = (value: Date | string | null | undefined): str
   return `${dayLabel(d.day)}${NBSP}${MONTHS_SHORT[d.month - 1]}, ${BUSINESS_TIME.format(instant)}`;
 };
 
+/** « 2 juin 2026, 09:14 » : date et heure réelles d'un instant (fuseau de l'école) ; « — » si illisible. */
+export const formatShortDateTime = (value: Date | string | null | undefined): string => {
+  if (value === null || value === undefined || value === '') return EMPTY_VALUE;
+  const instant = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(instant.getTime())) return EMPTY_VALUE;
+  return `${formatShortDate(instant)}, ${BUSINESS_TIME.format(instant)}`;
+};
+
 /**
  * Plage de dates :
  * même jour « 5 nov. 2026 » · même mois « Du 1er au 16 nov. 2026 »
