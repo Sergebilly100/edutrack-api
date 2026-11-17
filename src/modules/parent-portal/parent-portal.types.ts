@@ -72,6 +72,8 @@ export type ParentGradeEvaluation = {
   coefficient: number;
   score: number;
   maxScore: number;
+  /** Justificatif donné par le professeur pour une note spontanée ; absent pour une évaluation. */
+  reason?: string;
 };
 
 export type ParentGradeSubject = {

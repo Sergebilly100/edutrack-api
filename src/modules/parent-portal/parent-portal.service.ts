@@ -357,6 +357,9 @@ export class ParentPortalService {
           coefficient: row.coefficient,
           score: row.score,
           maxScore: row.maxScore,
+          ...(row.evaluationType === 'spontaneous' && row.spontaneousReason
+            ? { reason: row.spontaneousReason }
+            : {}),
         };
         subject.evaluations.push(evaluation);
       }

@@ -31,6 +31,8 @@ export type ParentGradeSubjectRow = {
   coefficient: number | null;
   score: number | null;
   maxScore: number | null;
+  /** Justificatif du professeur, renseigné UNIQUEMENT pour une note spontanée (jamais pour une évaluation). */
+  spontaneousReason: string | null;
 };
 
 type ParentRow = {
@@ -193,7 +195,11 @@ export class ParentPortalRepository {
             THEN -grade.score::float8
           ELSE grade.score::float8
         END AS score,
-        grade.max_score::float8 AS "maxScore"
+        grade.max_score::float8 AS "maxScore",
+        CASE
+          WHEN evaluation.type = 'spontaneous' THEN NULLIF(btrim(grade.comment), '')
+          ELSE NULL
+        END AS "spontaneousReason"
       FROM classes c
       INNER JOIN subjects subject ON subject.level_id = c.level_id
       INNER JOIN students student ON student.id = ${input.studentId}::uuid

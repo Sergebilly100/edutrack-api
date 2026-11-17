@@ -81,6 +81,45 @@ describe('ParentPortalService.getStudentGrades', () => {
     expect(JSON.stringify(result)).not.toMatch(/comment|rank|student-two/i);
   });
 
+  it('expose le justificatif d\u2019une note spontanée mais jamais celui d\u2019une évaluation', async () => {
+    const repository = createRepository({
+      listAvailableSubjectGrades: vi.fn().mockResolvedValue([
+        { ...subjectRows[0], spontaneousReason: 'Appréciation privée du professeur' },
+        {
+          ...subjectRows[0],
+          evaluationId: 'spontaneous-malus',
+          evaluationLabel: 'Note spontanée -1',
+          evaluationType: 'spontaneous' as const,
+          coefficient: 1,
+          score: -1,
+          maxScore: 20,
+          spontaneousReason: 'Bavardages répétés',
+        },
+        {
+          ...subjectRows[0],
+          evaluationId: 'spontaneous-no-reason',
+          evaluationLabel: 'Note spontanée +1',
+          evaluationType: 'spontaneous' as const,
+          score: 1,
+          maxScore: 20,
+          spontaneousReason: null,
+        },
+      ]),
+    });
+    const service = new ParentPortalService(repository as never);
+
+    const result = await service.getStudentGrades(
+      { studentId: 'student-one' },
+      { parentId: 'parent-one', allowedStudentIds: ['student-one'] },
+    );
+
+    const [scheduled, malus, bonus] = result.subjects[0]!.evaluations;
+    expect(scheduled).not.toHaveProperty('reason');
+    expect(malus).toMatchObject({ type: 'spontaneous', score: -1, reason: 'Bavardages répétés' });
+    expect(bonus).not.toHaveProperty('reason');
+    expect(JSON.stringify(result)).not.toContain('Appréciation privée du professeur');
+  });
+
   it('choisit la période la plus récente lorsque aucune période ne couvre la date actuelle', async () => {
     const repository = createRepository({
       listGradePeriods: vi.fn().mockResolvedValue(periods.map((period) => ({ ...period, isCurrent: false }))),
