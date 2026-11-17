@@ -16,6 +16,8 @@ export type DocumentBranding = {
   schoolName: string;
   /** Sous-titre institutionnel : ville, type d'établissement, etc. */
   schoolMeta?: string | null;
+  /** Téléphone de l'école (affiché dans l'en-tête du socle commun, omis si absent). */
+  schoolPhone?: string | null;
   logo: LoadedLogo | null;
   /** Intitulé du signataire (Directeur / Proviseur / Principal…). */
   signatoryTitle?: string;

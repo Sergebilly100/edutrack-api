@@ -7,6 +7,7 @@ import { SafeFetchError, safeFetchBuffer } from '../image/safe-fetch.js';
 
 import type { DocumentBranding, LoadedLogo } from './builder.js';
 import { logSwallowed } from '../observability/logger.js';
+import { IMAGE_LOAD_TIMEOUT_MS, withFallback } from './kit/fallback.js';
 
 const LOGO_FETCH_MAX_BYTES = 5 * 1024 * 1024;
 
@@ -43,7 +44,10 @@ export const fetchSchoolBranding = async (
   const schoolName = row?.name?.trim() || DEFAULT_SCHOOL_NAME;
   const city = row?.city?.trim() || null;
   const signatoryTitle = row?.director_title?.trim() || 'Directeur';
-  const logo = await loadLogo(row?.logo_url?.trim() || null, logger);
+  // Délai court : un logo lent ou en échec ne bloque jamais le document (repli : cartouche d'initiales).
+  const logo = await withFallback(loadLogo(row?.logo_url?.trim() || null, logger), null, IMAGE_LOAD_TIMEOUT_MS * 2, (reason) =>
+    logger?.warn('[pdf] Logo unavailable', { schemaName, reason })
+  );
 
   return {
     schoolName,
@@ -122,4 +126,25 @@ export const loadLogo = async (
     error: lastError?.message,
   });
   return null;
+};
+
+/**
+ * Téléphone de l'école affiché dans l'en-tête (celui du directeur, comme pour le bulletin).
+ * À appeler dans le schéma de l'école ; ne lève jamais (téléphone omis en cas d'échec).
+ */
+export const fetchSchoolPhone = async (
+  tenantDb: { execute: (query: ReturnType<typeof sql>) => PromiseLike<unknown> },
+  logger?: Logger
+): Promise<string | null> => {
+  try {
+    const result = await tenantDb.execute(sql`
+      SELECT phone FROM users WHERE role = 'director' ORDER BY created_at ASC LIMIT 1
+    `);
+    const rows = (result as { rows?: Array<{ phone: string | null }> }).rows ?? [];
+    return rows[0]?.phone?.trim() || null;
+  } catch (error) {
+    logSwallowed('pdf.school-phone', error);
+    logger?.warn('[pdf] School phone unavailable');
+    return null;
+  }
 };

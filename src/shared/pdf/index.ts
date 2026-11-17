@@ -1,6 +1,6 @@
 export { PdfBuilder } from './builder.js';
 export type { DocumentBranding, LoadedLogo } from './builder.js';
-export { fetchSchoolBranding, loadLogo } from './branding.js';
+export { fetchSchoolBranding, fetchSchoolPhone, loadLogo } from './branding.js';
 export { loadSchoolSealsForBulletin, type BulletinSeals } from './school-seal.js';
 export { buildTheme, defaultTheme } from './theme.js';
 export type { PdfTheme } from './theme.js';
@@ -46,3 +46,6 @@ export type {
 } from './templates/report-card.js';
 export { renderCashJournal } from './templates/cash-journal.js';
 export type { CashJournalPdfPayload } from './templates/cash-journal.js';
+
+// Socle commun (kit) : composants, formats et politiques partagés par tous les documents.
+export * from './kit/index.js';
