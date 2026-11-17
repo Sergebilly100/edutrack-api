@@ -343,7 +343,7 @@ export const processBillingPdfJob = async (
       );
       const coverageSafe = `${toSafeFilePart(periodFrom)}_${toSafeFilePart(periodTo)}`;
       const fileName = `historique_paiements_${toSafeFilePart(history.teacher.name)}_${coverageSafe}.pdf`;
-      const bytes = await renderPaymentHistory(branding, {
+      const bytes = await renderPaymentHistory(await withPhone(), {
         teacher: { name: history.teacher.name, type: history.teacher.type },
         periodFrom,
         periodTo,
@@ -370,7 +370,7 @@ export const processBillingPdfJob = async (
       });
       const resolvedName = rows[0]?.teacher_name ?? teacherName;
       const fileName = `bilan_heures_${toSafeFilePart(resolvedName)}_${toSafeFilePart(from)}_${toSafeFilePart(to)}.pdf`;
-      const bytes = await renderTeacherHoursReport(branding, {
+      const bytes = await renderTeacherHoursReport(await withPhone(), {
         teacher: { name: resolvedName },
         periodFrom: from,
         periodTo: to,
@@ -436,7 +436,7 @@ export const processBillingPdfJob = async (
         ...(statusFilter !== undefined ? { status_filter: statusFilter } : {}),
       });
       const fileName = `bilan_presence_profs_${toSafeFilePart(from)}_${toSafeFilePart(to)}.pdf`;
-      const bytes = await renderTeacherAttendanceReport(branding, {
+      const bytes = await renderTeacherAttendanceReport(await withPhone(), {
         from,
         to,
         rows: rows.map((row) => ({

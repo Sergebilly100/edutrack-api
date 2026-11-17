@@ -1,8 +1,13 @@
-import type { RGB } from 'pdf-lib';
-
-import { PdfBuilder, type DocumentBranding } from '../builder.js';
-import { formatHours, formatPeriodCoverage, teacherTypeLabel } from '../format.js';
-import type { PdfTheme } from '../theme.js';
+import type { DocumentBranding } from '../builder.js';
+import { formatHours, teacherTypeLabel } from '../format.js';
+import {
+  KitDocument,
+  drawDataTable,
+  drawDocumentHeader,
+  drawSummaryStrip,
+  formatDateRange,
+  type TableColumn,
+} from '../kit/index.js';
 
 /**
  * Ligne de statistique de présence d'un professeur (forme structurelle issue de
@@ -28,110 +33,68 @@ export type TeacherAttendancePayload = {
   rows: TeacherAttendanceRow[];
 };
 
-const COLUMN_WIDTHS = {
-  teacher: 130,
-  type: 64,
-  rate: 60,
-  present: 64,
-  hours: 80,
-  late: 50,
-  anomalies: 86,
-};
+const COLUMNS: TableColumn[] = [
+  { key: 'teacher', header: 'Professeur', weight: 3 },
+  { key: 'type', header: 'Type', nowrap: true },
+  { key: 'rate', header: 'Taux', align: 'right', nowrap: true },
+  { key: 'present', header: 'Présences', align: 'right', nowrap: true },
+  { key: 'hours', header: 'Heures', align: 'right', nowrap: true },
+  { key: 'late', header: 'Retards', align: 'right', nowrap: true },
+  { key: 'anomalies', header: 'Anomalies', align: 'right', nowrap: true },
+];
 
-const ratePill = (rate: number, t: PdfTheme): { bg: RGB; fg: RGB } => {
-  if (rate >= 80) return { bg: t.color.successSurface, fg: t.color.success };
-  if (rate >= 50) return { bg: t.color.warningSurface, fg: t.color.warning };
-  return { bg: t.color.dangerSurface, fg: t.color.danger };
-};
+/** Taux sous lequel la ligne est mise en gras (cas à signaler, sans couleur). */
+const LOW_RATE = 50;
+
+type Logger = { warn: (msg: string, meta?: Record<string, unknown>) => void };
 
 /**
- * Bilan de présence des professeurs sur une période : KPIs (profs suivis, taux
- * moyen, retards, anomalies) + détail par professeur.
- * Remplace l'ancien export CSV navigateur.
+ * Bilan de présence des professeurs sur une période : bande de synthèse (taux moyen en avant) +
+ * détail par professeur. Les taux faibles et les anomalies sont en gras. Politique du visa `none`.
  */
 export const renderTeacherAttendanceReport = async (
   branding: DocumentBranding,
-  payload: TeacherAttendancePayload
+  payload: TeacherAttendancePayload,
+  options: { issuedAt?: Date; logger?: Logger } = {}
 ): Promise<Uint8Array> => {
-  const coverage = formatPeriodCoverage(payload.from.slice(0, 7), payload.to.slice(0, 7));
-  const builder = await PdfBuilder.create(branding, {
-    title: 'Bilan de présence - professeurs',
-    subtitle: coverage,
-  });
-  const t = builder.t;
+  const doc = await KitDocument.create({ branding, type: 'teacher-attendance', issuedAt: options.issuedAt, logger: options.logger });
 
   const totalTeachers = payload.rows.length;
-  const avgRate =
-    totalTeachers > 0
-      ? payload.rows.reduce((sum, row) => sum + row.attendanceRate, 0) / totalTeachers
-      : 0;
+  const avgRate = totalTeachers > 0 ? payload.rows.reduce((sum, row) => sum + row.attendanceRate, 0) / totalTeachers : 0;
   const totalLate = payload.rows.reduce((sum, row) => sum + row.lateCount, 0);
-  const totalAnomalies = payload.rows.reduce(
-    (sum, row) => sum + row.roomMismatchCount + row.rollcallMissingCount,
-    0
-  );
+  const totalAnomalies = payload.rows.reduce((sum, row) => sum + row.roomMismatchCount + row.rollcallMissingCount, 0);
 
-  builder.kpiRow([
-    { label: 'Professeurs', value: String(totalTeachers), accent: t.color.brand },
-    { label: 'Taux moyen', value: `${avgRate.toFixed(1)} %` },
-    {
-      label: 'Retards',
-      value: String(totalLate),
-      accent: t.color.warning,
-      valueColor: totalLate > 0 ? t.color.warning : undefined,
-    },
-    {
-      label: 'Anomalies',
-      value: String(totalAnomalies),
-      accent: t.color.danger,
-      valueColor: totalAnomalies > 0 ? t.color.danger : undefined,
-    },
+  drawDocumentHeader(doc, { title: formatDateRange(payload.from, payload.to), subtitle: null });
+  drawSummaryStrip(doc, [
+    { label: 'Professeurs', value: String(totalTeachers) },
+    { label: 'Taux moyen', value: `${avgRate.toFixed(1).replace('.', ',')} %`, strong: true },
+    { label: 'Retards', value: String(totalLate) },
+    { label: 'Anomalies', value: String(totalAnomalies) },
   ]);
-  builder.space(10);
 
   if (payload.rows.length === 0) {
-    builder.paragraph('Aucune donnée de présence sur cette période.', { color: t.color.muted });
+    doc.note('Aucune donnée de présence sur cette période.', { size: 10 });
   } else {
-    await builder.table({
-      title: 'Détail par professeur',
-      columns: [
-        { header: 'Professeur', width: COLUMN_WIDTHS.teacher },
-        { header: 'Type', width: COLUMN_WIDTHS.type },
-        { header: 'Taux', width: COLUMN_WIDTHS.rate, align: 'center' },
-        { header: 'Présences', width: COLUMN_WIDTHS.present, align: 'right' },
-        { header: 'Heures', width: COLUMN_WIDTHS.hours, align: 'right' },
-        { header: 'Retards', width: COLUMN_WIDTHS.late, align: 'right' },
-        { header: 'Anomalies', width: COLUMN_WIDTHS.anomalies, align: 'center' },
-      ],
-      rows: payload.rows.map((row) => {
+    doc.sectionTitle('Détail par professeur');
+    await drawDataTable(doc, {
+      columns: COLUMNS,
+      bodySize: 9,
+      items: payload.rows.map((row) => {
         const anomalies = row.roomMismatchCount + row.rollcallMissingCount;
-        return [
-          { text: row.teacherName, font: builder.f.medium },
-          { text: teacherTypeLabel(row.teacherType) },
-          {
-            text: `${Math.round(row.attendanceRate)} %`,
-            pill: ratePill(row.attendanceRate, t),
+        return {
+          kind: 'row' as const,
+          cells: {
+            teacher: { text: row.teacherName, bold: true },
+            type: teacherTypeLabel(row.teacherType),
+            rate: { text: `${Math.round(row.attendanceRate)} %`, bold: row.attendanceRate < LOW_RATE },
+            present: `${row.presentCount}/${row.totalScheduled}`,
+            hours: `${formatHours(row.hoursDone)} / ${formatHours(row.hoursScheduled)}`,
+            late: String(row.lateCount),
+            anomalies: { text: anomalies > 0 ? String(anomalies) : 'OK', bold: anomalies > 0 },
           },
-          { text: `${row.presentCount}/${row.totalScheduled}`, align: 'right' },
-          {
-            text: `${formatHours(row.hoursDone)} / ${formatHours(row.hoursScheduled)}`,
-            align: 'right',
-          },
-          {
-            text: String(row.lateCount),
-            align: 'right',
-            color: row.lateCount > 0 ? t.color.warning : t.color.muted,
-          },
-          {
-            text: anomalies > 0 ? String(anomalies) : 'OK',
-            align: 'center',
-            color: anomalies > 0 ? t.color.danger : t.color.success,
-          },
-        ];
+        };
       }),
     });
   }
-
-  builder.signatureBlock();
-  return builder.save();
+  return doc.save();
 };

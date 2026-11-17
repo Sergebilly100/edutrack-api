@@ -1,14 +1,18 @@
-import { PdfBuilder, type DocumentBranding } from '../builder.js';
+import type { DocumentBranding } from '../builder.js';
+import { formatHours, formatSalaryStatus, teacherTypeLabel } from '../format.js';
 import {
-  formatDateTime,
-  formatFcfa,
-  formatHours,
-  formatMonthLabel,
-  formatPeriodCoverage,
-  formatSalaryStatus,
-  salaryStatusPill,
-  teacherTypeLabel,
-} from '../format.js';
+  KitDocument,
+  display,
+  drawContextBox,
+  drawDataTable,
+  drawDocumentHeader,
+  drawSummaryStrip,
+  formatAmount,
+  formatMonthLong,
+  formatMonthSpan,
+  formatShortDateTime,
+  type TableColumn,
+} from '../kit/index.js';
 
 export type PaymentHistoryItem = {
   month: string;
@@ -31,71 +35,75 @@ export type PaymentHistoryPayload = {
   items: PaymentHistoryItem[];
 };
 
+const COLUMNS: TableColumn[] = [
+  { key: 'month', header: 'Mois', nowrap: true },
+  { key: 'amount', header: 'Montant', align: 'right', kind: 'amount' },
+  { key: 'hours', header: 'Heures', align: 'right', nowrap: true },
+  { key: 'status', header: 'Statut', nowrap: true },
+  { key: 'paidAt', header: 'Payé le', weight: 1 },
+  { key: 'paidBy', header: 'Par', weight: 2 },
+];
+
+type Logger = { warn: (msg: string, meta?: Record<string, unknown>) => void };
+
 /**
- * Historique des paiements d'un professeur sur une période donnée.
- * Remplace l'ancien export CSV : document imprimable avec période de couverture
- * en clair (ex. « Janvier – Avril 2026 ») et total versé.
+ * Historique des paiements d'un professeur sur une période donnée : identité, bande de synthèse
+ * (total versé en avant), détail mois par mois avec ligne de total. Politique du visa `none` :
+ * jamais de case cachet / signature.
  */
 export const renderPaymentHistory = async (
   branding: DocumentBranding,
-  payload: PaymentHistoryPayload
+  payload: PaymentHistoryPayload,
+  options: { issuedAt?: Date; logger?: Logger } = {}
 ): Promise<Uint8Array> => {
-  const coverage = formatPeriodCoverage(payload.periodFrom, payload.periodTo);
-  const builder = await PdfBuilder.create(branding, {
-    title: 'Historique des paiements',
-    subtitle: `${payload.teacher.name} · ${coverage}`,
-  });
-  const t = builder.t;
+  const doc = await KitDocument.create({ branding, type: 'salary-payment-history', issuedAt: options.issuedAt, logger: options.logger });
+  const coverage = formatMonthSpan(payload.periodFrom, payload.periodTo);
 
   // Tri chronologique ascendant pour une lecture naturelle.
   const items = [...payload.items].sort((a, b) => a.month.localeCompare(b.month));
-
   const totalPaid = items.reduce((s, i) => s + (i.amountFcfa ?? 0), 0);
   const totalHours = items.reduce((s, i) => s + (i.hoursPaid ?? 0), 0);
   const paidCount = items.filter((i) => i.status === 'paid').length;
 
-  builder.definitionList([
-    { label: 'Professeur', value: payload.teacher.name },
-    { label: 'Statut', value: teacherTypeLabel(payload.teacher.type) },
-    { label: 'Période couverte', value: coverage },
-    { label: 'Paiements', value: `${items.length} enregistrement(s)` },
+  drawDocumentHeader(doc, { title: coverage, subtitle: null });
+  drawContextBox(doc, [
+    [
+      { label: 'Professeur', value: payload.teacher.name, large: true, weight: 2 },
+      { label: 'Statut', value: teacherTypeLabel(payload.teacher.type), weight: 1 },
+    ],
+    [
+      { label: 'Période couverte', value: coverage, weight: 2 },
+      { label: 'Paiements', value: `${items.length} enregistrement${items.length > 1 ? 's' : ''}`, weight: 1 },
+    ],
   ]);
-  builder.space(8);
-
-  builder.kpiRow([
-    { label: 'Total versé', value: formatFcfa(totalPaid), accent: t.color.success, valueColor: t.color.success },
+  drawSummaryStrip(doc, [
+    { label: 'Total versé', value: formatAmount(totalPaid), strong: true },
     { label: 'Heures payées', value: formatHours(totalHours) },
     { label: 'Mois soldés', value: `${paidCount} / ${items.length}` },
   ]);
-  builder.space(10);
 
   if (items.length === 0) {
-    builder.paragraph('Aucun paiement enregistré sur cette période.', { color: t.color.muted });
+    doc.note('Aucun paiement enregistré sur cette période.', { size: 10 });
   } else {
-    await builder.table({
-      title: 'Détail des paiements',
-      columns: [
-        { header: 'Mois', width: 92 },
-        { header: 'Montant', width: 86, align: 'right' },
-        { header: 'Heures', width: 54, align: 'right' },
-        { header: 'Statut', width: 88, align: 'center' },
-        { header: 'Payé le', width: 110 },
-        { header: 'Par', width: 81 },
+    doc.sectionTitle('Détail des paiements');
+    await drawDataTable(doc, {
+      columns: COLUMNS,
+      bodySize: 9,
+      items: [
+        ...items.map((item) => ({
+          kind: 'row' as const,
+          cells: {
+            month: { text: formatMonthLong(item.month), bold: true },
+            amount: { text: formatAmount(item.amountFcfa), bold: true },
+            hours: item.hoursPaid !== null ? formatHours(item.hoursPaid) : '—',
+            status: { text: formatSalaryStatus(item.status), bold: item.status === 'disputed' },
+            paidAt: item.paidAt ? formatShortDateTime(item.paidAt) : '—',
+            paidBy: display(item.paidByName),
+          },
+        })),
+        { kind: 'total' as const, label: 'Total versé', cells: { amount: formatAmount(totalPaid), hours: formatHours(totalHours) } },
       ],
-      rows: items.map((item) => [
-        { text: formatMonthLabel(item.month), font: builder.f.medium },
-        { text: formatFcfa(item.amountFcfa), align: 'right', font: builder.f.semibold },
-        { text: item.hoursPaid !== null ? formatHours(item.hoursPaid) : '-', align: 'right' },
-        { text: formatSalaryStatus(item.status), pill: salaryStatusPill(item.status, t) },
-        { text: item.paidAt ? formatDateTime(item.paidAt) : '-', color: t.color.muted },
-        { text: item.paidByName ?? '-', color: t.color.muted },
-      ]),
-    });
-    builder.totalBanner('Total versé sur la période', formatFcfa(totalPaid), {
-      accent: t.color.success,
     });
   }
-
-  builder.signatureBlock();
-  return builder.save();
+  return doc.save();
 };

@@ -1,7 +1,3 @@
-import type { RGB } from 'pdf-lib';
-
-import type { PdfTheme } from './theme.js';
-
 /**
  * Formateurs partagés pour tous les bilans PDF.
  * Tout est localisé en fr-FR / Africa/Abidjan, monnaie FCFA.
@@ -102,24 +98,6 @@ export const SALARY_STATUS_LABELS: Record<string, string> = {
 export const formatSalaryStatus = (status: SalaryStatus): string =>
   SALARY_STATUS_LABELS[status] ?? status;
 
-/** Pastille colorée (bg/fg) pour un statut de paiement. */
-export const salaryStatusPill = (
-  status: SalaryStatus,
-  theme: PdfTheme
-): { bg: RGB; fg: RGB } => {
-  switch (status) {
-    case 'paid':
-      return { bg: theme.color.successSurface, fg: theme.color.success };
-    case 'disputed':
-      return { bg: theme.color.dangerSurface, fg: theme.color.danger };
-    case 'nothing_to_pay':
-      return { bg: theme.color.neutralSurface, fg: theme.color.neutralText };
-    case 'pending':
-    default:
-      return { bg: theme.color.warningSurface, fg: theme.color.warning };
-  }
-};
-
 export type AttendanceStatus =
   | 'present'
   | 'late'
@@ -144,23 +122,6 @@ export const formatAttendanceStatus = (
     return `Retard ${lateMinutes} min`;
   }
   return ATTENDANCE_STATUS_LABELS[status] ?? status;
-};
-
-export const attendanceStatusPill = (
-  status: AttendanceStatus,
-  theme: PdfTheme
-): { bg: RGB; fg: RGB } => {
-  switch (status) {
-    case 'present':
-    case 'excused':
-      return { bg: theme.color.successSurface, fg: theme.color.success };
-    case 'late':
-      return { bg: theme.color.warningSurface, fg: theme.color.warning };
-    case 'absent':
-      return { bg: theme.color.dangerSurface, fg: theme.color.danger };
-    default:
-      return { bg: theme.color.neutralSurface, fg: theme.color.neutralText };
-  }
 };
 
 export const formatCompensation = (
