@@ -229,6 +229,23 @@ export class ParentPortalRepository {
                 ON entered.evaluation_id = evaluation.id
                 AND entered.student_id = eligible.id
               WHERE entered.id IS NULL
+                -- Matière validée par l'école : un élève sans aucune note dans cette matière sur la période
+                -- (arrivé après) n'est plus exigé, sinon il masquerait les évaluations à toute la classe.
+                -- Une évaluation notée pour une partie seulement des élèves participants reste masquée.
+                AND NOT (
+                  completion.status = 'completed'
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM evaluation_grades participation
+                    INNER JOIN evaluations participation_evaluation
+                      ON participation_evaluation.id = participation.evaluation_id
+                    WHERE participation.student_id = eligible.id
+                      AND participation_evaluation.class_id = c.id
+                      AND participation_evaluation.subject_id = subject.id
+                      AND participation_evaluation.grading_period_id = ${input.gradingPeriodId}::uuid
+                      AND participation_evaluation.type = 'scheduled'
+                  )
+                )
             )
           )
         )

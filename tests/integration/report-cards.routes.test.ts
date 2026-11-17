@@ -968,10 +968,40 @@ describe('report-cards routes (5c)', () => {
           coefficient: 1,
           score: -1,
           maxScore: 20,
+          // Le justificatif d'une note spontanée est destiné au parent ; celui d'une évaluation reste privé.
+          reason: 'Ajustement privé',
         }),
       ],
     });
-    expect(JSON.stringify(response.body)).not.toMatch(/Commentaire strictement privé|Commentaire privé français|Note d’un autre enfant|Ajustement privé|rank|audit|reason/i);
+    const scheduledPayload = maths.evaluations.find((evaluation: { type: string }) => evaluation.type === 'scheduled');
+    expect(scheduledPayload).not.toHaveProperty('reason');
+    expect(JSON.stringify(response.body)).not.toMatch(/Commentaire strictement privé|Commentaire privé français|Note d’un autre enfant|rank|audit/i);
+
+    // Un élève inscrit après la période (aucune note dans la matière) ne doit pas masquer les évaluations
+    // d'une matière validée à toute la classe ; une évaluation notée en partie reste, elle, masquée.
+    const latecomerId = (await queryTenant<IdRow>(
+      `INSERT INTO ${tenantTable('students')} (class_id, first_name, last_name, matricule)
+       VALUES ($1::uuid, 'Arrivé', 'Tard', $2) RETURNING id::text`,
+      [classId, `RCT-${suffix}`]
+    ))[0]!.id;
+    await queryTenant(
+      `INSERT INTO ${tenantTable('enrollments')} (student_id, class_id, school_year_id, type, status)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, 'new_registration', 'confirmed')`,
+      [latecomerId, classId, yearId]
+    );
+    const withLatecomer = await request()
+      .get(`/api/v1/parent/students/${studentAId}/grades`)
+      .query({ gradingPeriodId: periodId })
+      .set(parentAuth);
+    expect(withLatecomer.status).toBe(200);
+    const mathsWithLatecomer = withLatecomer.body.subjects.find((subject: { id: string }) => subject.id === subjectMathsId);
+    expect(mathsWithLatecomer.evaluations.map((evaluation: { label: string }) => evaluation.label))
+      .toEqual(['Composition surveillée', 'Note spontanée -1']);
+    const frenchWithLatecomer = withLatecomer.body.subjects.find((subject: { id: string }) => subject.id === subjectFrenchId);
+    expect(frenchWithLatecomer.evaluations.map((evaluation: { id: string }) => evaluation.id)).toEqual([frenchEvaluationId]);
+    expect(JSON.stringify(withLatecomer.body)).not.toContain('Évaluation incomplète');
+    await queryTenant(`DELETE FROM ${tenantTable('enrollments')} WHERE student_id = $1::uuid`, [latecomerId]);
+    await queryTenant(`DELETE FROM ${tenantTable('students')} WHERE id = $1::uuid`, [latecomerId]);
 
     await queryTenant(
       `UPDATE ${tenantTable('class_subject_completion')}
