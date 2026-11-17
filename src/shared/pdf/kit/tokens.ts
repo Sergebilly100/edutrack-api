@@ -58,6 +58,8 @@ export const TYPE = {
   stripValue: 11,
   stripValueStrong: 12,
   big: 21,
+  /** Chiffre clé d'un bloc de montant (reçu). */
+  amount: 26,
   footer: 8,
 } as const;
 

@@ -198,6 +198,13 @@ export class KitDocument {
     drawContinuationHeader(this);
   }
 
+  /** Nouvelle page vierge, sans en-tête de continuation (le contenu qui suit dessine son propre en-tête). */
+  startBlankPage(): void {
+    this.page = this.pdf.addPage([PAGE.width, PAGE.height]);
+    this.pages.push(this.page);
+    this.y = MARGIN;
+  }
+
   /** Ajoute une page si `height` ne tient plus avant le pied de page ; renvoie vrai si une page a été ajoutée. */
   ensureSpace(height: number): boolean {
     if (this.y + height <= CONTENT_BOTTOM_TOP) return false;

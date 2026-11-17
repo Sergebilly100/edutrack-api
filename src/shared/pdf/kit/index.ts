@@ -14,6 +14,7 @@ export {
   type TableItem,
   type TableCellContent,
 } from './data-table.js';
+export { drawAmountBlock, drawCutLine, type AmountBlockProps } from './amount-block.js';
 export { drawChiefBox, CHIEF_BOX_HEIGHT, CHIEF_LABEL, type ChiefBoxProps } from './chief-box.js';
 export { drawDocumentFooters, footerLeftText } from './footer.js';
 export {

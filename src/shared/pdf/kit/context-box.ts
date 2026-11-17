@@ -46,7 +46,7 @@ export const drawContextBox = (doc: KitDocument, rows: ContextCell[][]): void =>
       return doc.wrap(doc.fonts.semibold, value, TYPE.body, w[i]!, 2);
     });
     const deepest = Math.max(...lines.map((l, i) => 17 + (cells[i]!.large ? 19 : 17) + (l.length - 1) * (cells[i]!.large ? sizes[i]! + 1 : LINE_H)));
-    return { x, w, lines, sizes, height: deepest + 12 };
+    return { x, w, lines, sizes, height: deepest + 10 };
   });
 
   const boxHeight = placed.reduce((sum, row) => sum + row.height, 0);
@@ -67,5 +67,5 @@ export const drawContextBox = (doc: KitDocument, rows: ContextCell[][]): void =>
     });
     rowTop += row.height;
   });
-  doc.y = top + boxHeight + 10;
+  doc.y = top + boxHeight + 8;
 };

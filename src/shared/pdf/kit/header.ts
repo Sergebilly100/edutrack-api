@@ -80,7 +80,7 @@ export const drawDocumentHeader = (doc: KitDocument, props: DocumentHeaderProps)
   const ruleTop = top + LOGO_SIZE + 16;
   doc.hLine(ruleTop, 2.4, C.black);
   doc.hLine(ruleTop + 4.5, 0.8, C.black);
-  doc.y = ruleTop + 4.5 + 14;
+  doc.y = ruleTop + 4.5 + 12;
 };
 
 /** En-tête compact des pages suivantes : nom de l'école, intitulé du document, filet noir. */

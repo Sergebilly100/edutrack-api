@@ -52,5 +52,5 @@ export const drawSummaryStrip = (doc: KitDocument, cells: SummaryCell[]): void =
     doc.text(doc.truncate(v.font, v.text, size, w - CELL_SIDE * 2), x + CELL_SIDE, top + 31, { font: v.font, size });
     x += w;
   });
-  doc.y = top + STRIP_H + 14;
+  doc.y = top + STRIP_H + 12;
 };
