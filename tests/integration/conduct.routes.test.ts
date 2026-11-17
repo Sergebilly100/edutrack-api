@@ -470,7 +470,15 @@ describe('conduct routes (5b)', () => {
       .get(`/api/v1/conduct/students/${studentId}/overview?grading_period_id=${gradingPeriodId}`)
       .set(teacherAHeaders);
     expect(overview.status, JSON.stringify(overview.body)).toBe(200);
-    expect(overview.body.teacherInputs).toHaveLength(2);
+    // Décision de Serge (nov. 2026) : le prof principal décideur ne donne pas d'avis ;
+    // seul l'avis de l'autre professeur est attendu (avant : 2 avis, le sien compris).
+    expect(overview.body.teacherInputs).toHaveLength(1);
+    const teacherA = await queryTenant<{ id: string }>(`SELECT id::text FROM ${tenantTable('teachers')} WHERE user_id = $1::uuid`, [teacherAUserId]);
+    expect(overview.body.teacherInputs.some((input: { teacherId: string }) => input.teacherId === teacherA[0]!.id)).toBe(false);
+    const ownOpinion = await request().post('/api/v1/conduct/inputs').set(teacherAHeaders)
+      .send({ student_id: studentId, grading_period_id: gradingPeriodId, note: 12 });
+    expect(ownOpinion.status).toBe(409);
+    expect(ownOpinion.body.code).toBe('CONDUCT_DECIDER_NO_INPUT');
 
     const decided = await request()
       .put('/api/v1/conduct/grades')

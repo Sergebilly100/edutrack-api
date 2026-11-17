@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { TenantDb } from '../../shared/database/db.js';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
-import { authorizedConductClass } from '../../shared/database/conduct-decision-scope.js';
+import { authorizedConductClass, homeroomConductDecider } from '../../shared/database/conduct-decision-scope.js';
 import { teacherClassRelation } from '../../shared/database/teacher-class-relation.js';
 import { BUSINESS_DATE_SQL } from '../../shared/database/business-date.js';
 
@@ -56,6 +56,8 @@ export class ConductReviewRepository {
         AND tci.grading_period_id = gp.id
       LEFT JOIN conduct_grades cg ON cg.student_id = s.id AND cg.grading_period_id = gp.id
       WHERE t.user_id = ${userId}::uuid
+        -- Le prof principal décideur arrête la note : il ne donne pas d'avis dans sa classe.
+        AND NOT ${homeroomConductDecider(sql`t.id`, sql`c.id`)}
         AND NOT EXISTS (SELECT 1 FROM grading_period_class_closures closure
           WHERE closure.class_id = c.id AND closure.grading_period_id = gp.id)
         AND NOT EXISTS (SELECT 1 FROM report_cards rc

@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 
 /** The sole authorization predicate for a conduct decision class.
  * Callers must bind `classes c` and `school_years sy` in the same query.
@@ -25,3 +25,14 @@ export const authorizedConductClass = (userId: string, canFinalize: boolean) => 
     )
   )
 `;
+
+/** Prof principal qui arrête la note de conduite de la classe (mode « homeroom »).
+ * Décision de Serge (nov. 2026) : il ne donne pas d'avis dans cette classe, il décide.
+ */
+export const homeroomConductDecider = (teacherId: SQL, classId: SQL) => sql`EXISTS (
+  SELECT 1 FROM classes decider_class
+  INNER JOIN school_years decider_year ON decider_year.id = decider_class.school_year_id
+  WHERE decider_class.id = ${classId}
+    AND decider_year.conduct_decision_mode = 'homeroom'
+    AND decider_class.homeroom_teacher_id = ${teacherId}
+)`;

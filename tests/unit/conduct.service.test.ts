@@ -14,6 +14,7 @@ const repository = {
   findStudentContext: vi.fn(),
   findTeacherByUserId: vi.fn(),
   teacherTeachesClass: vi.fn(),
+  teacherDecidesClassConduct: vi.fn(),
   teacherHasAverageCalculation: vi.fn(),
   gradingPeriodExists: vi.fn(),
   isGradingPeriodCompleted: vi.fn(),
@@ -43,6 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   repository.isGradingPeriodCompleted.mockResolvedValue(false);
   repository.getConductReviewState.mockResolvedValue('open');
+  repository.teacherDecidesClassConduct.mockResolvedValue(false);
   repository.educatorTargetExists.mockResolvedValue(true);
   repository.findFinalGrade.mockResolvedValue(null);
   repository.findPolicyForPeriod.mockResolvedValue({ mode: 'homeroom', coefficient: 1 });
@@ -156,6 +158,20 @@ describe('conduct.service submitTeacherConductInput', () => {
       teacherId: 'teacher-1',
     });
     expect(repository.isGradingPeriodCompleted).toHaveBeenCalledWith(baseInput.grading_period_id, studentContext.classId);
+  });
+
+  it('refuse l’avis du prof principal qui arrête la note de sa classe', async () => {
+    const service = new ConductService(repository);
+    repository.findTeacherByUserId.mockResolvedValue({ id: 'teacher-1' });
+    repository.findStudentContext.mockResolvedValue(studentContext);
+    repository.gradingPeriodExists.mockResolvedValue(true);
+    repository.teacherTeachesClass.mockResolvedValue(true);
+    repository.teacherDecidesClassConduct.mockResolvedValue(true);
+
+    await expect(service.submitTeacherConductInput(baseInput, { userId: 'user-teacher' }))
+      .rejects.toMatchObject({ code: 'CONDUCT_DECIDER_NO_INPUT', statusCode: 409 });
+    expect(repository.teacherDecidesClassConduct).toHaveBeenCalledWith('teacher-1', studentContext.classId);
+    expect(repository.insertTeacherConductInput).not.toHaveBeenCalled();
   });
 
   it('refuse uniquement la classe dont les bulletins sont déjà générés', async () => {

@@ -114,6 +114,17 @@ export class ConductService {
     return { deleted };
   }
 
+  /** Décision de Serge (nov. 2026) : le prof principal décideur arrête la note, il ne donne pas d'avis. */
+  private async assertNotConductDecider(teacherId: string, classId: string): Promise<void> {
+    if (await this.repository.teacherDecidesClassConduct(teacherId, classId)) {
+      throw new ConductModuleError(
+        'Vous arrêtez la note de conduite de cette classe : saisissez-la dans Décisions, sans avis préalable',
+        409,
+        'CONDUCT_DECIDER_NO_INPUT'
+      );
+    }
+  }
+
   async submitTeacherConductInput(input: ConductInputBody, context: { userId: string }): Promise<void> {
     const teacher = await this.repository.findTeacherByUserId(context.userId);
     if (!teacher) {
@@ -142,6 +153,7 @@ export class ConductService {
         'STUDENT_NOT_IN_TEACHER_CLASSES'
       );
     }
+    await this.assertNotConductDecider(teacher.id, student.classId);
 
     if (await this.repository.findFinalGrade(input.student_id, input.grading_period_id)) {
       throw new ConductModuleError('La note finale verrouille les avis enseignants', 409, 'CONDUCT_INPUT_LOCKED');
@@ -162,6 +174,7 @@ export class ConductService {
     if (!(await this.repository.teacherTeachesClass(teacher.id, classId))) {
       throw new ConductModuleError('Cette classe ne fait pas partie de vos cours', 403, 'CLASS_NOT_IN_TEACHER_SCOPE');
     }
+    await this.assertNotConductDecider(teacher.id, classId);
     if (!(await this.repository.gradingPeriodMatchesClass(gradingPeriodId, classId))) {
       throw new ConductModuleError('La période ne correspond pas à la classe', 400, 'CONDUCT_SCOPE_MISMATCH');
     }
@@ -182,6 +195,7 @@ export class ConductService {
     if (!(await this.repository.teacherTeachesClass(teacher.id, input.class_id))) {
       throw new ConductModuleError('Cette classe ne fait pas partie de vos cours', 403, 'CLASS_NOT_IN_TEACHER_SCOPE');
     }
+    await this.assertNotConductDecider(teacher.id, input.class_id);
     if (!(await this.repository.gradingPeriodMatchesClass(input.grading_period_id, input.class_id))) {
       throw new ConductModuleError('La période ne correspond pas à la classe', 400, 'CONDUCT_SCOPE_MISMATCH');
     }

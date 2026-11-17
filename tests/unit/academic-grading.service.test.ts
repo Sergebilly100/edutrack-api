@@ -39,6 +39,7 @@ const repository = {
   getCompletion: vi.fn(),
   listCorrectionStatuses: vi.fn(),
   getScheduledGradeProgress: vi.fn(),
+  listClassSubjectAverages: vi.fn(),
   getLessonSlotScope: vi.fn(),
   repairUnambiguousLessonSubject: vi.fn(),
   isLessonSlotOccurrence: vi.fn(),
@@ -128,6 +129,7 @@ beforeEach(() => {
   repository.getCompletion.mockResolvedValue([{ subjectId: ids.subject, status: 'in_progress', calculationStarted: false }]);
   repository.listCorrectionStatuses.mockResolvedValue([]);
   repository.getScheduledGradeProgress.mockResolvedValue([]);
+  repository.listClassSubjectAverages.mockResolvedValue([]);
   repository.hasTeacherSubjectAssignment.mockResolvedValue(true);
   repository.isLessonSlotOccurrence.mockResolvedValue(true);
   repository.hasValidatedTeacherAttendance.mockResolvedValue(true);

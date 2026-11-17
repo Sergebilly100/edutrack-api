@@ -84,6 +84,13 @@ describe('actions de revue de conduite C28', () => {
   });
 
   it('déduit une seule action pour la revue ouverte et ignore la période future et le dossier non confirmé', async () => {
+    // Décision de Serge (nov. 2026) : en mode « homeroom », le prof principal arrête la note
+    // de sa classe et ne donne pas d'avis : aucune action de revue ne lui est demandée.
+    const asDecider = await request().get('/api/v1/conduct/teacher-actions').set(teacherHeaders);
+    expect(asDecider.status, JSON.stringify(asDecider.body)).toBe(200);
+    expect(asDecider.body.teacherOpenScopes).toEqual([]);
+    await queryTenant(`UPDATE ${tenantTable('classes')} SET homeroom_teacher_id = NULL WHERE id = $1::uuid`, [classId]);
+
     const first = await request().get('/api/v1/conduct/teacher-actions').set(teacherHeaders);
     const second = await request().get('/api/v1/conduct/teacher-actions').set(teacherHeaders);
     expect(first.status, JSON.stringify(first.body)).toBe(200);

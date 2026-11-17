@@ -636,6 +636,48 @@ export class AcademicGradingRepository {
     }, teacherId);
   }
 
+  async updateEvaluation(
+    id: string,
+    input: { label: string; coefficient: number; evaluationDate: string | null; lessonSlotId: string | null }
+  ): Promise<EvaluationItem> {
+    const result = await this.db.execute<EvaluationRow>(sql`
+      UPDATE evaluations
+      SET label = ${input.label}, coefficient = ${input.coefficient},
+          evaluation_date = ${input.evaluationDate}::date, lesson_slot_id = ${input.lessonSlotId}::uuid,
+          updated_at = now()
+      WHERE id = ${id}::uuid
+      RETURNING id, lesson_slot_id, subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label, evaluation_date::text
+    `);
+    const row = rows(result)[0];
+    if (!row) throw new Error('Failed to update evaluation');
+    return mapEvaluation(row);
+  }
+
+  async listEvaluationGrades(evaluationId: string): Promise<Array<{ studentId: string; score: number; maxScore: number }>> {
+    const result = await this.db.execute<{ student_id: string; score: string; max_score: string }>(sql`
+      SELECT student_id::text, score::text, max_score::text FROM evaluation_grades
+      WHERE evaluation_id = ${evaluationId}::uuid ORDER BY student_id
+    `);
+    return rows(result).map((row) => ({ studentId: row.student_id, score: decimal(row.score), maxScore: decimal(row.max_score) }));
+  }
+
+  /** Moyennes par matière enregistrées (recalculées à chaque note) des élèves confirmés de la classe. */
+  async listClassSubjectAverages(classId: string, gradingPeriodId: string): Promise<Array<{ studentId: string; subjectId: string; average: number }>> {
+    const result = await this.db.execute<{ student_id: string; subject_id: string; average: string }>(sql`
+      SELECT spa.student_id::text, spa.subject_id::text, spa.average::text
+      FROM student_period_averages spa
+      INNER JOIN classes c ON c.id = ${classId}::uuid
+      WHERE spa.grading_period_id = ${gradingPeriodId}::uuid AND spa.subject_id IS NOT NULL
+        AND ${confirmedSchoolStudent(sql`spa.student_id`, sql`c.school_year_id`, sql`c.id`)}
+    `);
+    return rows(result).map((row) => ({ studentId: row.student_id, subjectId: row.subject_id, average: decimal(row.average) }));
+  }
+
+  /** Les notes partent avec l'évaluation (ON DELETE CASCADE) ; le journal, sans clé étrangère, reste intact (0109). */
+  async deleteEvaluation(id: string): Promise<void> {
+    await this.db.execute(sql`DELETE FROM evaluations WHERE id = ${id}::uuid`);
+  }
+
   async findEvaluation(id: string): Promise<EvaluationItem | null> {
     const result = await this.db.execute<EvaluationRow>(sql`
       SELECT id, lesson_slot_id, subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label, evaluation_date::text

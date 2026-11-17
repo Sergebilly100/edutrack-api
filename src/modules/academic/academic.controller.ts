@@ -19,6 +19,7 @@ import {
   updateGradingPeriodBodySchema,
   updateSubjectBodySchema,
   upsertEvaluationGradeBodySchema,
+  updateEvaluationBodySchema,
   evaluationsScopeQuerySchema,
   entryPeriodQuerySchema,
   spontaneousGradeBodySchema,
@@ -535,6 +536,31 @@ export default async function academicController(app: FastifyInstance): Promise<
         )
       );
       return reply.code(201).send(result);
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
+
+  app.patch('/api/v1/evaluations/:id', { preHandler: requireTeacher }, async (request, reply) => {
+    try {
+      const { id } = academicIdParamsSchema.parse(request.params ?? {});
+      const body = updateEvaluationBodySchema.parse(request.body ?? {});
+      const result = await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
+        tenantDb.transaction((tx) => buildAcademicGradingService(tx).updateEvaluation(id, body, request.user!.userId))
+      );
+      return reply.send(result);
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
+
+  app.delete('/api/v1/evaluations/:id', { preHandler: requireTeacher }, async (request, reply) => {
+    try {
+      const { id } = academicIdParamsSchema.parse(request.params ?? {});
+      const result = await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
+        tenantDb.transaction((tx) => buildAcademicGradingService(tx).deleteEvaluation(id, request.user!.userId))
+      );
+      return reply.send(result);
     } catch (error) {
       return handleError(request, reply, error);
     }

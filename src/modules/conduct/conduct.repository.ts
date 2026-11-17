@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { BUSINESS_DATE_SQL } from '../../shared/database/business-date.js';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
-import { authorizedConductClass } from '../../shared/database/conduct-decision-scope.js';
+import { authorizedConductClass, homeroomConductDecider } from '../../shared/database/conduct-decision-scope.js';
 
 import type { TenantDb } from '../../shared/database/db.js';
 import type {
@@ -361,6 +361,13 @@ export class ConductRepository {
     return getRows<{ id: string; name: string }>(result)[0] ?? null;
   }
 
+  async teacherDecidesClassConduct(teacherId: string, classId: string): Promise<boolean> {
+    const result = await this.db.execute(sql`
+      SELECT 1 WHERE ${homeroomConductDecider(sql`${teacherId}::uuid`, sql`${classId}::uuid`)}
+    `);
+    return getRows(result).length > 0;
+  }
+
   async teacherTeachesClass(teacherId: string, classId: string): Promise<boolean> {
     const result = await this.db.execute(sql`
       SELECT 1
@@ -616,11 +623,13 @@ export class ConductRepository {
         SELECT DISTINCT tsa.teacher_id, tsa.class_id
         FROM teacher_subject_assignments tsa
         INNER JOIN target_student student ON student.class_id = tsa.class_id
+        WHERE NOT ${homeroomConductDecider(sql`tsa.teacher_id`, sql`tsa.class_id`)}
         UNION
         SELECT DISTINCT sch.teacher_id, sch.class_id
         FROM schedules sch
         INNER JOIN target_student student ON student.class_id = sch.class_id
         WHERE sch.is_active = true
+          AND NOT ${homeroomConductDecider(sql`sch.teacher_id`, sql`sch.class_id`)}
       )
       SELECT
         tci.id::text,

@@ -294,6 +294,51 @@ describe('academic grading integration', () => {
     expect(readyScope.body.preparation).toEqual(expect.arrayContaining([
       expect.objectContaining({ subjectId: mathResponse.body.subject.id, missingGrades: 0, canStartCalculation: true }),
     ]));
+    // L'écran de calcul lit la moyenne enregistrée par le serveur, sans la recalculer.
+    expect(readyScope.body.averages).toEqual(expect.arrayContaining([
+      { studentId, subjectId: mathResponse.body.subject.id, average: 16 },
+    ]));
+
+    // Audit espace prof (nov. 2026) : corriger puis supprimer une évaluation créée par erreur.
+    const mistaken = await createEvaluation(context.scheduleId, mathResponse.body.subject.id, 'Devoir en double', 1, today);
+    const blockedScope = await request().get('/api/v1/evaluations/scope').set(teacherHeaders).query({ classId, gradingPeriodId });
+    expect(blockedScope.body.preparation).toEqual(expect.arrayContaining([
+      expect.objectContaining({ subjectId: mathResponse.body.subject.id, missingGrades: 1, canStartCalculation: false }),
+    ]));
+    const renamed = await request().patch(`/api/v1/evaluations/${mistaken}`).set(teacherHeaders).send({ label: 'Devoir surveillé 3' });
+    expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+    expect(renamed.body.evaluation).toMatchObject({ id: mistaken, label: 'Devoir surveillé 3', coefficient: 1 });
+    // Plus de 24 h après sa date, l'évaluation ne se modifie plus.
+    const tooLate = await request().patch(`/api/v1/evaluations/${math1}`).set(teacherHeaders).send({ label: 'Devoir surveillé 1' });
+    expect(tooLate.status).toBe(409);
+    expect(tooLate.body.code).toBe('EVALUATION_EDIT_WINDOW_CLOSED');
+    const mathAverage = async () => Number((await queryTenant<{ average: string }>(`SELECT average FROM student_period_averages
+      WHERE student_id = $1 AND grading_period_id = $2 AND subject_id = $3`, [studentId, gradingPeriodId, mathResponse.body.subject.id]))[0]!.average);
+    expect((await saveGrade(mistaken, 10)).status).toBe(200);
+    expect(await mathAverage()).toBe(14.8);
+    const recoefficient = await request().patch(`/api/v1/evaluations/${mistaken}`).set(teacherHeaders).send({ coefficient: 2 });
+    expect(recoefficient.status, JSON.stringify(recoefficient.body)).toBe(200);
+    expect(await mathAverage()).toBe(14);
+    const outsidePeriod = await request().patch(`/api/v1/evaluations/${mistaken}`).set(teacherHeaders).send({ evaluationDate: shiftDays(200) });
+    expect(outsidePeriod.status).toBe(400);
+    expect(outsidePeriod.body.code).toBe('EVALUATION_DATE_OUTSIDE_PERIOD');
+    const removed = await request().delete(`/api/v1/evaluations/${mistaken}`).set(teacherHeaders);
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(removed.body).toEqual({ deleted: true, deletedGrades: 1 });
+    // L'évaluation supprimée ne compte plus dans la moyenne.
+    expect(await mathAverage()).toBe(16);
+    // Le journal (écriture seule) garde la création et l'instantané de la suppression.
+    const auditAfterDelete = await queryTenant<{ operation: string }>(`
+      SELECT operation FROM academic_change_audit
+      WHERE evaluation_id = $1 AND operation IN ('evaluation_created', 'evaluation_deleted')
+    `, [mistaken]);
+    expect(auditAfterDelete.map((row) => row.operation).sort()).toEqual(['evaluation_created', 'evaluation_deleted']);
+    const unblockedScope = await request().get('/api/v1/evaluations/scope').set(teacherHeaders).query({ classId, gradingPeriodId });
+    expect(unblockedScope.body.preparation).toEqual(expect.arrayContaining([
+      expect.objectContaining({ subjectId: mathResponse.body.subject.id, evaluationCount: 2, missingGrades: 0, canStartCalculation: true }),
+    ]));
+    const otherTeacherHeaders = await getAuthHeaders('director');
+    expect((await request().delete(`/api/v1/evaluations/${math1}`).set(otherTeacherHeaders)).status).toBe(403);
 
     const tracking = await request().get('/api/v1/report-cards/completion').set(directorHeaders).query({
       classId,
@@ -420,6 +465,13 @@ describe('academic grading integration', () => {
     });
     expect(t2Evaluation.status, JSON.stringify(t2Evaluation.body)).toBe(201);
     expect(t2Evaluation.body.routedToPeriod).toBeNull();
+    // Décision de Serge (nov. 2026) : pas de note avant le jour de l'évaluation.
+    const earlyGrade = await saveGrade(t2Evaluation.body.evaluation.id as string, 14);
+    expect(earlyGrade.status).toBe(409);
+    expect(earlyGrade.body.code).toBe('GRADE_BEFORE_EVALUATION_DATE');
+    const evaluationDayArrives = (evaluationId: string) =>
+      queryTenant('UPDATE evaluations SET evaluation_date = CURRENT_DATE WHERE id = $1', [evaluationId]);
+    await evaluationDayArrives(t2Evaluation.body.evaluation.id as string);
     expect((await saveGrade(t2Evaluation.body.evaluation.id as string, 14)).status).toBe(200);
 
     await queryTenant(`
@@ -471,6 +523,7 @@ describe('academic grading integration', () => {
       });
     expect(evaluationWithoutSchedule.status, JSON.stringify(evaluationWithoutSchedule.body)).toBe(201);
     expect(evaluationWithoutSchedule.body.evaluation.lessonSlotId).toBeNull();
+    await evaluationDayArrives(evaluationWithoutSchedule.body.evaluation.id as string);
 
     const gradeWithoutSchedule = await request()
       .put(`/api/v1/evaluations/${evaluationWithoutSchedule.body.evaluation.id}/grades`)

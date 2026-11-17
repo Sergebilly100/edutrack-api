@@ -152,6 +152,8 @@ async function seedAcademicHistory(repo: DemoRepository, classes: DemoClass[], t
       await repo.setPeriodReviewStart(periodId, shiftDate(calendar.today, -1));
       for (const [classIndex, klass] of classes.entries()) {
         for (const [subjectIndex] of klass.subjectIds.entries()) {
+          // Le prof principal (teachers[classIndex]) arrête la note : il ne donne pas d'avis.
+          if (subjectIndex === classIndex) continue;
           const teacher = teachers[subjectIndex]!;
           for (const [index, studentId] of klass.students.entries()) {
             await conduct.submitTeacherConductInput({ student_id: studentId, grading_period_id: periodId,
@@ -243,6 +245,8 @@ async function seedArchivedSchoolRecords(repo: DemoRepository, currentYearId: st
     await repo.setPeriodReviewStart(periodId, shiftDate(calendar.today, -1));
     for (const [classIndex, klass] of archiveClasses.entries()) {
       for (const [subjectIndex] of klass.subjectIds.entries()) {
+        // Le prof principal (teachers[classIndex]) arrête la note : il ne donne pas d'avis.
+        if (subjectIndex === classIndex) continue;
         const teacher = teachers[subjectIndex]!;
         for (const [studentIndex, studentId] of klass.students.entries()) {
           await conduct.submitTeacherConductInput({ student_id: studentId, grading_period_id: periodId,

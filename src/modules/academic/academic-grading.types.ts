@@ -133,6 +133,15 @@ export const createEvaluationBodySchema = z.object({
   }
 });
 
+/** Correction d'une évaluation programmée par son professeur (libellé, coefficient, date). */
+export const updateEvaluationBodySchema = z.object({
+  label: z.string().trim().min(1).max(150).optional(),
+  coefficient: positiveDecimalSchema.optional(),
+  evaluationDate: isoDateSchema.optional(),
+}).refine((input) => input.label !== undefined || input.coefficient !== undefined || input.evaluationDate !== undefined, {
+  message: 'Indiquez au moins une modification',
+});
+
 export const upsertEvaluationGradeBodySchema = z
   .object({
     studentId: z.string().uuid(),
@@ -164,6 +173,7 @@ export type UpdateSubjectInput = z.infer<typeof updateSubjectBodySchema>;
 export type CreateGradingPeriodInput = z.infer<typeof createGradingPeriodBodySchema>;
 export type UpdateGradingPeriodInput = z.infer<typeof updateGradingPeriodBodySchema>;
 export type CreateEvaluationInput = z.infer<typeof createEvaluationBodySchema>;
+export type UpdateEvaluationInput = z.infer<typeof updateEvaluationBodySchema>;
 export type UpsertEvaluationGradeInput = z.infer<typeof upsertEvaluationGradeBodySchema>;
 export type CompletionInput = z.infer<typeof completionBodySchema>;
 

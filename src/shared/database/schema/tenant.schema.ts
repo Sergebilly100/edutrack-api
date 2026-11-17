@@ -1051,7 +1051,8 @@ export const academicChangeAudit = tenant.table('academic_change_audit', {
   classId: uuid('class_id').notNull().references(() => classes.id),
   subjectId: uuid('subject_id').notNull().references(() => subjects.id),
   gradingPeriodId: uuid('grading_period_id').notNull().references(() => gradingPeriods.id),
-  evaluationId: uuid('evaluation_id').references(() => evaluations.id),
+  /** Référence historique sans clé étrangère (0109) : une évaluation supprimée garde ses lignes de journal. */
+  evaluationId: uuid('evaluation_id'),
   studentId: uuid('student_id').references(() => students.id),
   claimId: uuid('claim_id').references(() => reportCardClaims.id),
   operation: varchar('operation', { length: 40 }).notNull(),

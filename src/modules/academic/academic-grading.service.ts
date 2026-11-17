@@ -1,4 +1,5 @@
 import { canonicalizeSubject, normalizeSubjectKey } from '../../shared/utils/subject-normalization.js';
+import { addDaysIso, todayInBusinessTimezone } from '../../shared/utils/business-time.js';
 import {
   calculateGeneralAverage,
   calculateSubjectAverage,
@@ -15,6 +16,7 @@ import type {
   UpdateSubjectsBulkInput,
   UpdateGradingPeriodInput,
   UpdateSubjectInput,
+  UpdateEvaluationInput,
   UpsertEvaluationGradeInput,
   SpontaneousGradeInput,
 } from './academic-grading.types.js';
@@ -92,6 +94,16 @@ export const isWithinSpontaneousGradeWindow = (
   const deadline = new Date(slotEnd.getTime() + 24 * 60 * 60 * 1000);
   return now >= slotStart && now <= deadline;
 };
+
+const formatFrDate = (isoDate: string): string => isoDate.split('-').reverse().join('/');
+
+/** Décision de Serge (nov. 2026) : l'évaluation se corrige jusqu'à 24 h après sa date ; ensuite, suppression seulement. */
+export const isEvaluationEditable = (evaluationDate: string | null, today = todayInBusinessTimezone()): boolean =>
+  evaluationDate === null || today <= addDaysIso(evaluationDate, 1);
+
+/** Décision de Serge (nov. 2026) : les notes se saisissent à partir du jour de l'évaluation. */
+export const isGradeEntryOpen = (evaluationDate: string | null, today = todayInBusinessTimezone()): boolean =>
+  evaluationDate === null || evaluationDate <= today;
 
 export class AcademicGradingService {
   constructor(private readonly repository: AcademicGradingRepository) {}
@@ -484,7 +496,7 @@ export class AcademicGradingService {
     if (schoolClass.schoolYearStatus === 'draft') {
       throw new AcademicGradingError('L’année scolaire doit être ouverte par le support.', 409, 'SCHOOL_YEAR_NOT_OPEN');
     }
-    const [rawLessonSlots, assignedSubjects, scheduledSubjects, levelSubjects, evaluations, completion, correctionStatuses, gradeProgress] = await Promise.all([
+    const [rawLessonSlots, assignedSubjects, scheduledSubjects, levelSubjects, evaluations, completion, correctionStatuses, gradeProgress, savedAverages] = await Promise.all([
       this.repository.listTeacherLessonSlotsForClass(teacherId, classId, date),
       this.repository.listTeacherAssignedSubjectsForClass(teacherId, classId),
       this.repository.listTeacherScheduleSubjects(teacherId, classId),
@@ -493,6 +505,7 @@ export class AcademicGradingService {
       this.repository.getCompletion(classId, gradingPeriodId),
       this.repository.listCorrectionStatuses(classId, gradingPeriodId),
       this.repository.getScheduledGradeProgress(teacherId, classId, gradingPeriodId),
+      this.repository.listClassSubjectAverages(classId, gradingPeriodId),
     ]);
     const assignedSubjectIds = new Set(assignedSubjects.map((subject) => subject.id));
     const scheduledSubjectIds = new Set(scheduledSubjects.map((item) => item.subjectId).filter((id): id is string => Boolean(id)));
@@ -517,6 +530,8 @@ export class AcademicGradingService {
       evaluations,
       completion: completion.filter((item) => subjectIds.has(item.subjectId)),
       correctionStatuses: correctionStatuses.filter((item) => subjectIds.has(item.subjectId)),
+      // Moyennes enregistrées par le serveur : l'écran de calcul les affiche sans les recalculer.
+      averages: savedAverages.filter((item) => subjectIds.has(item.subjectId)),
       periodState: {
         isClosed: periodClosed,
         schoolYearStatus: schoolClass.schoolYearStatus,
@@ -624,6 +639,95 @@ export class AcademicGradingService {
     return { evaluation, routedToPeriod: null };
   }
 
+  /** Évaluation programmée appartenant au professeur : seule cible des corrections et suppressions. */
+  private async ownedScheduledEvaluation(evaluationId: string, teacherId: string) {
+    const evaluation = await this.repository.findEvaluation(evaluationId);
+    if (!evaluation) throw new AcademicGradingError('Évaluation introuvable', 404, 'EVALUATION_NOT_FOUND');
+    if (evaluation.teacherId !== teacherId) {
+      throw new AcademicGradingError('Cette évaluation ne fait pas partie de vos évaluations', 403, 'EVALUATION_SCOPE_FORBIDDEN');
+    }
+    if (evaluation.type !== 'scheduled') {
+      throw new AcademicGradingError('Une note spontanée ne se modifie pas depuis les évaluations', 409, 'EVALUATION_NOT_EDITABLE');
+    }
+    return evaluation;
+  }
+
+  private async recalculateEvaluationStudents(studentIds: string[], gradingPeriodId: string, subjectId: string) {
+    for (const studentId of studentIds) {
+      await this.recalculateStudentPeriod(studentId, gradingPeriodId, subjectId);
+    }
+  }
+
+  async updateEvaluation(evaluationId: string, input: UpdateEvaluationInput, userId: string) {
+    return this.repository.transaction((repository) =>
+      new AcademicGradingService(repository).updateEvaluationInTransaction(evaluationId, input, userId));
+  }
+
+  private async updateEvaluationInTransaction(evaluationId: string, input: UpdateEvaluationInput, userId: string) {
+    const teacherId = await this.teacherIdForUser(userId);
+    const evaluation = await this.ownedScheduledEvaluation(evaluationId, teacherId);
+    if (!isEvaluationEditable(evaluation.evaluationDate)) {
+      throw new AcademicGradingError(
+        'L’évaluation a eu lieu il y a plus de 24 h : elle ne se modifie plus, elle peut seulement être supprimée.',
+        409,
+        'EVALUATION_EDIT_WINDOW_CLOSED'
+      );
+    }
+    const label = input.label ?? evaluation.label;
+    const coefficient = input.coefficient ?? evaluation.coefficient;
+    const evaluationDate = input.evaluationDate ?? evaluation.evaluationDate;
+    let lessonSlotId = evaluation.lessonSlotId;
+    if (input.evaluationDate !== undefined && input.evaluationDate !== evaluation.evaluationDate) {
+      // Le créneau EDT est facultatif : il est retiré s'il ne tombe plus le jour de la nouvelle date.
+      if (lessonSlotId) {
+        const slot = await this.repository.getLessonSlotScope(lessonSlotId);
+        if (!slot || slot.dayOfWeek !== dayOfWeekFromIsoDate(input.evaluationDate)) lessonSlotId = null;
+      }
+      // Même contrôle qu'à la création : la nouvelle date reste dans la période de saisie de l'évaluation.
+      await this.assertEvaluationScope({
+        ...(lessonSlotId ? { lessonSlotId } : {}),
+        subjectId: evaluation.subjectId, classId: evaluation.classId, gradingPeriodId: evaluation.gradingPeriodId,
+        type: 'scheduled', coefficient, label, evaluationDate: input.evaluationDate,
+      }, teacherId);
+    } else {
+      await this.assertSubjectOpen(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId);
+    }
+    const updated = await this.repository.updateEvaluation(evaluationId, { label, coefficient, evaluationDate, lessonSlotId });
+    await this.repository.appendAudit({
+      actorUserId: userId, classId: evaluation.classId, subjectId: evaluation.subjectId,
+      gradingPeriodId: evaluation.gradingPeriodId, evaluationId,
+      claimId: await this.repository.activeCorrectionClaimId(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId),
+      operation: 'evaluation_updated', oldValue: evaluation, newValue: updated,
+    });
+    if (coefficient !== evaluation.coefficient) {
+      const grades = await this.repository.listEvaluationGrades(evaluationId);
+      await this.recalculateEvaluationStudents(grades.map((grade) => grade.studentId), evaluation.gradingPeriodId, evaluation.subjectId);
+    }
+    return { evaluation: updated };
+  }
+
+  async deleteEvaluation(evaluationId: string, userId: string) {
+    return this.repository.transaction((repository) =>
+      new AcademicGradingService(repository).deleteEvaluationInTransaction(evaluationId, userId));
+  }
+
+  private async deleteEvaluationInTransaction(evaluationId: string, userId: string) {
+    const teacherId = await this.teacherIdForUser(userId);
+    const evaluation = await this.ownedScheduledEvaluation(evaluationId, teacherId);
+    await this.assertSubjectOpen(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId);
+    const grades = await this.repository.listEvaluationGrades(evaluationId);
+    // L'instantané (évaluation + notes) reste dans le journal, qui n'est jamais modifié.
+    await this.repository.appendAudit({
+      actorUserId: userId, classId: evaluation.classId, subjectId: evaluation.subjectId,
+      gradingPeriodId: evaluation.gradingPeriodId, evaluationId,
+      claimId: await this.repository.activeCorrectionClaimId(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId),
+      operation: 'evaluation_deleted', oldValue: { evaluation, grades }, newValue: null,
+    });
+    await this.repository.deleteEvaluation(evaluationId);
+    await this.recalculateEvaluationStudents(grades.map((grade) => grade.studentId), evaluation.gradingPeriodId, evaluation.subjectId);
+    return { deleted: true, deletedGrades: grades.length };
+  }
+
   async upsertGrade(evaluationId: string, input: UpsertEvaluationGradeInput, userId: string) {
     return this.repository.transaction((repository) =>
       new AcademicGradingService(repository).upsertGradeInTransaction(evaluationId, input, userId));
@@ -635,6 +739,13 @@ export class AcademicGradingService {
     if (!evaluation) throw new AcademicGradingError('Evaluation not found', 404, 'EVALUATION_NOT_FOUND');
     if (evaluation.teacherId !== teacherId) {
       throw new AcademicGradingError('Evaluation is outside the teacher scope', 403, 'EVALUATION_SCOPE_FORBIDDEN');
+    }
+    if (evaluation.type === 'scheduled' && input.score !== null && !isGradeEntryOpen(evaluation.evaluationDate)) {
+      throw new AcademicGradingError(
+        `La saisie des notes ouvre le jour de l’évaluation, le ${formatFrDate(evaluation.evaluationDate!)}.`,
+        409,
+        'GRADE_BEFORE_EVALUATION_DATE'
+      );
     }
     const period = await this.repository.findGradingPeriod(evaluation.gradingPeriodId);
     if (!period) throw new AcademicGradingError('Grading period not found', 400, 'GRADING_PERIOD_NOT_FOUND');
