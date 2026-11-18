@@ -375,6 +375,23 @@ describe('AcademicGradingService.createEvaluation', () => {
       operation: 'grade_created', oldValue: null, studentId: ids.user,
     }));
   });
+  it('enregistre un élève absent sans note ni barème et trace le statut', async () => {
+    repository.findEvaluation.mockResolvedValue({
+      id: 'evaluation-1', teacherId: ids.teacher, classId: ids.schoolClass,
+      subjectId: ids.subject, gradingPeriodId: ids.period,
+    });
+    repository.findGradingPeriod.mockResolvedValue({
+      id: ids.period, schoolYearId: ids.schoolYear, startDate: '2026-09-01',
+      reviewStartDate: '2026-11-15', endDate: '2026-12-20',
+      notesEntryOpen: false, conductReviewOpen: true, isCompleted: false, closedClassIds: [],
+    });
+    repository.upsertGrade.mockResolvedValue(null);
+    await service.upsertGrade('evaluation-1', { studentId: ids.user, score: null, maxScore: 20, status: 'absent' }, ids.user);
+    expect(repository.lockEvaluationScale).not.toHaveBeenCalled();
+    expect(repository.appendAudit).toHaveBeenCalledWith(expect.objectContaining({
+      operation: 'grade_deleted', newValue: { status: 'absent' },
+    }));
+  });
   it('refuse une note sur un autre barème que celui de l’évaluation (F-T7-32)', async () => {
     repository.findEvaluation.mockResolvedValue({
       id: 'evaluation-1', teacherId: ids.teacher, classId: ids.schoolClass,

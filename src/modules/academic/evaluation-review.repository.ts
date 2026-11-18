@@ -140,7 +140,10 @@ export class EvaluationReviewRepository {
         WHERE ${studentInGradingPeriod(sql`en.student_id`, sql`en.class_id`, sql`period_scope.grading_period_id`)}
         GROUP BY en.class_id, period_scope.grading_period_id
       ), graded AS (
-        SELECT eg.evaluation_id, COUNT(*) AS grade_count FROM evaluation_grades eg
+        SELECT eg.evaluation_id, COUNT(*) AS grade_count FROM (
+          SELECT evaluation_id, student_id FROM evaluation_grades
+          UNION ALL SELECT evaluation_id, student_id FROM evaluation_grade_statuses
+        ) eg
         JOIN scoped e ON e.id = eg.evaluation_id
         JOIN eligible en ON en.student_id = eg.student_id AND en.class_id = e.class_id
         GROUP BY eg.evaluation_id
@@ -164,7 +167,10 @@ export class EvaluationReviewRepository {
         LEFT JOIN enrollments en ON en.class_id = c.id AND en.school_year_id = c.school_year_id AND en.status = 'confirmed'
         LEFT JOIN students st ON st.id = en.student_id AND st.is_active = true AND c.is_active = true
           AND ${studentInGradingPeriod(sql`st.id`, sql`c.id`, sql`e.grading_period_id`)}
-        LEFT JOIN evaluation_grades eg ON eg.evaluation_id = e.id AND eg.student_id = st.id
+        LEFT JOIN (
+          SELECT evaluation_id, student_id FROM evaluation_grades
+          UNION ALL SELECT evaluation_id, student_id FROM evaluation_grade_statuses
+        ) eg ON eg.evaluation_id = e.id AND eg.student_id = st.id
         WHERE ${filter}
         GROUP BY e.id
       )
@@ -254,7 +260,10 @@ export class EvaluationReviewRepository {
            WHERE en.class_id = c.id AND en.school_year_id = c.school_year_id
              AND en.status = 'confirmed' AND c.is_active = true
              AND ${studentInGradingPeriod(sql`st.id`, sql`c.id`, sql`e.grading_period_id`)}) AS expected_count,
-          (SELECT COUNT(DISTINCT eg.student_id)::text FROM evaluation_grades eg
+          (SELECT COUNT(DISTINCT eg.student_id)::text FROM (
+             SELECT evaluation_id, student_id FROM evaluation_grades
+             UNION ALL SELECT evaluation_id, student_id FROM evaluation_grade_statuses
+           ) eg
            JOIN enrollments en ON en.student_id = eg.student_id AND en.class_id = c.id
              AND en.school_year_id = c.school_year_id AND en.status = 'confirmed'
            JOIN students st ON st.id = en.student_id AND st.is_active = true

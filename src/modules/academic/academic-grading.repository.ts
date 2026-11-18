@@ -1086,8 +1086,19 @@ export class AcademicGradingRepository {
   async upsertGrade(evaluationId: string, input: UpsertEvaluationGradeInput) {
     if (input.score === null) {
       await this.db.execute(sql`DELETE FROM evaluation_grades WHERE evaluation_id = ${evaluationId}::uuid AND student_id = ${input.studentId}::uuid`);
+      // Le statut (absent / dispensé) remplace la note ; sans statut, l'élève redevient « à saisir ».
+      if (input.status) {
+        await this.db.execute(sql`
+          INSERT INTO evaluation_grade_statuses (evaluation_id, student_id, status)
+          VALUES (${evaluationId}::uuid, ${input.studentId}::uuid, ${input.status})
+          ON CONFLICT (evaluation_id, student_id) DO UPDATE SET status = EXCLUDED.status, updated_at = now()
+        `);
+      } else {
+        await this.db.execute(sql`DELETE FROM evaluation_grade_statuses WHERE evaluation_id = ${evaluationId}::uuid AND student_id = ${input.studentId}::uuid`);
+      }
       return null;
     }
+    await this.db.execute(sql`DELETE FROM evaluation_grade_statuses WHERE evaluation_id = ${evaluationId}::uuid AND student_id = ${input.studentId}::uuid`);
     const result = await this.db.execute<{
       id: string; evaluation_id: string; student_id: string; score: string | number;
       max_score: string | number; comment: string | null;
@@ -1253,6 +1264,7 @@ export class AcademicGradingRepository {
         AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
         AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`e.grading_period_id`)}
         AND eg.id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM evaluation_grade_statuses gs WHERE gs.evaluation_id = e.id AND gs.student_id = s.id)
     `);
     return Number(rows(result)[0]?.missing_count ?? 0);
   }
@@ -1297,7 +1309,11 @@ export class AcademicGradingRepository {
              COUNT(eg.id)::text AS entered_grades
       FROM scheduled e
       LEFT JOIN eligible_students s ON true
-      LEFT JOIN evaluation_grades eg ON eg.evaluation_id = e.id AND eg.student_id = s.id
+      LEFT JOIN (
+        SELECT evaluation_id, student_id, id FROM evaluation_grades
+        UNION ALL
+        SELECT evaluation_id, student_id, id FROM evaluation_grade_statuses
+      ) eg ON eg.evaluation_id = e.id AND eg.student_id = s.id
       GROUP BY e.subject_id
     `);
     return rows(result).map((row) => ({
@@ -1414,6 +1430,7 @@ export class AcademicGradingRepository {
     subjectId: string | null; subjectName: string | null;
     dayOfWeek: number | null; startTime: string; endTime: string; roomName: string;
     grades: Array<{ studentId: string; score: number; maxScore: number; comment: string | null }>;
+    statuses: Array<{ studentId: string; status: 'absent' | 'exempt' }>;
   }>> {
     const evaluationRows = rows(await this.db.execute<{
       id: string; label: string; type: string; coefficient: string; evaluation_date: string | null;
@@ -1453,6 +1470,21 @@ export class AcademicGradingRepository {
       gradesByEvaluation.set(grade.evaluation_id, list);
     }
 
+    const statusRows = rows(await this.db.execute<{ evaluation_id: string; student_id: string; status: string }>(sql`
+      SELECT gs.evaluation_id::text, gs.student_id::text, gs.status
+      FROM evaluation_grade_statuses gs
+      INNER JOIN evaluations e ON e.id = gs.evaluation_id
+      WHERE e.teacher_id = ${teacherId}::uuid
+        AND e.class_id = ${classId}::uuid
+        AND e.grading_period_id = ${gradingPeriodId}::uuid
+    `));
+    const statusesByEvaluation = new Map<string, Array<{ studentId: string; status: 'absent' | 'exempt' }>>();
+    for (const row of statusRows) {
+      const list = statusesByEvaluation.get(row.evaluation_id) ?? [];
+      list.push({ studentId: row.student_id, status: row.status === 'exempt' ? 'exempt' : 'absent' });
+      statusesByEvaluation.set(row.evaluation_id, list);
+    }
+
     return evaluationRows.map((row) => ({
       id: row.id,
       label: row.label,
@@ -1466,6 +1498,7 @@ export class AcademicGradingRepository {
       roomName: row.room_name ?? '',
       evaluationDate: row.evaluation_date,
       grades: gradesByEvaluation.get(row.id) ?? [],
+      statuses: statusesByEvaluation.get(row.id) ?? [],
     }));
   }
 }

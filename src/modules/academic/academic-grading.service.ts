@@ -785,7 +785,7 @@ export class AcademicGradingService {
     if (evaluation.teacherId !== teacherId) {
       throw new AcademicGradingError('Cette évaluation ne fait pas partie de vos évaluations', 403, 'EVALUATION_SCOPE_FORBIDDEN');
     }
-    if (evaluation.type === 'scheduled' && input.score !== null && !isGradeEntryOpen(evaluation.evaluationDate)) {
+    if (evaluation.type === 'scheduled' && (input.score !== null || input.status) && !isGradeEntryOpen(evaluation.evaluationDate)) {
       throw new AcademicGradingError(
         `La saisie des notes ouvre le jour de l’évaluation, le ${formatFrDate(evaluation.evaluationDate!)}.`,
         409,
@@ -818,7 +818,7 @@ export class AcademicGradingService {
       gradingPeriodId: evaluation.gradingPeriodId, evaluationId, studentId: input.studentId,
       claimId,
       operation: input.score === null ? 'grade_deleted' : oldValue ? 'grade_updated' : 'grade_created',
-      oldValue, newValue: grade ? { score: grade.score, maxScore: grade.maxScore, comment: grade.comment } : null,
+      oldValue, newValue: grade ? { score: grade.score, maxScore: grade.maxScore, comment: grade.comment } : input.status ? { status: input.status } : null,
     });
     const averages = await this.recalculateStudentPeriod(input.studentId, evaluation.gradingPeriodId, evaluation.subjectId);
     if (claimId) await this.repository.appendAudit({

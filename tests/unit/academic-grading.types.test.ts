@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { createGradingPeriodBodySchema, createSubjectsBulkBodySchema, updateSubjectsBulkBodySchema } from '../../src/modules/academic/academic-grading.types.js';
+import { createGradingPeriodBodySchema, createSubjectsBulkBodySchema, updateSubjectsBulkBodySchema, upsertEvaluationGradeBodySchema } from '../../src/modules/academic/academic-grading.types.js';
 
 describe('createGradingPeriodBodySchema', () => {
   const period = {
@@ -43,5 +43,15 @@ describe('updateSubjectsBulkBodySchema', () => {
     });
 
     expect(parsed.success).toBe(false);
+  });
+});
+
+describe('upsertEvaluationGradeBodySchema (absent / dispensé)', () => {
+  const base = { studentId: '11111111-1111-4111-8111-111111111111', maxScore: 20 };
+  it('accepte un statut sans note et refuse un statut avec une note', () => {
+    expect(upsertEvaluationGradeBodySchema.safeParse({ ...base, score: null, status: 'exempt' }).success).toBe(true);
+    expect(upsertEvaluationGradeBodySchema.safeParse({ ...base, score: 12, status: 'absent' }).success).toBe(false);
+    expect(upsertEvaluationGradeBodySchema.safeParse({ ...base, score: 12 }).success).toBe(true);
+    expect(upsertEvaluationGradeBodySchema.safeParse({ ...base, score: null, status: 'malade' }).success).toBe(false);
   });
 });

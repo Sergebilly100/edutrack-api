@@ -1022,6 +1022,24 @@ export const evaluationGrades = tenant.table(
   })
 );
 
+/** Absent / dispensé à un devoir (migration 0114) : remplace la note, compte comme saisi, n'entre dans aucune moyenne. */
+export const evaluationGradeStatuses = tenant.table(
+  'evaluation_grade_statuses',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    evaluationId: uuid('evaluation_id').notNull().references(() => evaluations.id, { onDelete: 'cascade' }),
+    studentId: uuid('student_id').notNull().references(() => students.id, { onDelete: 'cascade' }),
+    status: varchar('status', { length: 16 }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => ({
+    evaluationGradeStatusesUnique: unique('evaluation_grade_statuses_evaluation_student_unique').on(table.evaluationId, table.studentId),
+    evaluationGradeStatusesStudentIdx: index('idx_evaluation_grade_statuses_student').on(table.studentId),
+    evaluationGradeStatusesStatus: check('evaluation_grade_statuses_status', sql`${table.status} IN ('absent', 'exempt')`),
+  })
+);
+
 /**
  * Bonus / malus donné en cours (migration 0110). Il s'applique à la note d'un devoir
  * (`evaluation_id`) ; sans devoir, il attend le prochain devoir du professeur.

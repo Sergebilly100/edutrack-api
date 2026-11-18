@@ -148,10 +148,16 @@ export const upsertEvaluationGradeBodySchema = z
     score: z.number().finite().nonnegative().nullable(),
     maxScore: positiveDecimalSchema,
     comment: z.string().trim().max(2000).nullable().optional(),
+    /** « absent » ou « dispensé » : remplace la note (qui doit alors être nulle). */
+    status: z.enum(['absent', 'exempt']).nullable().optional(),
   })
   .refine((input) => input.score === null || input.score <= input.maxScore, {
     message: 'Score must be less than or equal to max score',
     path: ['score'],
+  })
+  .refine((input) => !input.status || input.score === null, {
+    message: 'Un élève absent ou dispensé n’a pas de note',
+    path: ['status'],
   });
 
 export const completionBodySchema = z.object({

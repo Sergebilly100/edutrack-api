@@ -115,5 +115,6 @@
   "0110_grade_adjustments.sql": "707f29d53afad064856154b98b32d325ea6b484b662a7185a70c948d113bffbc",
   "0111_report_card_claim_teacher_response.sql": "0d7d5ad8ccd36ff58ed0f08b1abae7fcb9f0e4140c61edd92f1471de0f370d06",
   "0112_report_card_claim_closure.sql": "708f078a5c129fb841747db8cc69b245485dd94ac0ffc0e467c088327710bb00",
-  "0113_subject_without_evaluation.sql": "579b82d36569b21b4ffe88e11bca85ef43675f145c20051ea2fe43a6a1e648bc"
+  "0113_subject_without_evaluation.sql": "579b82d36569b21b4ffe88e11bca85ef43675f145c20051ea2fe43a6a1e648bc",
+  "0114_evaluation_grade_statuses.sql": "0c11d42ea64a412d5d65abf74bf5840f5e45c29aaa0e15ea20a958a9774b16a8"
 }
