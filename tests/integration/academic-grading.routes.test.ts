@@ -375,23 +375,57 @@ describe('academic grading integration', () => {
       SELECT s.teacher_id, s.id, $2::date, 'present', $2::date + ts.start_time, 'not_required'
       FROM schedules s INNER JOIN time_slots ts ON ts.id = s.time_slot_id
       WHERE s.id = $1`, [context.scheduleId, spontaneousDateIso]);
+    const spontaneousBody = {
+      lessonSlotId: context.scheduleId,
+      subjectId: mathResponse.body.subject.id,
+      classId,
+      gradingPeriodId,
+      evaluationDate: spontaneousDateIso,
+      studentId,
+      comment: 'Interrompt régulièrement le cours',
+    };
+    // Décision de Serge (nov. 2026) : un malus s'applique à la note d'un devoir, pas à la moyenne.
+    // Devoir 1 (coef 1) : 10 - 2 = 8 ; Devoir 2 (coef 3) : 18 → (8 + 54) / 4 = 15,5.
     const spontaneous = await request()
       .post('/api/v1/evaluations/spontaneous')
       .set(spontaneousTeacherHeaders)
-      .send({
-        lessonSlotId: context.scheduleId,
-        subjectId: mathResponse.body.subject.id,
-        classId,
-        gradingPeriodId,
-        evaluationDate: spontaneousDateIso,
-        studentId,
-        adjustment: -2,
-        comment: 'Interrompt régulièrement le cours',
-      });
+      .send({ ...spontaneousBody, kind: 'bonus', points: -2, evaluationId: math1 });
     expect(spontaneous.status, JSON.stringify(spontaneous.body)).toBe(201);
-    expect(spontaneous.body.grade).toMatchObject({ score: -2, maxScore: 20 });
+    expect(spontaneous.body).toMatchObject({
+      kind: 'bonus',
+      adjustment: { points: -2, evaluationId: math1, reason: 'Interrompt régulièrement le cours' },
+      target: { id: math1, label: 'Devoir 1' },
+    });
     expect(spontaneous.body.averages.subjects).toEqual(expect.arrayContaining([
-      expect.objectContaining({ subjectId: mathResponse.body.subject.id, average: 14 }),
+      expect.objectContaining({ subjectId: mathResponse.body.subject.id, average: 15.5 }),
+    ]));
+
+    // Note sur 20 de coefficient 1 : (8 + 54 + 12) / 5 = 14,8.
+    const spontaneousScore = await request()
+      .post('/api/v1/evaluations/spontaneous')
+      .set(spontaneousTeacherHeaders)
+      .send({ ...spontaneousBody, kind: 'grade', score: 12, coefficient: 1, comment: 'Exposé oral' });
+    expect(spontaneousScore.status, JSON.stringify(spontaneousScore.body)).toBe(201);
+    expect(spontaneousScore.body.averages.subjects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ subjectId: mathResponse.body.subject.id, average: 14.8 }),
+    ]));
+
+    // « Prochain devoir » sans devoir à venir : le bonus attend, la moyenne ne bouge pas.
+    const pendingBonus = await request()
+      .post('/api/v1/evaluations/spontaneous')
+      .set(spontaneousTeacherHeaders)
+      .send({ ...spontaneousBody, kind: 'bonus', points: 1, comment: 'Bonne réponse' });
+    expect(pendingBonus.status, JSON.stringify(pendingBonus.body)).toBe(201);
+    expect(pendingBonus.body.adjustment.evaluationId).toBeNull();
+    expect(pendingBonus.body.averages.subjects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ subjectId: mathResponse.body.subject.id, average: 14.8 }),
+    ]));
+    const pendingScope = await request().get('/api/v1/evaluations/scope').set(spontaneousTeacherHeaders).query({ classId, gradingPeriodId });
+    expect(pendingScope.body.adjustments).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: pendingBonus.body.adjustment.id, evaluationId: null, points: 1 }),
+    ]));
+    expect(pendingScope.body.preparation).toEqual(expect.arrayContaining([
+      expect.objectContaining({ subjectId: mathResponse.body.subject.id, pendingAdjustments: 1, canStartCalculation: false }),
     ]));
 
     const missingJustification = await request()
@@ -404,11 +438,39 @@ describe('academic grading integration', () => {
         gradingPeriodId,
         evaluationDate: spontaneousDateIso,
         studentId,
-        adjustment: 2,
+        kind: 'bonus',
+        points: 2,
         comment: '',
       });
     expect(missingJustification.status).toBe(400);
     vi.useRealTimers();
+
+    const blockedByPendingBonus = await request().put('/api/v1/class-subject-completion').set(teacherHeaders).send({
+      classId,
+      subjectId: mathResponse.body.subject.id,
+      gradingPeriodId,
+      status: 'in_progress',
+    });
+    expect(blockedByPendingBonus.status).toBe(409);
+    expect(blockedByPendingBonus.body.code).toBe('ADJUSTMENTS_PENDING');
+
+    // Le professeur rattache le bonus au Devoir 2 : 18 + 1 = 19 → (8 + 57 + 12) / 5 = 15,4.
+    const attached = await request().patch(`/api/v1/grade-adjustments/${pendingBonus.body.adjustment.id}`)
+      .set(teacherHeaders).send({ evaluationId: math2 });
+    expect(attached.status, JSON.stringify(attached.body)).toBe(200);
+    expect(attached.body.target).toMatchObject({ id: math2, label: 'Devoir 2' });
+    expect(attached.body.averages.subjects).toEqual(expect.arrayContaining([
+      expect.objectContaining({ subjectId: mathResponse.body.subject.id, average: 15.4 }),
+    ]));
+    const foreignAttach = await request().patch(`/api/v1/grade-adjustments/${pendingBonus.body.adjustment.id}`)
+      .set(teacherHeaders).send({ evaluationId: french });
+    expect(foreignAttach.status).toBe(400);
+    expect(foreignAttach.body.code).toBe('ADJUSTMENT_TARGET_MISMATCH');
+    const adjustmentAudit = await queryTenant<{ operation: string }>(`
+      SELECT operation FROM academic_change_audit
+      WHERE student_id = $1 AND operation LIKE 'adjustment_%' ORDER BY created_at
+    `, [studentId]);
+    expect(adjustmentAudit.map((row) => row.operation)).toEqual(['adjustment_created', 'adjustment_created', 'adjustment_attached']);
 
     const calculationStarted = await request().put('/api/v1/class-subject-completion').set(teacherHeaders).send({
       classId,

@@ -39,6 +39,7 @@ const repository = {
   activeCorrectionClaimId: vi.fn(),
   appendAudit: vi.fn(),
   listStudentPeriodGrades: vi.fn(),
+  listStudentPeriodAdjustments: vi.fn(),
   upsertAverage: vi.fn(),
   deleteAverage: vi.fn(),
   findConductForAverage: vi.fn(),
@@ -82,6 +83,7 @@ beforeEach(() => {
   repository.hasTeacherSubjectAssignment.mockResolvedValue(true);
   repository.activeCorrectionClaimId.mockResolvedValue(null);
   repository.listStudentPeriodGrades.mockResolvedValue([]);
+  repository.listStudentPeriodAdjustments.mockResolvedValue([]);
   repository.findConductForAverage.mockResolvedValue(null);
 });
 

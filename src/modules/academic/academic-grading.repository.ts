@@ -15,7 +15,7 @@ import type {
   UpdateGradingPeriodInput,
   UpdateSubjectInput,
   UpsertEvaluationGradeInput,
-  SpontaneousGradeInput,
+  SpontaneousScoreInput,
 } from './academic-grading.types.js';
 
 export type AcademicGradingQueryExecutor = NodePgDatabase<Record<string, unknown>>;
@@ -109,6 +109,48 @@ const mapEvaluation = (row: EvaluationRow): EvaluationItem => ({
   coefficient: decimal(row.coefficient),
   label: row.label,
   evaluationDate: row.evaluation_date,
+});
+
+export type GradeAdjustmentItem = {
+  id: string;
+  studentId: string;
+  classId: string;
+  subjectId: string;
+  gradingPeriodId: string;
+  teacherId: string;
+  lessonSlotId: string | null;
+  givenOn: string;
+  points: number;
+  reason: string;
+  appliesTo: 'evaluation' | 'average';
+  evaluationId: string | null;
+  createdAt: string;
+};
+
+type GradeAdjustmentRow = {
+  id: string; student_id: string; class_id: string; subject_id: string; grading_period_id: string;
+  teacher_id: string; lesson_slot_id: string | null; given_on: string; points: string | number;
+  reason: string; applies_to: 'evaluation' | 'average'; evaluation_id: string | null; created_at: string;
+};
+
+const GRADE_ADJUSTMENT_COLUMNS = sql`id::text, student_id::text, class_id::text, subject_id::text,
+  grading_period_id::text, teacher_id::text, lesson_slot_id::text, given_on::text, points::text, reason,
+  applies_to, evaluation_id::text, created_at::text`;
+
+const mapGradeAdjustment = (row: GradeAdjustmentRow): GradeAdjustmentItem => ({
+  id: row.id,
+  studentId: row.student_id,
+  classId: row.class_id,
+  subjectId: row.subject_id,
+  gradingPeriodId: row.grading_period_id,
+  teacherId: row.teacher_id,
+  lessonSlotId: row.lesson_slot_id,
+  givenOn: row.given_on,
+  points: decimal(row.points),
+  reason: row.reason,
+  appliesTo: row.applies_to,
+  evaluationId: row.evaluation_id,
+  createdAt: row.created_at,
 });
 
 export class AcademicGradingRepository {
@@ -623,17 +665,143 @@ export class AcademicGradingRepository {
     return mapEvaluation(row);
   }
 
-  async createSpontaneousEvaluation(input: SpontaneousGradeInput, teacherId: string): Promise<EvaluationItem> {
+  /** Note spontanée « sur 20 » : une évaluation d'un seul élève, avec le coefficient choisi. */
+  async createSpontaneousEvaluation(input: SpontaneousScoreInput, teacherId: string): Promise<EvaluationItem> {
     return this.createEvaluation({
       lessonSlotId: input.lessonSlotId,
       subjectId: input.subjectId,
       classId: input.classId,
       gradingPeriodId: input.gradingPeriodId,
       type: 'spontaneous',
-      coefficient: 1,
-      label: `Note spontanée ${input.adjustment > 0 ? '+' : ''}${input.adjustment}`,
+      coefficient: input.coefficient,
+      label: 'Note spontanée',
       evaluationDate: input.evaluationDate,
     }, teacherId);
+  }
+
+  async createGradeAdjustment(input: {
+    studentId: string; classId: string; subjectId: string; gradingPeriodId: string; teacherId: string;
+    lessonSlotId: string; givenOn: string; points: number; reason: string; evaluationId: string | null;
+  }): Promise<GradeAdjustmentItem> {
+    const result = await this.db.execute<GradeAdjustmentRow>(sql`
+      INSERT INTO grade_adjustments (student_id, class_id, subject_id, grading_period_id, teacher_id,
+        lesson_slot_id, given_on, points, reason, applies_to, evaluation_id)
+      VALUES (${input.studentId}::uuid, ${input.classId}::uuid, ${input.subjectId}::uuid,
+        ${input.gradingPeriodId}::uuid, ${input.teacherId}::uuid, ${input.lessonSlotId}::uuid,
+        ${input.givenOn}::date, ${input.points}, ${input.reason}, 'evaluation', ${input.evaluationId}::uuid)
+      RETURNING ${GRADE_ADJUSTMENT_COLUMNS}
+    `);
+    const row = rows(result)[0];
+    if (!row) throw new Error('Failed to create grade adjustment');
+    return mapGradeAdjustment(row);
+  }
+
+  async findGradeAdjustment(id: string): Promise<GradeAdjustmentItem | null> {
+    const result = await this.db.execute<GradeAdjustmentRow>(sql`
+      SELECT ${GRADE_ADJUSTMENT_COLUMNS} FROM grade_adjustments WHERE id = ${id}::uuid FOR UPDATE
+    `);
+    const row = rows(result)[0];
+    return row ? mapGradeAdjustment(row) : null;
+  }
+
+  async attachGradeAdjustment(id: string, evaluationId: string | null): Promise<GradeAdjustmentItem> {
+    const result = await this.db.execute<GradeAdjustmentRow>(sql`
+      UPDATE grade_adjustments SET evaluation_id = ${evaluationId}::uuid, updated_at = now()
+      WHERE id = ${id}::uuid
+      RETURNING ${GRADE_ADJUSTMENT_COLUMNS}
+    `);
+    const row = rows(result)[0];
+    if (!row) throw new Error('Failed to attach grade adjustment');
+    return mapGradeAdjustment(row);
+  }
+
+  async deleteGradeAdjustment(id: string): Promise<void> {
+    await this.db.execute(sql`DELETE FROM grade_adjustments WHERE id = ${id}::uuid`);
+  }
+
+  /** « Prochain devoir » : le premier devoir programmé du prof, à la date du bonus ou après. */
+  async findNextScheduledEvaluation(input: {
+    teacherId: string; classId: string; subjectId: string; gradingPeriodId: string; fromDate: string;
+  }): Promise<EvaluationItem | null> {
+    const result = await this.db.execute<EvaluationRow>(sql`
+      SELECT id, lesson_slot_id, subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label, evaluation_date::text
+      FROM evaluations
+      WHERE teacher_id = ${input.teacherId}::uuid AND class_id = ${input.classId}::uuid
+        AND subject_id = ${input.subjectId}::uuid AND grading_period_id = ${input.gradingPeriodId}::uuid
+        AND type = 'scheduled' AND evaluation_date >= ${input.fromDate}::date
+      ORDER BY evaluation_date, created_at, id
+      LIMIT 1
+    `);
+    const row = rows(result)[0];
+    return row ? mapEvaluation(row) : null;
+  }
+
+  /** Un nouveau devoir reçoit les bonus / malus « prochain devoir » donnés jusqu'à sa date. */
+  async attachPendingAdjustmentsToEvaluation(evaluation: EvaluationItem): Promise<GradeAdjustmentItem[]> {
+    if (evaluation.type !== 'scheduled' || !evaluation.evaluationDate) return [];
+    const result = await this.db.execute<GradeAdjustmentRow>(sql`
+      UPDATE grade_adjustments SET evaluation_id = ${evaluation.id}::uuid, updated_at = now()
+      WHERE teacher_id = ${evaluation.teacherId}::uuid AND class_id = ${evaluation.classId}::uuid
+        AND subject_id = ${evaluation.subjectId}::uuid AND grading_period_id = ${evaluation.gradingPeriodId}::uuid
+        AND applies_to = 'evaluation' AND evaluation_id IS NULL
+        AND given_on <= ${evaluation.evaluationDate}::date
+      RETURNING ${GRADE_ADJUSTMENT_COLUMNS}
+    `);
+    return rows(result).map(mapGradeAdjustment);
+  }
+
+  /** Bonus / malus d'un élève sur une période, pour le calcul de ses moyennes. */
+  async listStudentPeriodAdjustments(studentId: string, gradingPeriodId: string): Promise<GradeAdjustmentItem[]> {
+    const result = await this.db.execute<GradeAdjustmentRow>(sql`
+      SELECT ${GRADE_ADJUSTMENT_COLUMNS} FROM grade_adjustments
+      WHERE student_id = ${studentId}::uuid AND grading_period_id = ${gradingPeriodId}::uuid
+      ORDER BY given_on, created_at, id
+    `);
+    return rows(result).map(mapGradeAdjustment);
+  }
+
+  /** Bonus / malus d'une classe et d'une période donnés par le professeur (espace de notation). */
+  async listTeacherGradeAdjustments(teacherId: string, classId: string, gradingPeriodId: string): Promise<GradeAdjustmentItem[]> {
+    const result = await this.db.execute<GradeAdjustmentRow>(sql`
+      SELECT ${GRADE_ADJUSTMENT_COLUMNS} FROM grade_adjustments
+      WHERE teacher_id = ${teacherId}::uuid AND class_id = ${classId}::uuid
+        AND grading_period_id = ${gradingPeriodId}::uuid
+      ORDER BY given_on DESC, created_at DESC, id
+    `);
+    return rows(result).map(mapGradeAdjustment);
+  }
+
+  /** Élèves dont un bonus / malus attend encore un devoir : la validation de la matière est bloquée. */
+  async listPendingAdjustmentStudents(classId: string, subjectId: string, gradingPeriodId: string): Promise<string[]> {
+    const result = await this.db.execute<{ student_name: string }>(sql`
+      SELECT DISTINCT format_person_name(st.first_name, st.last_name) AS student_name
+      FROM grade_adjustments ga
+      INNER JOIN students st ON st.id = ga.student_id
+      INNER JOIN classes c ON c.id = ga.class_id
+      WHERE ga.class_id = ${classId}::uuid AND ga.subject_id = ${subjectId}::uuid
+        AND ga.grading_period_id = ${gradingPeriodId}::uuid
+        AND ga.applies_to = 'evaluation' AND ga.evaluation_id IS NULL
+        AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
+      ORDER BY student_name
+    `);
+    return rows(result).map((row) => row.student_name);
+  }
+
+  /** Élèves dont la moyenne de la matière dépend d'une note ou d'un bonus / malus de la période. */
+  async listSubjectPeriodStudentIds(classId: string, subjectId: string, gradingPeriodId: string): Promise<string[]> {
+    const result = await this.db.execute<{ student_id: string }>(sql`
+      SELECT eg.student_id::text
+      FROM evaluation_grades eg
+      INNER JOIN evaluations e ON e.id = eg.evaluation_id
+      WHERE e.class_id = ${classId}::uuid AND e.subject_id = ${subjectId}::uuid
+        AND e.grading_period_id = ${gradingPeriodId}::uuid
+      UNION
+      SELECT ga.student_id::text
+      FROM grade_adjustments ga
+      WHERE ga.class_id = ${classId}::uuid AND ga.subject_id = ${subjectId}::uuid
+        AND ga.grading_period_id = ${gradingPeriodId}::uuid
+    `);
+    return rows(result).map((row) => row.student_id);
   }
 
   async updateEvaluation(
@@ -740,7 +908,7 @@ export class AcademicGradingRepository {
 
   async appendAudit(input: {
     actorUserId: string; classId: string; subjectId: string; gradingPeriodId: string;
-    evaluationId?: string; studentId?: string; claimId?: string | null;
+    evaluationId?: string | null; studentId?: string; claimId?: string | null;
     operation: string; oldValue: unknown; newValue: unknown;
   }): Promise<void> {
     await this.db.execute(sql`
@@ -814,15 +982,14 @@ export class AcademicGradingRepository {
   }
 
   async listStudentPeriodGrades(studentId: string, gradingPeriodId: string): Promise<Array<{
-    subjectId: string; subjectCoefficient: number; score: number; maxScore: number; evaluationCoefficient: number;
-    evaluationType: 'scheduled' | 'spontaneous'; adjustment: number;
+    evaluationId: string; subjectId: string; subjectCoefficient: number; score: number; maxScore: number; coefficient: number;
   }>> {
     const result = await this.db.execute<{
-      subject_id: string; subject_coefficient: string | number; score: string | number;
-      max_score: string | number; evaluation_coefficient: string | number; type: 'scheduled' | 'spontaneous'; label: string;
+      evaluation_id: string; subject_id: string; subject_coefficient: string | number; score: string | number;
+      max_score: string | number; evaluation_coefficient: string | number;
     }>(sql`
-      SELECT e.subject_id, s.coefficient AS subject_coefficient, eg.score, eg.max_score,
-             e.coefficient AS evaluation_coefficient, e.type, e.label
+      SELECT e.id::text AS evaluation_id, e.subject_id, s.coefficient AS subject_coefficient, eg.score, eg.max_score,
+             e.coefficient AS evaluation_coefficient
       FROM evaluation_grades eg
       INNER JOIN evaluations e ON e.id = eg.evaluation_id
       INNER JOIN classes c ON c.id = e.class_id
@@ -833,15 +1000,12 @@ export class AcademicGradingRepository {
       ORDER BY e.subject_id, e.created_at
     `);
     return rows(result).map((row) => ({
+      evaluationId: row.evaluation_id,
       subjectId: row.subject_id,
       subjectCoefficient: decimal(row.subject_coefficient),
       score: decimal(row.score),
       maxScore: decimal(row.max_score),
-      evaluationCoefficient: decimal(row.evaluation_coefficient),
-      evaluationType: row.type,
-      adjustment: row.type === 'spontaneous' && row.label.startsWith('Note spontanée -')
-        ? -decimal(row.score)
-        : decimal(row.score),
+      coefficient: decimal(row.evaluation_coefficient),
     }));
   }
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AcademicGradingRepository } from '../../src/modules/academic/academic-grading.repository.js';
 import {
@@ -58,6 +58,17 @@ const repository = {
   lockEvaluationScale: vi.fn(),
   upsertGrade: vi.fn(),
   listStudentPeriodGrades: vi.fn(),
+  listStudentPeriodAdjustments: vi.fn(),
+  listTeacherGradeAdjustments: vi.fn(),
+  attachPendingAdjustmentsToEvaluation: vi.fn(),
+  listPendingAdjustmentStudents: vi.fn(),
+  listSubjectPeriodStudentIds: vi.fn(),
+  createSpontaneousEvaluation: vi.fn(),
+  createGradeAdjustment: vi.fn(),
+  findNextScheduledEvaluation: vi.fn(),
+  findGradeAdjustment: vi.fn(),
+  attachGradeAdjustment: vi.fn(),
+  deleteGradeAdjustment: vi.fn(),
   findConductForAverage: vi.fn(),
   upsertAverage: vi.fn(),
   deleteAverage: vi.fn(),
@@ -145,6 +156,12 @@ beforeEach(() => {
   repository.lockEvaluationScale.mockResolvedValue({ ok: true, maxScore: 20 });
   repository.upsertGrade.mockResolvedValue({ score: 12, maxScore: 20, comment: null });
   repository.listStudentPeriodGrades.mockResolvedValue([]);
+  repository.listStudentPeriodAdjustments.mockResolvedValue([]);
+  repository.listTeacherGradeAdjustments.mockResolvedValue([]);
+  repository.attachPendingAdjustmentsToEvaluation.mockResolvedValue([]);
+  repository.listPendingAdjustmentStudents.mockResolvedValue([]);
+  repository.listSubjectPeriodStudentIds.mockResolvedValue([]);
+  repository.findNextScheduledEvaluation.mockResolvedValue(null);
   repository.findConductForAverage.mockResolvedValue(null);
 });
 
@@ -217,10 +234,35 @@ describe('AcademicGradingService.updateCompletion', () => {
     >({ code: 'GRADES_INCOMPLETE', statusCode: 409 });
     expect(repository.upsertCompletion).not.toHaveBeenCalled();
   });
+
+  it('bloque le calcul tant qu’un bonus / malus attend un devoir, en nommant les élèves', async () => {
+    repository.listPendingAdjustmentStudents.mockResolvedValue(['KOUASSI Ama', 'KONÉ Moussa']);
+    await expect(service.updateCompletion(completionInput, ids.user)).rejects.toMatchObject({
+      code: 'ADJUSTMENTS_PENDING',
+      statusCode: 409,
+      message: expect.stringContaining('KOUASSI Ama, KONÉ Moussa'),
+    });
+    expect(repository.upsertCompletion).not.toHaveBeenCalled();
+  });
+
+  it('recalcule chaque élève de la matière avant d’enregistrer le calcul', async () => {
+    repository.listSubjectPeriodStudentIds.mockResolvedValue(['student-a', 'student-b']);
+    await service.updateCompletion(completionInput, ids.user);
+    expect(repository.listStudentPeriodGrades).toHaveBeenCalledWith('student-a', completionInput.gradingPeriodId);
+    expect(repository.listStudentPeriodGrades).toHaveBeenCalledWith('student-b', completionInput.gradingPeriodId);
+    expect(repository.upsertCompletion).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('subjectPreparation', () => {
   const base = { evaluationCount: 1, expectedGrades: 3, enteredGrades: 3, calculationStarted: false, status: 'in_progress' as const, periodClosed: false };
+
+  it('signale les bonus / malus en attente comme un blocage du calcul', () => {
+    const state = subjectPreparation({ ...base, pendingAdjustments: 2 });
+    expect(state.reasons).toContain('ADJUSTMENTS_PENDING');
+    expect(state.pendingAdjustments).toBe(2);
+    expect(state.canStartCalculation).toBe(false);
+  });
 
   it('distingue absence d’évaluation, notes manquantes et matière prête', () => {
     expect(subjectPreparation({ ...base, evaluationCount: 0 }).reasons).toContain('NO_EVALUATIONS');
@@ -363,6 +405,7 @@ describe('AcademicGradingService.createEvaluation', () => {
     }, ids.user)).resolves.toEqual({
       evaluation: { id: 'evaluation-1' },
       routedToPeriod: null,
+      attachedAdjustments: 0,
     });
 
     expect(repository.getLessonSlotScope).not.toHaveBeenCalled();
@@ -423,6 +466,7 @@ describe('AcademicGradingService.createEvaluation', () => {
     }, ids.user)).resolves.toEqual({
       evaluation: { id: 'evaluation-2' },
       routedToPeriod: null,
+      attachedAdjustments: 0,
     });
     expect(repository.createEvaluation).toHaveBeenCalledWith(
       expect.objectContaining({ gradingPeriodId: ids.nextPeriod }),
@@ -463,7 +507,7 @@ describe('AcademicGradingService.createSpontaneousGrade', () => {
       await expect(service.createSpontaneousGrade({
         lessonSlotId, classId: ids.schoolClass, subjectId: ids.subject,
         gradingPeriodId: ids.period, evaluationDate: '2026-09-07',
-        studentId: ids.user, adjustment: 1, comment: 'Participation',
+        studentId: ids.user, kind: 'bonus', points: 1, comment: 'Participation',
       }, ids.user)).rejects.toMatchObject({ code: 'SCHEDULE_SUBJECT_REPAIR_REQUIRED' });
       expect(repository.createEvaluation).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
@@ -484,7 +528,7 @@ describe('AcademicGradingService.createSpontaneousGrade', () => {
       await expect(service.createSpontaneousGrade({
         lessonSlotId, classId: ids.schoolClass, subjectId: ids.subject,
         gradingPeriodId: ids.period, evaluationDate: '2026-09-07',
-        studentId: ids.user, adjustment: 1, comment: 'Participation',
+        studentId: ids.user, kind: 'bonus', points: 1, comment: 'Participation',
       }, ids.user)).rejects.toMatchObject({ code: 'STUDENT_CLASS_MISMATCH' });
       expect(repository.repairUnambiguousLessonSubject).toHaveBeenCalledWith(
         lessonSlotId, ids.teacher, ids.schoolClass, ids.subject,
@@ -505,7 +549,7 @@ describe('AcademicGradingService.createSpontaneousGrade', () => {
       await expect(service.createSpontaneousGrade({
         lessonSlotId, classId: ids.schoolClass, subjectId: ids.subject,
         gradingPeriodId: ids.period, evaluationDate: '2026-09-07',
-        studentId: ids.user, adjustment: 1, comment: 'Participation',
+        studentId: ids.user, kind: 'bonus', points: 1, comment: 'Participation',
       }, ids.user)).rejects.toMatchObject({ code: 'TEACHER_ATTENDANCE_NOT_VALIDATED' });
       expect(repository.createEvaluation).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
@@ -524,7 +568,7 @@ describe('AcademicGradingService.createSpontaneousGrade', () => {
       await expect(service.createSpontaneousGrade({
         lessonSlotId, classId: ids.schoolClass, subjectId: ids.subject,
         gradingPeriodId: ids.period, evaluationDate: '2026-09-07',
-        studentId: ids.user, adjustment: 1, comment: 'Participation',
+        studentId: ids.user, kind: 'bonus', points: 1, comment: 'Participation',
       }, ids.user)).rejects.toMatchObject({ code: 'TEACHER_ATTENDANCE_NOT_VALIDATED', statusCode: 409 });
       expect(repository.hasValidatedTeacherAttendance).toHaveBeenCalledWith(lessonSlotId, ids.teacher, '2026-09-07');
       expect(repository.createEvaluation).not.toHaveBeenCalled();
@@ -551,11 +595,128 @@ describe('AcademicGradingService.createSpontaneousGrade', () => {
       await expect(service.createSpontaneousGrade({
         lessonSlotId, classId: ids.schoolClass, subjectId: ids.subject,
         gradingPeriodId: lastPeriodId, evaluationDate: '2027-05-31',
-        studentId: ids.user, adjustment: 1, comment: 'Participation',
+        studentId: ids.user, kind: 'bonus', points: 1, comment: 'Participation',
       }, ids.user)).rejects.toMatchObject({ code: 'FINAL_PERIOD_CALCULATION_STARTED', statusCode: 409 });
       expect(repository.createEvaluation).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('AcademicGradingService : note sur 20 ou bonus / malus', () => {
+  const lessonSlotId = '550e8400-e29b-41d4-a716-446655440010';
+  const studentId = '550e8400-e29b-41d4-a716-446655440011';
+  const evaluationId = '550e8400-e29b-41d4-a716-446655440012';
+  const adjustmentId = '550e8400-e29b-41d4-a716-446655440013';
+  const base = {
+    lessonSlotId, classId: ids.schoolClass, subjectId: ids.subject, gradingPeriodId: ids.period,
+    evaluationDate: '2026-09-07', studentId, comment: 'Participation',
+  };
+  const devoir = {
+    id: evaluationId, lessonSlotId: null, subjectId: ids.subject, classId: ids.schoolClass,
+    gradingPeriodId: ids.period, teacherId: ids.teacher, type: 'scheduled' as const,
+    coefficient: 2, label: 'Devoir 1', evaluationDate: '2026-09-04',
+  };
+  const adjustment = {
+    id: adjustmentId, studentId, classId: ids.schoolClass, subjectId: ids.subject, gradingPeriodId: ids.period,
+    teacherId: ids.teacher, lessonSlotId, givenOn: '2026-09-07', points: 2, reason: 'Participation',
+    appliesTo: 'evaluation' as const, evaluationId: null, createdAt: '2026-09-07T10:30:00Z',
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-09-07T10:30:00.000Z'));
+    repository.getLessonSlotScope.mockResolvedValue({
+      id: lessonSlotId, teacherId: ids.teacher, classId: ids.schoolClass,
+      dayOfWeek: 1, startTime: '10:00', endTime: '11:00', subjectId: ids.subject,
+    });
+    repository.createSpontaneousEvaluation.mockResolvedValue({ ...devoir, id: 'note-1', type: 'spontaneous', coefficient: 1, label: 'Note spontanée' });
+    repository.upsertGrade.mockResolvedValue({ score: 15, maxScore: 20, comment: 'Participation' });
+    repository.createGradeAdjustment.mockImplementation(async (input: { evaluationId: string | null }) => ({ ...adjustment, ...input }));
+    repository.findGradeAdjustment.mockResolvedValue(adjustment);
+    repository.attachGradeAdjustment.mockImplementation(async (_id: string, target: string | null) => ({ ...adjustment, evaluationId: target }));
+  });
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('enregistre une note sur 20 comme une évaluation de l’élève, avec son coefficient', async () => {
+    const result = await service.createSpontaneousGrade({ ...base, kind: 'grade', score: 15, coefficient: 2 }, ids.user);
+    expect(result.kind).toBe('grade');
+    expect(repository.createSpontaneousEvaluation).toHaveBeenCalledWith(expect.objectContaining({ score: 15, coefficient: 2 }), ids.teacher);
+    expect(repository.upsertGrade).toHaveBeenCalledWith('note-1', { studentId, score: 15, maxScore: 20, comment: 'Participation' });
+    expect(repository.createGradeAdjustment).not.toHaveBeenCalled();
+    expect(repository.listStudentPeriodGrades).toHaveBeenCalledWith(studentId, ids.period);
+  });
+
+  it('rattache un bonus « prochain devoir » au premier devoir à venir', async () => {
+    repository.findNextScheduledEvaluation.mockResolvedValue({ ...devoir, evaluationDate: '2026-09-10' });
+    const result = await service.createSpontaneousGrade({ ...base, kind: 'bonus', points: 2 }, ids.user);
+    expect(repository.findNextScheduledEvaluation).toHaveBeenCalledWith({
+      teacherId: ids.teacher, classId: ids.schoolClass, subjectId: ids.subject, gradingPeriodId: ids.period, fromDate: '2026-09-07',
+    });
+    expect(repository.createGradeAdjustment).toHaveBeenCalledWith(expect.objectContaining({ points: 2, evaluationId, reason: 'Participation' }));
+    expect(result).toMatchObject({ kind: 'bonus', target: { id: evaluationId, label: 'Devoir 1' } });
+    expect(repository.createEvaluation).not.toHaveBeenCalled();
+  });
+
+  it('laisse le bonus en attente quand aucun devoir n’est encore programmé', async () => {
+    const result = await service.createSpontaneousGrade({ ...base, kind: 'bonus', points: -1 }, ids.user);
+    expect(repository.createGradeAdjustment).toHaveBeenCalledWith(expect.objectContaining({ points: -1, evaluationId: null }));
+    expect(result).toMatchObject({ kind: 'bonus', target: null });
+  });
+
+  it('rattache un bonus à un devoir passé choisi par le professeur', async () => {
+    repository.findEvaluation.mockResolvedValue(devoir);
+    await service.createSpontaneousGrade({ ...base, kind: 'bonus', points: 1, evaluationId }, ids.user);
+    expect(repository.findNextScheduledEvaluation).not.toHaveBeenCalled();
+    expect(repository.createGradeAdjustment).toHaveBeenCalledWith(expect.objectContaining({ evaluationId }));
+  });
+
+  it('refuse un devoir d’une autre matière ou d’un autre professeur', async () => {
+    repository.findEvaluation.mockResolvedValue({ ...devoir, teacherId: 'autre-prof' });
+    await expect(service.createSpontaneousGrade({ ...base, kind: 'bonus', points: 1, evaluationId }, ids.user))
+      .rejects.toMatchObject({ code: 'ADJUSTMENT_TARGET_MISMATCH', statusCode: 400 });
+    expect(repository.createGradeAdjustment).not.toHaveBeenCalled();
+  });
+
+  it('rattache un bonus en attente puis recalcule l’élève', async () => {
+    repository.findEvaluation.mockResolvedValue(devoir);
+    const result = await service.updateGradeAdjustment(adjustmentId, { evaluationId }, ids.user);
+    expect(repository.attachGradeAdjustment).toHaveBeenCalledWith(adjustmentId, evaluationId);
+    expect(repository.appendAudit).toHaveBeenCalledWith(expect.objectContaining({ operation: 'adjustment_attached' }));
+    expect(repository.listStudentPeriodGrades).toHaveBeenCalledWith(studentId, ids.period);
+    expect(result.target).toEqual({ id: evaluationId, label: 'Devoir 1', evaluationDate: '2026-09-04' });
+  });
+
+  it('annule un bonus de son auteur et garde la trace dans le journal', async () => {
+    await expect(service.cancelGradeAdjustment(adjustmentId, ids.user)).resolves.toMatchObject({ cancelled: true });
+    expect(repository.appendAudit).toHaveBeenCalledWith(expect.objectContaining({ operation: 'adjustment_cancelled', oldValue: adjustment }));
+    expect(repository.deleteGradeAdjustment).toHaveBeenCalledWith(adjustmentId);
+  });
+
+  it('refuse de toucher au bonus d’un autre professeur', async () => {
+    repository.findGradeAdjustment.mockResolvedValue({ ...adjustment, teacherId: 'autre-prof' });
+    await expect(service.cancelGradeAdjustment(adjustmentId, ids.user)).rejects.toMatchObject({ code: 'ADJUSTMENT_SCOPE_FORBIDDEN', statusCode: 403 });
+    expect(repository.deleteGradeAdjustment).not.toHaveBeenCalled();
+  });
+
+  it('verrouille une ancienne note spontanée conservée sur la moyenne', async () => {
+    repository.findGradeAdjustment.mockResolvedValue({ ...adjustment, appliesTo: 'average' });
+    await expect(service.updateGradeAdjustment(adjustmentId, { evaluationId: null }, ids.user))
+      .rejects.toMatchObject({ code: 'ADJUSTMENT_LEGACY_LOCKED', statusCode: 409 });
+  });
+
+  it('rattache au nouveau devoir les bonus « prochain devoir » déjà donnés', async () => {
+    vi.setSystemTime(new Date('2026-09-08T10:00:00.000Z'));
+    repository.getSubjectCompletion.mockResolvedValue({ status: 'in_progress' });
+    repository.createEvaluation.mockResolvedValue({ ...devoir, evaluationDate: '2026-09-10' });
+    repository.attachPendingAdjustmentsToEvaluation.mockResolvedValue([{ ...adjustment, evaluationId }]);
+    const result = await service.createEvaluation({
+      classId: ids.schoolClass, subjectId: ids.subject, gradingPeriodId: ids.period,
+      type: 'scheduled', coefficient: 2, label: 'Devoir 1', evaluationDate: '2026-09-10',
+    }, ids.user);
+    expect(result.attachedAdjustments).toBe(1);
+    expect(repository.appendAudit).toHaveBeenCalledWith(expect.objectContaining({ operation: 'adjustments_attached', newValue: [adjustmentId] }));
   });
 });

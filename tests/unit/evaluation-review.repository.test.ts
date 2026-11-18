@@ -34,23 +34,37 @@ describe('assemblage paginé des notes de direction', () => {
     expect(execute).toHaveBeenCalledTimes(4);
   });
 
-  it('regroupe uniquement les élèves notés, par matière, avec le signe de l’ajustement', async () => {
+  it('regroupe les notes sur 20 et les bonus / malus par élève et par matière', async () => {
     const execute = vi.fn()
       .mockResolvedValueOnce({ rows: [{ students: '2', notes: '3' }] })
       .mockResolvedValueOnce({ rows: [
         { id: id('08'), first_name: 'Awa', last_name: 'Kouassi', matricule: 'CI-001' },
       ] })
       .mockResolvedValueOnce({ rows: [
-        { evaluation_id: id('01'), student_id: id('08'), subject_id: id('02'), subject_name: 'Maths',
-          class_name: '6e A', teacher_id: id('03'), teacher_name: 'Professeur A', evaluation_date: '2026-10-01', adjustment: '3', comment: 'Bravo' },
-        { evaluation_id: id('04'), student_id: id('08'), subject_id: id('05'), subject_name: 'Français',
-          class_name: '6e A', teacher_id: id('06'), teacher_name: 'Professeur B', evaluation_date: '2026-10-02', adjustment: '-2', comment: null },
+        { note_id: id('01'), kind: 'bonus', student_id: id('08'), subject_id: id('02'), subject_name: 'Maths',
+          class_name: '6e A', teacher_id: id('03'), teacher_name: 'Professeur A', teacher_matricule: null,
+          note_date: '2026-10-01', value: '3', coefficient: null, comment: 'Bravo',
+          applies_to: 'evaluation', target_id: id('12'), target_label: 'Devoir 1' },
+        { note_id: id('13'), kind: 'bonus', student_id: id('08'), subject_id: id('02'), subject_name: 'Maths',
+          class_name: '6e A', teacher_id: id('03'), teacher_name: 'Professeur A', teacher_matricule: null,
+          note_date: '2026-10-03', value: '-1', coefficient: null, comment: 'Travail non fait',
+          applies_to: 'evaluation', target_id: null, target_label: null },
+        { note_id: id('04'), kind: 'grade', student_id: id('08'), subject_id: id('05'), subject_name: 'Français',
+          class_name: '6e A', teacher_id: id('06'), teacher_name: 'Professeur B', teacher_matricule: null,
+          note_date: '2026-10-02', value: '15', coefficient: '2', comment: null,
+          applies_to: null, target_id: null, target_label: null },
       ] });
     const repository = new EvaluationReviewRepository({ execute } as unknown as ConstructorParameters<typeof EvaluationReviewRepository>[0]);
     const result = await repository.listSpontaneous({ schoolYearId: id('10'), gradingPeriodId: id('11'), page: 1, pageSize: 1 });
     expect(result).toMatchObject({ totalStudents: 2, totalNotes: 3, page: 1, students: [{ name: 'KOUASSI Awa', matricule: 'CI-001',
-      subjects: [{ name: 'Maths', notes: [expect.objectContaining({ adjustment: 3, teacher: { id: id('03'), name: 'Professeur A' } })] },
-        { name: 'Français', notes: [expect.objectContaining({ adjustment: -2, date: '2026-10-02' })] }],
+      subjects: [
+        { name: 'Maths', notes: [
+          expect.objectContaining({ kind: 'bonus', value: 3, status: 'applied', target: { id: id('12'), label: 'Devoir 1' },
+            teacher: { id: id('03'), name: 'Professeur A', matricule: null } }),
+          expect.objectContaining({ kind: 'bonus', value: -1, status: 'pending', target: null }),
+        ] },
+        { name: 'Français', notes: [expect.objectContaining({ kind: 'grade', value: 15, coefficient: 2, status: null, date: '2026-10-02' })] },
+      ],
     }] });
     expect(result.students).toHaveLength(1);
     expect(execute).toHaveBeenCalledTimes(3);

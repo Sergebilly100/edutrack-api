@@ -79,18 +79,22 @@ describe('consultation direction des évaluations', () => {
       VALUES ($1, $2, $3, $4, 'scheduled', 1, 'Autre classe', '2020-09-10') RETURNING id`, [otherYearSubject, secondaryClass, period, secondaryTeacher]))[0]!.id;
     await queryTenant(`INSERT INTO evaluation_grades (evaluation_id, student_id, score, max_score, comment)
       VALUES ($1, $2, 14, 20, 'Bien')`, [first, studentIds[0]]);
-    for (const [targetStudent, targetSubject, adjustment, date, comment] of [
-      [studentIds[0], subject, 3, '2020-10-02', 'Participation'],
-      [studentIds[0], otherSubject, -2, '2020-10-03', 'À reprendre'],
-      [studentIds[1], subject, 1, '2020-10-04', 'Effort'],
+    // Notes spontanées (migration 0110) : bonus / malus dans grade_adjustments, note sur 20 en évaluation.
+    for (const [targetStudent, targetSubject, points, date, comment, target] of [
+      [studentIds[0], subject, 3, '2020-10-02', 'Participation', first],
+      [studentIds[0], otherSubject, -2, '2020-10-03', 'À reprendre', null],
     ] as const) {
-      const spontaneous = (await queryTenant<{ id: string }>(`
-        INSERT INTO evaluations (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label, evaluation_date)
-        VALUES ($1, $2, $3, $4, 'spontaneous', 1, $5, $6) RETURNING id`,
-        [targetSubject, classId, period, teacherId, `Note spontanée ${adjustment > 0 ? '+' : ''}${adjustment}`, date]))[0]!.id;
-      await queryTenant(`INSERT INTO evaluation_grades (evaluation_id, student_id, score, max_score, comment)
-        VALUES ($1, $2, $3, 20, $4)`, [spontaneous, targetStudent, Math.abs(adjustment), comment]);
+      await queryTenant(`INSERT INTO grade_adjustments
+        (student_id, class_id, subject_id, grading_period_id, teacher_id, given_on, points, reason, evaluation_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [targetStudent, classId, targetSubject, period, teacherId, date, points, comment, target]);
     }
+    const spontaneousScore = (await queryTenant<{ id: string }>(`
+      INSERT INTO evaluations (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label, evaluation_date)
+      VALUES ($1, $2, $3, $4, 'spontaneous', 2, 'Note spontanée', '2020-10-04') RETURNING id`,
+      [subject, classId, period, teacherId]))[0]!.id;
+    await queryTenant(`INSERT INTO evaluation_grades (evaluation_id, student_id, score, max_score, comment)
+      VALUES ($1, $2, 15, 20, 'Effort')`, [spontaneousScore, studentIds[1]]);
     await queryTenant(`INSERT INTO evaluations (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label)
       VALUES ($1, $2, $3, $4, 'spontaneous', 1, 'Sans note')`, [subject, classId, period, teacherId]);
     await queryTenant(`INSERT INTO evaluations (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label)
@@ -171,9 +175,17 @@ describe('consultation direction des évaluations', () => {
     expect(spontaneous.body.students).toHaveLength(2);
     const firstStudent = spontaneous.body.students.find((item: { id: string }) => item.id === studentIds[0]);
     expect(firstStudent.subjects).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: subject, notes: [expect.objectContaining({ adjustment: 3, date: '2020-10-02' })] }),
-      expect.objectContaining({ id: otherSubject, notes: [expect.objectContaining({ adjustment: -2, comment: 'À reprendre' })] }),
+      expect.objectContaining({ id: subject, notes: [expect.objectContaining({
+        kind: 'bonus', value: 3, date: '2020-10-02', status: 'applied', target: { id: first, label: 'Devoir noté' },
+      })] }),
+      expect.objectContaining({ id: otherSubject, notes: [expect.objectContaining({
+        kind: 'bonus', value: -2, comment: 'À reprendre', status: 'pending', target: null,
+      })] }),
     ]));
+    const secondStudent = spontaneous.body.students.find((item: { id: string }) => item.id === studentIds[1]);
+    expect(secondStudent.subjects[0].notes).toEqual([expect.objectContaining({
+      kind: 'grade', value: 15, coefficient: 2, comment: 'Effort', status: null,
+    })]);
     expect(spontaneous.body.students.some((item: { id: string }) => item.id === legacyStudent)).toBe(false);
     const searched = await request().get(`${path}/spontaneous`).set(director).query({ ...base, studentSearch: 'Test 2' });
     expect(searched.status).toBe(200);

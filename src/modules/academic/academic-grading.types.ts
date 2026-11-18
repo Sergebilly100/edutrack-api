@@ -219,16 +219,52 @@ export const entryPeriodQuerySchema = z.object({
 });
 export type EvaluationsScopeQuery = z.infer<typeof evaluationsScopeQuerySchema>;
 
-export const spontaneousGradeBodySchema = z.object({
+const spontaneousGradeContextSchema = z.object({
   lessonSlotId: z.string().uuid(),
   subjectId: z.string().uuid(),
   classId: z.string().uuid(),
   gradingPeriodId: z.string().uuid(),
   evaluationDate: isoDateSchema,
   studentId: z.string().uuid(),
-  adjustment: z.number().finite().min(-20).max(20).refine((value) => value !== 0, {
-    message: 'L’ajustement doit être différent de zéro',
-  }),
   comment: z.string().trim().min(1).max(2000),
 });
+
+/**
+ * Note spontanée (décision de Serge, nov. 2026) : le professeur choisit à chaque note.
+ * - `grade` : note sur 20 qui compte comme une évaluation, avec son coefficient ;
+ * - `bonus` : points ajoutés ou retirés à la note d'un devoir (`evaluationId`), ou au prochain
+ *   devoir quand `evaluationId` est absent.
+ * Un ancien client (PWA en cache) qui envoie encore `{ adjustment }` crée un bonus « prochain devoir ».
+ */
+export const spontaneousGradeBodySchema = z.preprocess(
+  (body) => {
+    if (body && typeof body === 'object' && !('kind' in body) && 'adjustment' in body) {
+      const { adjustment, ...rest } = body as Record<string, unknown>;
+      return { ...rest, kind: 'bonus', points: adjustment };
+    }
+    return body;
+  },
+  z.discriminatedUnion('kind', [
+    spontaneousGradeContextSchema.extend({
+      kind: z.literal('grade'),
+      score: z.number().finite().min(0).max(20),
+      coefficient: z.number().finite().positive().max(20),
+    }),
+    spontaneousGradeContextSchema.extend({
+      kind: z.literal('bonus'),
+      points: z.number().finite().min(-20).max(20).refine((value) => value !== 0, {
+        message: 'Le bonus ou le malus doit être différent de zéro',
+      }),
+      evaluationId: z.string().uuid().nullable().optional(),
+    }),
+  ])
+);
 export type SpontaneousGradeInput = z.infer<typeof spontaneousGradeBodySchema>;
+export type SpontaneousBonusInput = Extract<SpontaneousGradeInput, { kind: 'bonus' }>;
+export type SpontaneousScoreInput = Extract<SpontaneousGradeInput, { kind: 'grade' }>;
+
+/** Rattachement d'un bonus / malus : un devoir précis, ou `null` pour le prochain devoir. */
+export const updateGradeAdjustmentBodySchema = z.object({
+  evaluationId: z.string().uuid().nullable(),
+});
+export type UpdateGradeAdjustmentInput = z.infer<typeof updateGradeAdjustmentBodySchema>;

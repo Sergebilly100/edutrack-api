@@ -686,42 +686,42 @@ export class ConductRepository {
     }));
   }
 
+  /** Notes spontanées de l'élève sur la période : notes sur 20 et bonus / malus (signal de conduite). */
   async listSpontaneousEvaluationsForStudent(studentId: string, gradingPeriodId: string) {
-    const result = await this.db.execute<{
+    type Row = {
       id: string;
+      kind: 'grade' | 'bonus';
       label: string;
       score: string;
-      max_score: string;
+      max_score: string | null;
       comment: string | null;
       created_at: string;
-    }>(sql`
-      SELECT
-        eg.id::text,
-        e.label,
-        eg.score::text,
-        eg.max_score::text,
-        eg.comment,
-        eg.created_at::text
+    };
+    const result = await this.db.execute<Row>(sql`
+      SELECT eg.id::text, 'grade' AS kind, s.name AS label, eg.score::text,
+        eg.max_score::text, eg.comment, eg.created_at::text
       FROM evaluation_grades eg
       INNER JOIN evaluations e ON e.id = eg.evaluation_id
+      INNER JOIN subjects s ON s.id = e.subject_id
       WHERE eg.student_id = ${studentId}::uuid
         AND e.grading_period_id = ${gradingPeriodId}::uuid
         AND e.type = 'spontaneous'
-      ORDER BY eg.created_at ASC
+      UNION ALL
+      SELECT ga.id::text, 'bonus' AS kind, s.name AS label, ga.points::text,
+        NULL AS max_score, ga.reason AS comment, ga.created_at::text
+      FROM grade_adjustments ga
+      INNER JOIN subjects s ON s.id = ga.subject_id
+      WHERE ga.student_id = ${studentId}::uuid
+        AND ga.grading_period_id = ${gradingPeriodId}::uuid
+      ORDER BY created_at ASC
     `);
 
-    return getRows<{
-      id: string;
-      label: string;
-      score: string;
-      max_score: string;
-      comment: string | null;
-      created_at: string;
-    }>(result).map((row) => ({
+    return getRows<Row>(result).map((row) => ({
       id: row.id,
+      kind: row.kind,
       label: row.label,
       score: Number(row.score),
-      maxScore: Number(row.max_score),
+      maxScore: row.max_score === null ? null : Number(row.max_score),
       comment: row.comment,
       createdAt: row.created_at,
     }));

@@ -35,6 +35,16 @@ export type ParentGradeSubjectRow = {
   spontaneousReason: string | null;
 };
 
+export type ParentGradeAdjustmentRow = {
+  id: string;
+  subjectId: string;
+  date: string;
+  points: number;
+  reason: string;
+  appliesTo: 'evaluation' | 'average';
+  evaluationId: string | null;
+};
+
 type ParentRow = {
   id: string;
   phone: string;
@@ -199,11 +209,7 @@ export class ParentPortalRepository {
         evaluation.evaluation_date::text AS "evaluationDate",
         evaluation.type::text AS "evaluationType",
         evaluation.coefficient::float8 AS coefficient,
-        CASE
-          WHEN evaluation.type = 'spontaneous' AND evaluation.label LIKE 'Note spontanée -%'
-            THEN -grade.score::float8
-          ELSE grade.score::float8
-        END AS score,
+        grade.score::float8 AS score,
         grade.max_score::float8 AS "maxScore",
         CASE
           WHEN evaluation.type = 'spontaneous' THEN NULLIF(btrim(grade.comment), '')
@@ -322,6 +328,24 @@ export class ParentPortalRepository {
       LIMIT 1
     `);
     return result.rows[0]?.note ?? null;
+  }
+
+  /** Bonus / malus donnés à l'élève pendant les cours de la période (notes spontanées). */
+  async listStudentGradeAdjustments(input: {
+    studentId: string;
+    classId: string;
+    gradingPeriodId: string;
+  }): Promise<ParentGradeAdjustmentRow[]> {
+    const result = await this.db.execute<ParentGradeAdjustmentRow>(sql`
+      SELECT ga.id::text, ga.subject_id::text AS "subjectId", ga.given_on::text AS date,
+        ga.points::float8 AS points, ga.reason, ga.applies_to AS "appliesTo", ga.evaluation_id::text AS "evaluationId"
+      FROM grade_adjustments ga
+      WHERE ga.student_id = ${input.studentId}::uuid
+        AND ga.class_id = ${input.classId}::uuid
+        AND ga.grading_period_id = ${input.gradingPeriodId}::uuid
+      ORDER BY ga.given_on ASC, ga.created_at ASC, ga.id::text ASC
+    `);
+    return result.rows;
   }
 
   async hasApprovedGradeRevision(input: {

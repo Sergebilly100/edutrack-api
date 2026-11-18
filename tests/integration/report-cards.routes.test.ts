@@ -911,18 +911,25 @@ describe('report-cards routes (5c)', () => {
        VALUES ($1::uuid, $2::uuid, 15, 20)`,
       [incompleteFrenchEvaluationId, studentAId]
     );
+    // Note spontanée sur 20 (évaluation d'un seul élève) et malus rattaché à la composition (migration 0110).
     const spontaneousEvaluationId = (await queryTenant<IdRow>(
       `INSERT INTO ${tenantTable('evaluations')}
        (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label, evaluation_date)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'spontaneous', 1, 'Note spontanée -1', CURRENT_DATE)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, 'spontaneous', 1, 'Note spontanée', CURRENT_DATE)
        RETURNING id::text`,
       [subjectMathsId, classId, periodId, context.teacherId]
     ))[0]!.id;
     await queryTenant(
       `INSERT INTO ${tenantTable('evaluation_grades')}
        (evaluation_id, student_id, score, max_score, comment)
-       VALUES ($1::uuid, $2::uuid, 1, 20, 'Ajustement privé')`,
+       VALUES ($1::uuid, $2::uuid, 14, 20, 'Exposé réussi')`,
       [spontaneousEvaluationId, studentAId]
+    );
+    await queryTenant(
+      `INSERT INTO ${tenantTable('grade_adjustments')}
+       (student_id, class_id, subject_id, grading_period_id, teacher_id, given_on, points, reason, evaluation_id)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, CURRENT_DATE, -1, 'Ajustement privé', $6::uuid)`,
+      [studentAId, classId, subjectMathsId, periodId, context.teacherId, scheduledEvaluationId]
     );
 
     const parentToken = await signAccessToken({
@@ -961,16 +968,21 @@ describe('report-cards routes (5c)', () => {
           coefficient: 2,
           score: 8,
           maxScore: 10,
+          // 8/10 - 1 point de malus.
+          retainedScore: 7,
         }),
         expect.objectContaining({
-          label: 'Note spontanée -1',
+          label: 'Note spontanée',
           type: 'spontaneous',
           coefficient: 1,
-          score: -1,
+          score: 14,
           maxScore: 20,
           // Le justificatif d'une note spontanée est destiné au parent ; celui d'une évaluation reste privé.
-          reason: 'Ajustement privé',
+          reason: 'Exposé réussi',
         }),
+      ],
+      adjustments: [
+        expect.objectContaining({ points: -1, reason: 'Ajustement privé', status: 'applied', evaluationId: scheduledEvaluationId }),
       ],
     });
     const scheduledPayload = maths.evaluations.find((evaluation: { type: string }) => evaluation.type === 'scheduled');
@@ -996,7 +1008,7 @@ describe('report-cards routes (5c)', () => {
     expect(withLatecomer.status).toBe(200);
     const mathsWithLatecomer = withLatecomer.body.subjects.find((subject: { id: string }) => subject.id === subjectMathsId);
     expect(mathsWithLatecomer.evaluations.map((evaluation: { label: string }) => evaluation.label))
-      .toEqual(['Composition surveillée', 'Note spontanée -1']);
+      .toEqual(['Composition surveillée', 'Note spontanée']);
     const frenchWithLatecomer = withLatecomer.body.subjects.find((subject: { id: string }) => subject.id === subjectFrenchId);
     expect(frenchWithLatecomer.evaluations.map((evaluation: { id: string }) => evaluation.id)).toEqual([frenchEvaluationId]);
     expect(JSON.stringify(withLatecomer.body)).not.toContain('Évaluation incomplète');

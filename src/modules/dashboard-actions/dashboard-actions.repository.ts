@@ -61,32 +61,31 @@ export class DashboardActionsRepository {
 
   /**
    * Audit F-T7-30 (décision Serge) : aucune limite sur les points spontanés,
-   * mais la direction est prévenue de tout ajustement supérieur à ±10 points,
+   * mais la direction est prévenue de tout bonus / malus supérieur à ±10 points
+   * (une note spontanée sur 20 est une note, pas un ajustement : elle n'alerte pas),
    * avec la note, le justificatif et un lien vers l'évaluation.
    */
   async listHighSpontaneousGrades(threshold: number): Promise<SpontaneousGradeAlert[]> {
     const result = await this.db.execute(sql`
-      SELECT e.id::text AS evaluation_id,
-             CASE WHEN e.label LIKE 'Note spontanée -%' THEN -g.score ELSE g.score END::float AS adjustment,
-             g.comment,
-             e.evaluation_date::text AS evaluation_date,
+      SELECT ga.id::text AS evaluation_id,
+             ga.points::float AS adjustment,
+             ga.reason AS comment,
+             ga.given_on::text AS evaluation_date,
              format_person_name(s.first_name, s.last_name) AS student_name,
              c.id::text AS class_id, c.name AS class_name,
              sub.id::text AS subject_id, sub.name AS subject_name,
-             e.grading_period_id::text AS grading_period_id,
+             ga.grading_period_id::text AS grading_period_id,
              c.school_year_id::text AS school_year_id,
              u.name AS teacher_name
-      FROM evaluations e
-      INNER JOIN evaluation_grades g ON g.evaluation_id = e.id
-      INNER JOIN students s ON s.id = g.student_id
-      INNER JOIN classes c ON c.id = e.class_id
+      FROM grade_adjustments ga
+      INNER JOIN students s ON s.id = ga.student_id
+      INNER JOIN classes c ON c.id = ga.class_id
       INNER JOIN school_years sy ON sy.id = c.school_year_id AND sy.status = 'active'
-      INNER JOIN subjects sub ON sub.id = e.subject_id
-      INNER JOIN teachers t ON t.id = e.teacher_id
+      INNER JOIN subjects sub ON sub.id = ga.subject_id
+      INNER JOIN teachers t ON t.id = ga.teacher_id
       INNER JOIN users u ON u.id = t.user_id
-      WHERE e.type = 'spontaneous'
-        AND g.score > ${threshold}
-      ORDER BY e.created_at DESC
+      WHERE abs(ga.points) > ${threshold}
+      ORDER BY ga.created_at DESC
       LIMIT 200
     `);
     return getRows<{

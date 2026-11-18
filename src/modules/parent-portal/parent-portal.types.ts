@@ -72,8 +72,25 @@ export type ParentGradeEvaluation = {
   coefficient: number;
   score: number;
   maxScore: number;
-  /** Justificatif donné par le professeur pour une note spontanée ; absent pour une évaluation. */
+  /** Justificatif donné par le professeur pour une note spontanée sur 20 ; absent pour un devoir. */
   reason?: string;
+  /** Note retenue quand des bonus / malus s'appliquent à ce devoir (bornée au barème). */
+  retainedScore?: number;
+};
+
+/**
+ * Bonus / malus donné pendant un cours :
+ * - `applied` : ajouté ou retiré à la note du devoir `evaluationId` ;
+ * - `pending` : attend le prochain devoir du professeur ;
+ * - `average` : ancienne note spontanée (avant nov. 2026), ajoutée à la moyenne de la matière.
+ */
+export type ParentGradeAdjustment = {
+  id: string;
+  date: string;
+  points: number;
+  reason: string;
+  status: 'applied' | 'pending' | 'average';
+  evaluationId: string | null;
 };
 
 export type ParentGradeSubject = {
@@ -81,6 +98,7 @@ export type ParentGradeSubject = {
   name: string;
   average: number | null;
   evaluations: ParentGradeEvaluation[];
+  adjustments: ParentGradeAdjustment[];
 };
 
 export type ParentGradesResponse = {

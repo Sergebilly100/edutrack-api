@@ -129,17 +129,13 @@ describe('F-T7-30 - un point spontané supérieur à ±10 est signalé à la dir
        VALUES ($1::uuid, 'Koffi', 'Bonus', $2) RETURNING id`,
       [schedule!.class_id, `T7G-SP-${suffix}`]
     );
+    // Bonus / malus (migration 0110) : seuls les points ajoutés ou retirés alertent la direction.
     const [evaluation] = await queryTenant<{ id: string }>(
-      `INSERT INTO ${tenantTable('evaluations')}
-         (lesson_slot_id, subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label, evaluation_date)
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, 'spontaneous', 1, 'Note spontanée +15', $6::date)
+      `INSERT INTO ${tenantTable('grade_adjustments')}
+         (student_id, class_id, subject_id, grading_period_id, teacher_id, lesson_slot_id, given_on, points, reason)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, $7::date, 15, 'Exposé remarquable')
        RETURNING id`,
-      [context.scheduleId, subject!.id, schedule!.class_id, period!.id, schedule!.teacher_id, isoDate(-1)]
-    );
-    await queryTenant(
-      `INSERT INTO ${tenantTable('evaluation_grades')} (evaluation_id, student_id, score, max_score, comment)
-       VALUES ($1::uuid, $2::uuid, 15, 20, 'Exposé remarquable')`,
-      [evaluation!.id, student!.id]
+      [student!.id, schedule!.class_id, subject!.id, period!.id, schedule!.teacher_id, context.scheduleId, isoDate(-1)]
     );
 
     // Le recalcul des actions lit la configuration de l'école dans public.tenants.

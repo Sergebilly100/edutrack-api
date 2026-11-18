@@ -6,6 +6,20 @@ import type { QueryResult, QueryResultRow } from 'pg';
 import type { EvaluationReviewOptions, EvaluationReviewOptionsQuery, EvaluationReviewQuery } from './evaluation-review.types.js';
 
 type Db = NodePgDatabase<Record<string, unknown>>;
+
+/** Note spontanée vue par la direction : `value` = note sur 20 (grade) ou points signés (bonus). */
+export type SpontaneousReviewNote = {
+  evaluationId: string;
+  kind: 'grade' | 'bonus';
+  date: string | null;
+  value: number;
+  coefficient: number | null;
+  status: 'applied' | 'pending' | 'average' | null;
+  target: { id: string; label: string } | null;
+  teacher: { id: string; name: string; matricule: string | null };
+  className: string;
+  comment: string | null;
+};
 const rows = <T extends QueryResultRow>(result: QueryResult<T>): T[] => result.rows;
 
 const scopeFilter = (query: EvaluationReviewQuery) => {
@@ -277,6 +291,10 @@ export class EvaluationReviewRepository {
     });
   }
 
+  /**
+   * Notes spontanées (décision de Serge, nov. 2026) : notes sur 20 (évaluations d'un seul élève)
+   * et bonus / malus (table grade_adjustments), présentées ensemble à la direction.
+   */
   async listSpontaneous(query: EvaluationReviewQuery) {
     const { page, pageSize } = query;
     const filter = scopeFilter(query);
@@ -285,21 +303,31 @@ export class EvaluationReviewRepository {
       OR st.last_name ILIKE ${search} OR st.matricule ILIKE ${search}
       OR concat_ws(' ', st.first_name, st.last_name) ILIKE ${search}
       OR concat_ws(' ', st.last_name, st.first_name) ILIKE ${search})`;
-    const total = rows(await this.db.execute<{ students: string; notes: string }>(sql`
-      SELECT COUNT(DISTINCT eg.student_id)::text AS students, COUNT(*)::text AS notes
-      FROM evaluations e JOIN classes c ON c.id = e.class_id
+    // Alias « e » : le filtre de périmètre commun (période, matière, professeur) s'applique tel quel.
+    const notesFrom = sql`(
+        SELECT e.id, 'grade'::text AS kind, eg.student_id, e.class_id, e.subject_id, e.teacher_id,
+          e.grading_period_id, e.evaluation_date AS note_date, eg.score AS value, e.coefficient,
+          eg.comment AS reason, NULL::text AS applies_to, NULL::uuid AS target_id, e.created_at
+        FROM evaluations e JOIN evaluation_grades eg ON eg.evaluation_id = e.id
+        WHERE e.type = 'spontaneous'
+        UNION ALL
+        SELECT ga.id, 'bonus'::text, ga.student_id, ga.class_id, ga.subject_id, ga.teacher_id,
+          ga.grading_period_id, ga.given_on, ga.points, NULL::numeric, ga.reason, ga.applies_to::text,
+          ga.evaluation_id, ga.created_at
+        FROM grade_adjustments ga
+      ) e
+      JOIN classes c ON c.id = e.class_id
       JOIN subjects s ON s.id = e.subject_id
-      JOIN evaluation_grades eg ON eg.evaluation_id = e.id
-      JOIN students st ON st.id = eg.student_id
-      WHERE ${filter} AND e.type = 'spontaneous' AND ${studentFilter}
+      JOIN students st ON st.id = e.student_id`;
+    const total = rows(await this.db.execute<{ students: string; notes: string }>(sql`
+      SELECT COUNT(DISTINCT e.student_id)::text AS students, COUNT(*)::text AS notes
+      FROM ${notesFrom}
+      WHERE ${filter} AND ${studentFilter}
         AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}`))[0]!;
     const students = rows(await this.db.execute<{ id: string; first_name: string; last_name: string; matricule: string | null }>(sql`
       SELECT DISTINCT st.id::text, st.first_name, st.last_name, st.matricule
-      FROM evaluations e JOIN classes c ON c.id = e.class_id
-      JOIN subjects s ON s.id = e.subject_id
-      JOIN evaluation_grades eg ON eg.evaluation_id = e.id
-      JOIN students st ON st.id = eg.student_id
-      WHERE ${filter} AND e.type = 'spontaneous' AND ${studentFilter}
+      FROM ${notesFrom}
+      WHERE ${filter} AND ${studentFilter}
         AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
       ORDER BY st.last_name, st.first_name, st.id::text
       LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`));
@@ -308,31 +336,28 @@ export class EvaluationReviewRepository {
     }
     const ids = students.map((student) => student.id);
     const notes = rows(await this.db.execute<{
-      evaluation_id: string; student_id: string; subject_id: string; subject_name: string;
+      note_id: string; kind: 'grade' | 'bonus'; student_id: string; subject_id: string; subject_name: string;
       class_name: string; teacher_id: string; teacher_name: string; teacher_matricule: string | null;
-      evaluation_date: string | null; adjustment: string; comment: string | null;
+      note_date: string | null; value: string; coefficient: string | null; comment: string | null;
+      applies_to: 'evaluation' | 'average' | null; target_id: string | null; target_label: string | null;
     }>(sql`
-      SELECT e.id::text AS evaluation_id, eg.student_id::text, s.id::text AS subject_id,
+      SELECT e.id::text AS note_id, e.kind, e.student_id::text, s.id::text AS subject_id,
         s.name AS subject_name, c.name AS class_name, t.id::text AS teacher_id,
-        u.name AS teacher_name, t.matricule AS teacher_matricule, e.evaluation_date::text,
-        (CASE WHEN e.label LIKE 'Note spontanée -%' THEN -eg.score ELSE eg.score END)::text AS adjustment,
-        eg.comment
-      FROM evaluations e JOIN classes c ON c.id = e.class_id
-      JOIN subjects s ON s.id = e.subject_id
+        u.name AS teacher_name, t.matricule AS teacher_matricule, e.note_date::text,
+        e.value::text, e.coefficient::text, e.reason AS comment, e.applies_to,
+        e.target_id::text, target.label AS target_label
+      FROM ${notesFrom}
       JOIN teachers t ON t.id = e.teacher_id JOIN users u ON u.id = t.user_id
-      JOIN evaluation_grades eg ON eg.evaluation_id = e.id
-      WHERE ${filter} AND e.type = 'spontaneous'
-        AND ${confirmedSchoolStudent(sql`eg.student_id`, sql`c.school_year_id`, sql`c.id`)}
-        AND eg.student_id = ANY(ARRAY[${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}]::uuid[])
-      ORDER BY s.name, e.evaluation_date DESC NULLS LAST, e.created_at DESC, e.id DESC`));
+      LEFT JOIN evaluations target ON target.id = e.target_id
+      WHERE ${filter}
+        AND ${confirmedSchoolStudent(sql`e.student_id`, sql`c.school_year_id`, sql`c.id`)}
+        AND e.student_id IN (${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)})
+      ORDER BY s.name, e.note_date DESC NULLS LAST, e.created_at DESC, e.id DESC`));
     const grouped = students.map((student) => ({
       id: student.id,
       name: formatPersonName({ lastName: student.last_name, firstName: student.first_name }),
       matricule: student.matricule,
-      subjects: [] as Array<{ id: string; name: string; notes: Array<{
-        evaluationId: string; date: string | null; adjustment: number; teacher: { id: string; name: string; matricule: string | null };
-        className: string; comment: string | null;
-      }> }>,
+      subjects: [] as Array<{ id: string; name: string; notes: SpontaneousReviewNote[] }>,
     }));
     const byStudent = new Map(grouped.map((student) => [student.id, student]));
     for (const note of notes) {
@@ -343,9 +368,19 @@ export class EvaluationReviewRepository {
         subject = { id: note.subject_id, name: note.subject_name, notes: [] };
         student.subjects.push(subject);
       }
-      subject.notes.push({ evaluationId: note.evaluation_id, date: note.evaluation_date,
-        adjustment: Number(note.adjustment), teacher: { id: note.teacher_id, name: note.teacher_name, matricule: note.teacher_matricule },
-        className: note.class_name, comment: note.comment });
+      subject.notes.push({
+        evaluationId: note.note_id,
+        kind: note.kind,
+        date: note.note_date,
+        value: Number(note.value),
+        coefficient: note.coefficient === null ? null : Number(note.coefficient),
+        status: note.kind === 'grade' ? null
+          : note.applies_to === 'average' ? 'average' : note.target_id ? 'applied' : 'pending',
+        target: note.target_id && note.target_label ? { id: note.target_id, label: note.target_label } : null,
+        teacher: { id: note.teacher_id, name: note.teacher_name, matricule: note.teacher_matricule },
+        className: note.class_name,
+        comment: note.comment,
+      });
     }
     return { students: grouped, totalStudents: Number(total.students), totalNotes: Number(total.notes), page, pageSize };
   }

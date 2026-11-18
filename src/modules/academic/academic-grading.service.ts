@@ -2,9 +2,9 @@ import { canonicalizeSubject, normalizeSubjectKey } from '../../shared/utils/sub
 import { addDaysIso, todayInBusinessTimezone } from '../../shared/utils/business-time.js';
 import {
   calculateGeneralAverage,
-  calculateSubjectAverage,
+  calculateStudentSubjectAverages,
 } from './academic-grading.calculations.js';
-import { AcademicGradingRepository } from './academic-grading.repository.js';
+import { AcademicGradingRepository, type GradeAdjustmentItem } from './academic-grading.repository.js';
 import { validatePeriodChange, validatePeriodSequence } from './grading-period-capabilities.js';
 import { isFinalPeriodCalculationStarted, resolvePedagogicalEntryPeriod } from './pedagogical-entry-period.js';
 import type {
@@ -18,7 +18,10 @@ import type {
   UpdateSubjectInput,
   UpdateEvaluationInput,
   UpsertEvaluationGradeInput,
+  SpontaneousBonusInput,
   SpontaneousGradeInput,
+  SpontaneousScoreInput,
+  UpdateGradeAdjustmentInput,
 } from './academic-grading.types.js';
 
 export class AcademicGradingError extends Error {
@@ -38,10 +41,12 @@ const dbCode = (error: unknown): string => {
   return '';
 };
 
-export type PreparationReason = 'PERIOD_CLOSED' | 'SCHOOL_YEAR_CLOSED' | 'CLASS_INACTIVE' | 'NO_EVALUATIONS' | 'GRADES_INCOMPLETE' | 'SUBJECT_COMPLETED';
+export type PreparationReason = 'PERIOD_CLOSED' | 'SCHOOL_YEAR_CLOSED' | 'CLASS_INACTIVE' | 'NO_EVALUATIONS' | 'GRADES_INCOMPLETE' | 'ADJUSTMENTS_PENDING' | 'SUBJECT_COMPLETED';
 
 export function subjectPreparation(input: {
   evaluationCount: number; expectedGrades: number; enteredGrades: number;
+  /** Bonus / malus encore en attente d'un devoir (ils bloquent le calcul comme une note manquante). */
+  pendingAdjustments?: number;
   calculationStarted: boolean; status: 'in_progress' | 'completed'; periodClosed: boolean;
   closureReason?: 'SCHOOL_YEAR_CLOSED' | 'CLASS_INACTIVE' | 'PERIOD_CLOSED' | null;
 }) {
@@ -51,12 +56,15 @@ export function subjectPreparation(input: {
   if (input.status === 'completed' && input.calculationStarted) reasons.push('SUBJECT_COMPLETED');
   if (input.evaluationCount === 0) reasons.push('NO_EVALUATIONS');
   if (missingGrades > 0) reasons.push('GRADES_INCOMPLETE');
+  const pendingAdjustments = input.pendingAdjustments ?? 0;
+  if (pendingAdjustments > 0) reasons.push('ADJUSTMENTS_PENDING');
   const ready = reasons.length === 0;
   return {
     evaluationCount: input.evaluationCount,
     expectedGrades: input.expectedGrades,
     enteredGrades: input.enteredGrades,
     missingGrades,
+    pendingAdjustments,
     reasons,
     canStartCalculation: ready && !input.calculationStarted,
     canRecalculate: ready && input.calculationStarted,
@@ -505,7 +513,7 @@ export class AcademicGradingService {
     if (schoolClass.schoolYearStatus === 'draft') {
       throw new AcademicGradingError('L’année scolaire doit être ouverte par le support.', 409, 'SCHOOL_YEAR_NOT_OPEN');
     }
-    const [rawLessonSlots, assignedSubjects, scheduledSubjects, levelSubjects, evaluations, completion, correctionStatuses, gradeProgress, savedAverages] = await Promise.all([
+    const [rawLessonSlots, assignedSubjects, scheduledSubjects, levelSubjects, evaluations, completion, correctionStatuses, gradeProgress, savedAverages, adjustments] = await Promise.all([
       this.repository.listTeacherLessonSlotsForClass(teacherId, classId, date),
       this.repository.listTeacherAssignedSubjectsForClass(teacherId, classId),
       this.repository.listTeacherScheduleSubjects(teacherId, classId),
@@ -515,7 +523,14 @@ export class AcademicGradingService {
       this.repository.listCorrectionStatuses(classId, gradingPeriodId),
       this.repository.getScheduledGradeProgress(teacherId, classId, gradingPeriodId),
       this.repository.listClassSubjectAverages(classId, gradingPeriodId),
+      this.repository.listTeacherGradeAdjustments(teacherId, classId, gradingPeriodId),
     ]);
+    const pendingAdjustmentsBySubject = new Map<string, number>();
+    for (const adjustment of adjustments) {
+      if (adjustment.appliesTo === 'evaluation' && !adjustment.evaluationId) {
+        pendingAdjustmentsBySubject.set(adjustment.subjectId, (pendingAdjustmentsBySubject.get(adjustment.subjectId) ?? 0) + 1);
+      }
+    }
     const assignedSubjectIds = new Set(assignedSubjects.map((subject) => subject.id));
     const scheduledSubjectIds = new Set(scheduledSubjects.map((item) => item.subjectId).filter((id): id is string => Boolean(id)));
     const scheduledSubjectKeys = new Set(scheduledSubjects.map((item) => normalizeSubjectKey(item.subjectName)));
@@ -537,6 +552,8 @@ export class AcademicGradingService {
       lessonSlots,
       subjects,
       evaluations,
+      // Bonus / malus du professeur : rattachés à un devoir, en attente, ou anciens (sur la moyenne).
+      adjustments: adjustments.filter((item) => subjectIds.has(item.subjectId)),
       completion: completion.filter((item) => subjectIds.has(item.subjectId)),
       correctionStatuses: correctionStatuses.filter((item) => subjectIds.has(item.subjectId)),
       // Moyennes enregistrées par le serveur : l'écran de calcul les affiche sans les recalculer.
@@ -563,6 +580,7 @@ export class AcademicGradingService {
             evaluationCount: counts?.evaluationCount ?? 0,
             expectedGrades: counts?.expectedGrades ?? 0,
             enteredGrades: counts?.enteredGrades ?? 0,
+            pendingAdjustments: pendingAdjustmentsBySubject.get(subject.id) ?? 0,
             calculationStarted: state?.calculationStarted ?? false,
             status: state?.status ?? 'in_progress',
             periodClosed,
@@ -639,23 +657,37 @@ export class AcademicGradingService {
     const teacherId = await this.teacherIdForUser(userId);
     await this.assertEvaluationScope(input, teacherId);
     const evaluation = await this.repository.createEvaluation(input, teacherId);
+    const claimId = await this.repository.activeCorrectionClaimId(input.classId, input.subjectId, input.gradingPeriodId);
     await this.repository.appendAudit({
       actorUserId: userId, classId: input.classId, subjectId: input.subjectId,
       gradingPeriodId: input.gradingPeriodId, evaluationId: evaluation.id,
-      claimId: await this.repository.activeCorrectionClaimId(input.classId, input.subjectId, input.gradingPeriodId),
+      claimId,
       operation: 'evaluation_created', oldValue: null, newValue: evaluation,
     });
-    return { evaluation, routedToPeriod: null };
+    // Les bonus / malus « prochain devoir » donnés jusqu'à cette date s'y rattachent. Ils
+    // compteront dès que la note de l'élève sera saisie (aucune moyenne ne change ici).
+    const attached = await this.repository.attachPendingAdjustmentsToEvaluation(evaluation);
+    if (attached.length > 0) {
+      await this.repository.appendAudit({
+        actorUserId: userId, classId: input.classId, subjectId: input.subjectId,
+        gradingPeriodId: input.gradingPeriodId, evaluationId: evaluation.id, claimId,
+        operation: 'adjustments_attached', oldValue: null, newValue: attached.map((item) => item.id),
+      });
+    }
+    return { evaluation, routedToPeriod: null, attachedAdjustments: attached.length };
   }
 
-  /** Évaluation programmée appartenant au professeur : seule cible des corrections et suppressions. */
-  private async ownedScheduledEvaluation(evaluationId: string, teacherId: string) {
+  /**
+   * Évaluation appartenant au professeur. Corrections : devoirs programmés seulement.
+   * Suppression : aussi une note spontanée sur 20 donnée par erreur.
+   */
+  private async ownedScheduledEvaluation(evaluationId: string, teacherId: string, options: { allowSpontaneous?: boolean } = {}) {
     const evaluation = await this.repository.findEvaluation(evaluationId);
     if (!evaluation) throw new AcademicGradingError('Évaluation introuvable', 404, 'EVALUATION_NOT_FOUND');
     if (evaluation.teacherId !== teacherId) {
       throw new AcademicGradingError('Cette évaluation ne fait pas partie de vos évaluations', 403, 'EVALUATION_SCOPE_FORBIDDEN');
     }
-    if (evaluation.type !== 'scheduled') {
+    if (evaluation.type !== 'scheduled' && !options.allowSpontaneous) {
       throw new AcademicGradingError('Une note spontanée ne se modifie pas depuis les évaluations', 409, 'EVALUATION_NOT_EDITABLE');
     }
     return evaluation;
@@ -722,7 +754,7 @@ export class AcademicGradingService {
 
   private async deleteEvaluationInTransaction(evaluationId: string, userId: string) {
     const teacherId = await this.teacherIdForUser(userId);
-    const evaluation = await this.ownedScheduledEvaluation(evaluationId, teacherId);
+    const evaluation = await this.ownedScheduledEvaluation(evaluationId, teacherId, { allowSpontaneous: true });
     await this.assertSubjectOpen(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId);
     const grades = await this.repository.listEvaluationGrades(evaluationId);
     // L'instantané (évaluation + notes) reste dans le journal, qui n'est jamais modifié.
@@ -830,13 +862,20 @@ export class AcademicGradingService {
       classId: input.classId,
       gradingPeriodId: input.gradingPeriodId,
       type: 'spontaneous',
-      coefficient: 1,
-      label: 'Participation spontanée',
+      coefficient: input.kind === 'grade' ? input.coefficient : 1,
+      label: 'Note spontanée',
       evaluationDate: input.evaluationDate,
     }, teacherId);
     if (!(await this.repository.studentBelongsToClass(input.studentId, input.classId))) {
       throw new AcademicGradingError('Cet élève n’est pas inscrit dans la classe du cours', 400, 'STUDENT_CLASS_MISMATCH');
     }
+    return input.kind === 'grade'
+      ? this.createSpontaneousScore(input, teacherId, userId)
+      : this.createSpontaneousBonus(input, teacherId, userId);
+  }
+
+  /** Note sur 20 : une évaluation d'un seul élève, qui compte avec son coefficient. */
+  private async createSpontaneousScore(input: SpontaneousScoreInput, teacherId: string, userId: string) {
     const evaluation = await this.repository.createSpontaneousEvaluation(input, teacherId);
     const claimId = await this.repository.activeCorrectionClaimId(input.classId, input.subjectId, input.gradingPeriodId);
     await this.repository.appendAudit({
@@ -846,7 +885,7 @@ export class AcademicGradingService {
     });
     const grade = await this.repository.upsertGrade(evaluation.id, {
       studentId: input.studentId,
-      score: Math.abs(input.adjustment),
+      score: input.score,
       maxScore: 20,
       comment: input.comment,
     });
@@ -854,49 +893,162 @@ export class AcademicGradingService {
       actorUserId: userId, classId: input.classId, subjectId: input.subjectId,
       gradingPeriodId: input.gradingPeriodId, evaluationId: evaluation.id, studentId: input.studentId, claimId,
       operation: 'grade_created', oldValue: null,
-      newValue: { score: Math.abs(input.adjustment), maxScore: 20, comment: input.comment },
+      newValue: { score: input.score, maxScore: 20, comment: input.comment },
     });
-    const averages = await this.recalculateStudentPeriod(input.studentId, input.gradingPeriodId);
-    if (claimId) await this.repository.appendAudit({
+    const averages = await this.recalculateAndAudit(input.studentId, input.gradingPeriodId, input.subjectId, {
+      userId, classId: input.classId, evaluationId: evaluation.id, claimId,
+    });
+    return { kind: 'grade' as const, evaluation, grade, averages };
+  }
+
+  /** Bonus / malus : rattaché au devoir choisi, ou au prochain devoir du professeur (en attente sinon). */
+  private async createSpontaneousBonus(input: SpontaneousBonusInput, teacherId: string, userId: string) {
+    const scope = { classId: input.classId, subjectId: input.subjectId, gradingPeriodId: input.gradingPeriodId };
+    const target = input.evaluationId
+      ? await this.adjustmentTarget(input.evaluationId, teacherId, scope)
+      : await this.repository.findNextScheduledEvaluation({ teacherId, ...scope, fromDate: input.evaluationDate });
+    const adjustment = await this.repository.createGradeAdjustment({
+      studentId: input.studentId,
+      classId: input.classId,
+      subjectId: input.subjectId,
+      gradingPeriodId: input.gradingPeriodId,
+      teacherId,
+      lessonSlotId: input.lessonSlotId,
+      givenOn: input.evaluationDate,
+      points: input.points,
+      reason: input.comment,
+      evaluationId: target?.id ?? null,
+    });
+    const claimId = await this.repository.activeCorrectionClaimId(input.classId, input.subjectId, input.gradingPeriodId);
+    await this.repository.appendAudit({
       actorUserId: userId, classId: input.classId, subjectId: input.subjectId,
-      gradingPeriodId: input.gradingPeriodId, evaluationId: evaluation.id, studentId: input.studentId,
-      claimId, operation: 'averages_recalculated', oldValue: null, newValue: averages,
+      gradingPeriodId: input.gradingPeriodId, evaluationId: target?.id ?? null, studentId: input.studentId, claimId,
+      operation: 'adjustment_created', oldValue: null, newValue: adjustment,
     });
-    return { evaluation, grade: { ...grade!, score: input.adjustment }, averages };
+    const averages = await this.recalculateAndAudit(input.studentId, input.gradingPeriodId, input.subjectId, {
+      userId, classId: input.classId, evaluationId: target?.id ?? null, claimId,
+    });
+    return { kind: 'bonus' as const, adjustment, target: target ? describeTarget(target) : null, averages };
+  }
+
+  /** Le devoir visé par un bonus / malus : un devoir programmé du même prof, classe, matière et période. */
+  private async adjustmentTarget(
+    evaluationId: string,
+    teacherId: string,
+    scope: { classId: string; subjectId: string; gradingPeriodId: string },
+  ) {
+    const evaluation = await this.repository.findEvaluation(evaluationId);
+    if (
+      !evaluation || evaluation.type !== 'scheduled' || evaluation.teacherId !== teacherId
+      || evaluation.classId !== scope.classId || evaluation.subjectId !== scope.subjectId
+      || evaluation.gradingPeriodId !== scope.gradingPeriodId
+    ) {
+      throw new AcademicGradingError(
+        'Choisissez un de vos devoirs de cette classe, de cette matière et de cette période.',
+        400,
+        'ADJUSTMENT_TARGET_MISMATCH'
+      );
+    }
+    return evaluation;
+  }
+
+  /** Bonus / malus modifiable par son auteur tant que la matière n'est pas validée. */
+  private async ownedOpenAdjustment(adjustmentId: string, teacherId: string): Promise<GradeAdjustmentItem> {
+    const adjustment = await this.repository.findGradeAdjustment(adjustmentId);
+    if (!adjustment) throw new AcademicGradingError('Bonus / malus introuvable', 404, 'ADJUSTMENT_NOT_FOUND');
+    if (adjustment.teacherId !== teacherId) {
+      throw new AcademicGradingError('Ce bonus / malus ne fait pas partie des vôtres', 403, 'ADJUSTMENT_SCOPE_FORBIDDEN');
+    }
+    if (adjustment.appliesTo === 'average') {
+      throw new AcademicGradingError(
+        'Cette ancienne note spontanée est déjà comptée dans une moyenne validée : elle ne se modifie plus.',
+        409,
+        'ADJUSTMENT_LEGACY_LOCKED'
+      );
+    }
+    await this.assertSubjectOpen(adjustment.classId, adjustment.subjectId, adjustment.gradingPeriodId);
+    return adjustment;
+  }
+
+  async updateGradeAdjustment(adjustmentId: string, input: UpdateGradeAdjustmentInput, userId: string) {
+    return this.repository.transaction((repository) =>
+      new AcademicGradingService(repository).updateGradeAdjustmentInTransaction(adjustmentId, input, userId));
+  }
+
+  private async updateGradeAdjustmentInTransaction(adjustmentId: string, input: UpdateGradeAdjustmentInput, userId: string) {
+    const teacherId = await this.teacherIdForUser(userId);
+    const current = await this.ownedOpenAdjustment(adjustmentId, teacherId);
+    const scope = { classId: current.classId, subjectId: current.subjectId, gradingPeriodId: current.gradingPeriodId };
+    const target = input.evaluationId
+      ? await this.adjustmentTarget(input.evaluationId, teacherId, scope)
+      : await this.repository.findNextScheduledEvaluation({ teacherId, ...scope, fromDate: current.givenOn });
+    const adjustment = await this.repository.attachGradeAdjustment(adjustmentId, target?.id ?? null);
+    const claimId = await this.repository.activeCorrectionClaimId(current.classId, current.subjectId, current.gradingPeriodId);
+    await this.repository.appendAudit({
+      actorUserId: userId, classId: current.classId, subjectId: current.subjectId,
+      gradingPeriodId: current.gradingPeriodId, evaluationId: target?.id ?? null, studentId: current.studentId, claimId,
+      operation: 'adjustment_attached', oldValue: current, newValue: adjustment,
+    });
+    const averages = await this.recalculateAndAudit(current.studentId, current.gradingPeriodId, current.subjectId, {
+      userId, classId: current.classId, evaluationId: target?.id ?? null, claimId,
+    });
+    return { adjustment, target: target ? describeTarget(target) : null, averages };
+  }
+
+  async cancelGradeAdjustment(adjustmentId: string, userId: string) {
+    return this.repository.transaction((repository) =>
+      new AcademicGradingService(repository).cancelGradeAdjustmentInTransaction(adjustmentId, userId));
+  }
+
+  private async cancelGradeAdjustmentInTransaction(adjustmentId: string, userId: string) {
+    const teacherId = await this.teacherIdForUser(userId);
+    const current = await this.ownedOpenAdjustment(adjustmentId, teacherId);
+    const claimId = await this.repository.activeCorrectionClaimId(current.classId, current.subjectId, current.gradingPeriodId);
+    // L'instantané reste dans le journal, qui n'est jamais modifié.
+    await this.repository.appendAudit({
+      actorUserId: userId, classId: current.classId, subjectId: current.subjectId,
+      gradingPeriodId: current.gradingPeriodId, evaluationId: current.evaluationId, studentId: current.studentId, claimId,
+      operation: 'adjustment_cancelled', oldValue: current, newValue: null,
+    });
+    await this.repository.deleteGradeAdjustment(adjustmentId);
+    const averages = await this.recalculateAndAudit(current.studentId, current.gradingPeriodId, current.subjectId, {
+      userId, classId: current.classId, evaluationId: current.evaluationId, claimId,
+    });
+    return { cancelled: true, averages };
+  }
+
+  /** Recalcul d'un élève ; pendant une correction de bulletin, le recalcul est consigné. */
+  private async recalculateAndAudit(
+    studentId: string,
+    gradingPeriodId: string,
+    subjectId: string,
+    context: { userId: string; classId: string; evaluationId: string | null; claimId: string | null },
+  ) {
+    const averages = await this.recalculateStudentPeriod(studentId, gradingPeriodId, subjectId);
+    if (context.claimId) await this.repository.appendAudit({
+      actorUserId: context.userId, classId: context.classId, subjectId,
+      gradingPeriodId, evaluationId: context.evaluationId, studentId,
+      claimId: context.claimId, operation: 'averages_recalculated', oldValue: null, newValue: averages,
+    });
+    return averages;
   }
 
   /**
    * Cascade de calcul à DEUX niveaux de coefficient :
-   * 1. Moyenne par matière = moyenne pondérée des notes par coefficient
-   *    d'ÉVALUATION (score/max_score × coef évaluation).
+   * 1. Moyenne par matière = moyenne pondérée des notes retenues par coefficient
+   *    d'ÉVALUATION (devoirs et notes spontanées sur 20 ; bonus / malus inclus dans la note du devoir).
    * 2. Moyenne générale = moyenne des moyennes de matières pondérée par le
    *    coefficient de MATIÈRE (défini au niveau, partagé par toutes les classes).
-   * Chaque upsert de note déclenche un recalcul complet de l'élève/période.
+   * Chaque écriture de note ou de bonus / malus déclenche un recalcul complet de l'élève/période.
    */
   private async recalculateStudentPeriod(studentId: string, gradingPeriodId: string, changedSubjectId?: string) {
-    const gradeRows = await this.repository.listStudentPeriodGrades(studentId, gradingPeriodId);
-    const groups = new Map<string, {
-      subjectCoefficient: number;
-      grades: Array<{ score: number; maxScore: number; coefficient: number }>;
-      adjustments: number[];
-    }>();
-    for (const row of gradeRows) {
-      const group = groups.get(row.subjectId) ?? { subjectCoefficient: row.subjectCoefficient, grades: [], adjustments: [] };
-      if (row.evaluationType === 'spontaneous') {
-        group.adjustments.push(row.adjustment);
-      } else {
-        group.grades.push({ score: row.score, maxScore: row.maxScore, coefficient: row.evaluationCoefficient });
-      }
-      groups.set(row.subjectId, group);
-    }
-
-    const subjects: Array<{ subjectId: string; average: number; coefficient: number }> = [];
-    for (const [subjectId, group] of groups) {
-      const baseAverage = calculateSubjectAverage(group.grades);
-      if (baseAverage === null) continue;
-      const average = Math.max(0, Math.min(20, baseAverage + group.adjustments.reduce((sum, adjustment) => sum + adjustment, 0)));
-      await this.repository.upsertAverage(studentId, gradingPeriodId, subjectId, average);
-      subjects.push({ subjectId, average, coefficient: group.subjectCoefficient });
+    const [gradeRows, adjustments] = await Promise.all([
+      this.repository.listStudentPeriodGrades(studentId, gradingPeriodId),
+      this.repository.listStudentPeriodAdjustments(studentId, gradingPeriodId),
+    ]);
+    const subjects = calculateStudentSubjectAverages(gradeRows, adjustments);
+    for (const subject of subjects) {
+      await this.repository.upsertAverage(studentId, gradingPeriodId, subject.subjectId, subject.average);
     }
     if (changedSubjectId && !subjects.some((subject) => subject.subjectId === changedSubjectId)) {
       await this.repository.deleteAverage(studentId, gradingPeriodId, changedSubjectId);
@@ -987,6 +1139,21 @@ export class AcademicGradingService {
         'GRADES_INCOMPLETE'
       );
     }
+    const pendingStudents = await this.repository.listPendingAdjustmentStudents(
+      input.classId, input.subjectId, input.gradingPeriodId
+    );
+    if (pendingStudents.length > 0) {
+      throw new AcademicGradingError(
+        `Bonus / malus en attente d’un devoir pour : ${pendingStudents.join(', ')}. Rattachez-les à un devoir ou annulez-les avant le calcul ou la validation.`,
+        409,
+        'ADJUSTMENTS_PENDING'
+      );
+    }
+    // « Calculer » et « Valider » recalculent réellement chaque élève de la matière : les moyennes
+    // enregistrées suivent toujours les notes et les bonus / malus actuels.
+    for (const studentId of await this.repository.listSubjectPeriodStudentIds(input.classId, input.subjectId, input.gradingPeriodId)) {
+      await this.recalculateStudentPeriod(studentId, input.gradingPeriodId, input.subjectId);
+    }
     const claimId = await this.repository.activeCorrectionClaimId(input.classId, input.subjectId, input.gradingPeriodId);
     const result = await this.repository.upsertCompletion(input);
     await this.repository.appendAudit({
@@ -1030,6 +1197,13 @@ export class AcademicGradingService {
     };
   }
 }
+
+/** Résumé du devoir visé par un bonus / malus, renvoyé à l'interface. */
+const describeTarget = (evaluation: { id: string; label: string; evaluationDate: string | null }) => ({
+  id: evaluation.id,
+  label: evaluation.label,
+  evaluationDate: evaluation.evaluationDate,
+});
 
 export const buildAcademicGradingService = (
   db: ConstructorParameters<typeof AcademicGradingRepository>[0]

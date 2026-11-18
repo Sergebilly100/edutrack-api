@@ -1022,6 +1022,40 @@ export const evaluationGrades = tenant.table(
   })
 );
 
+/**
+ * Bonus / malus donné en cours (migration 0110). Il s'applique à la note d'un devoir
+ * (`evaluation_id`) ; sans devoir, il attend le prochain devoir du professeur.
+ * `applies_to = 'average'` : note spontanée V1 conservée avec l'ancien calcul (points sur la moyenne).
+ */
+export const gradeAdjustments = tenant.table(
+  'grade_adjustments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    studentId: uuid('student_id').notNull().references(() => students.id, { onDelete: 'cascade' }),
+    classId: uuid('class_id').notNull().references(() => classes.id),
+    subjectId: uuid('subject_id').notNull().references(() => subjects.id),
+    gradingPeriodId: uuid('grading_period_id').notNull().references(() => gradingPeriods.id),
+    teacherId: uuid('teacher_id').notNull().references(() => teachers.id),
+    lessonSlotId: uuid('lesson_slot_id').references(() => schedules.id),
+    givenOn: date('given_on', { mode: 'string' }).notNull(),
+    points: numeric('points', { precision: 8, scale: 3 }).notNull(),
+    reason: text('reason').notNull(),
+    appliesTo: varchar('applies_to', { length: 16 }).notNull().default('evaluation'),
+    evaluationId: uuid('evaluation_id').references(() => evaluations.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => ({
+    gradeAdjustmentsScopeIdx: index('idx_grade_adjustments_scope').on(table.gradingPeriodId, table.classId, table.subjectId),
+    gradeAdjustmentsEvaluationIdx: index('idx_grade_adjustments_evaluation').on(table.evaluationId),
+    gradeAdjustmentsStudentPeriodIdx: index('idx_grade_adjustments_student_period').on(table.studentId, table.gradingPeriodId),
+    gradeAdjustmentsPointsRange: check('grade_adjustments_points_range', sql`${table.points} <> 0 AND ${table.points} BETWEEN -20 AND 20`),
+    gradeAdjustmentsAppliesTo: check('grade_adjustments_applies_to', sql`${table.appliesTo} IN ('evaluation', 'average')`),
+    gradeAdjustmentsAverageWithoutEvaluation: check('grade_adjustments_average_without_evaluation', sql`${table.appliesTo} = 'evaluation' OR ${table.evaluationId} IS NULL`),
+    gradeAdjustmentsReasonPresent: check('grade_adjustments_reason_present', sql`btrim(${table.reason}) <> ''`),
+  })
+);
+
 export const reportCardClaims = tenant.table('report_card_claims', {
   id: uuid('id').defaultRandom().primaryKey(),
   classId: uuid('class_id').notNull().references(() => classes.id),

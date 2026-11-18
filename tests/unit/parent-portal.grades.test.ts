@@ -33,6 +33,7 @@ const createRepository = (overrides: Record<string, unknown> = {}) => ({
   listAvailableSubjectGrades: vi.fn().mockResolvedValue(subjectRows),
   getStudentConductGrade: vi.fn().mockResolvedValue(14.5),
   hasApprovedGradeRevision: vi.fn().mockResolvedValue(false),
+  listStudentGradeAdjustments: vi.fn().mockResolvedValue([]),
   ...overrides,
 });
 
@@ -77,6 +78,7 @@ describe('ParentPortalService.getStudentGrades', () => {
         score: 8.5,
         maxScore: 10,
       }],
+      adjustments: [],
     }]);
     expect(JSON.stringify(result)).not.toMatch(/comment|rank|student-two/i);
   });
@@ -87,20 +89,20 @@ describe('ParentPortalService.getStudentGrades', () => {
         { ...subjectRows[0], spontaneousReason: 'Appréciation privée du professeur' },
         {
           ...subjectRows[0],
-          evaluationId: 'spontaneous-malus',
-          evaluationLabel: 'Note spontanée -1',
+          evaluationId: 'spontaneous-grade',
+          evaluationLabel: 'Note spontanée',
           evaluationType: 'spontaneous' as const,
           coefficient: 1,
-          score: -1,
+          score: 15,
           maxScore: 20,
-          spontaneousReason: 'Bavardages répétés',
+          spontaneousReason: 'Très bonne participation',
         },
         {
           ...subjectRows[0],
           evaluationId: 'spontaneous-no-reason',
-          evaluationLabel: 'Note spontanée +1',
+          evaluationLabel: 'Note spontanée',
           evaluationType: 'spontaneous' as const,
-          score: 1,
+          score: 12,
           maxScore: 20,
           spontaneousReason: null,
         },
@@ -113,11 +115,38 @@ describe('ParentPortalService.getStudentGrades', () => {
       { parentId: 'parent-one', allowedStudentIds: ['student-one'] },
     );
 
-    const [scheduled, malus, bonus] = result.subjects[0]!.evaluations;
+    const [scheduled, grade, withoutReason] = result.subjects[0]!.evaluations;
     expect(scheduled).not.toHaveProperty('reason');
-    expect(malus).toMatchObject({ type: 'spontaneous', score: -1, reason: 'Bavardages répétés' });
-    expect(bonus).not.toHaveProperty('reason');
+    expect(grade).toMatchObject({ type: 'spontaneous', score: 15, coefficient: 1, reason: 'Très bonne participation' });
+    expect(withoutReason).not.toHaveProperty('reason');
     expect(JSON.stringify(result)).not.toContain('Appréciation privée du professeur');
+  });
+
+  it('range les bonus / malus sous leur matière et calcule la note retenue du devoir', async () => {
+    const repository = createRepository({
+      listStudentGradeAdjustments: vi.fn().mockResolvedValue([
+        { id: 'bonus-applied', subjectId: 'subject-math', date: '2026-10-10', points: 2, reason: 'Participation', appliesTo: 'evaluation', evaluationId: 'evaluation-one' },
+        { id: 'bonus-pending', subjectId: 'subject-math', date: '2026-10-20', points: -1, reason: 'Travail non fait', appliesTo: 'evaluation', evaluationId: null },
+        { id: 'bonus-legacy', subjectId: 'subject-math', date: '2026-09-20', points: 1, reason: 'Ancienne note', appliesTo: 'average', evaluationId: null },
+        { id: 'bonus-hidden', subjectId: 'subject-math', date: '2026-10-21', points: 3, reason: 'Devoir non publié', appliesTo: 'evaluation', evaluationId: 'evaluation-hidden' },
+        { id: 'bonus-other-subject', subjectId: 'subject-absent', date: '2026-10-21', points: 3, reason: 'Autre matière', appliesTo: 'evaluation', evaluationId: null },
+      ]),
+    });
+    const service = new ParentPortalService(repository as never);
+
+    const result = await service.getStudentGrades(
+      { studentId: 'student-one' },
+      { parentId: 'parent-one', allowedStudentIds: ['student-one'] },
+    );
+
+    const subject = result.subjects[0]!;
+    // 8,5/10 + 2 points : la note retenue reste dans le barème du devoir.
+    expect(subject.evaluations[0]).toMatchObject({ score: 8.5, retainedScore: 10 });
+    expect(subject.adjustments.map((item) => [item.id, item.status])).toEqual([
+      ['bonus-applied', 'applied'],
+      ['bonus-pending', 'pending'],
+      ['bonus-legacy', 'average'],
+    ]);
   });
 
   it('choisit la période la plus récente lorsque aucune période ne couvre la date actuelle', async () => {
@@ -161,6 +190,7 @@ describe('ParentPortalService.getStudentGrades', () => {
         score: 8.5,
         maxScore: 10,
       }],
+      adjustments: [],
     }]);
   });
 

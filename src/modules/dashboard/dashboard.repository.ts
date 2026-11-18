@@ -110,14 +110,21 @@ export function buildDashboardRepository(db: TenantDb) {
             eg.student_id,
             e.subject_id,
             s.coefficient::numeric AS subject_coefficient,
+            e.grading_period_id,
             e.type::text AS evaluation_type,
-            e.label,
             e.coefficient::numeric AS evaluation_coefficient,
-            (eg.score::numeric / NULLIF(eg.max_score::numeric, 0)) * 20 AS normalized_score,
-            eg.score::numeric AS raw_score
+            -- Note retenue : note saisie + bonus / malus rattachés au devoir, bornée au barème
+            -- (même règle que le calcul des moyennes, shared/utils/grade-adjustment.ts).
+            (LEAST(eg.max_score::numeric, GREATEST(0::numeric, eg.score::numeric + COALESCE(bonus.points, 0)))
+              / NULLIF(eg.max_score::numeric, 0)) * 20 AS normalized_score
           FROM evaluation_grades eg
           INNER JOIN evaluations e ON e.id = eg.evaluation_id
           INNER JOIN selected_period sp ON sp.id = e.grading_period_id
+          LEFT JOIN LATERAL (
+            SELECT SUM(ga.points)::numeric AS points
+            FROM grade_adjustments ga
+            WHERE ga.evaluation_id = e.id AND ga.student_id = eg.student_id AND ga.applies_to = 'evaluation'
+          ) bonus ON true
           INNER JOIN subjects s ON s.id = e.subject_id
           INNER JOIN classes c ON c.id = e.class_id
           INNER JOIN levels l ON l.id = c.level_id
@@ -131,20 +138,19 @@ export function buildDashboardRepository(db: TenantDb) {
             student_id,
             subject_id,
             subject_coefficient,
+            -- Toute note compte avec son coefficient (devoirs et notes spontanées sur 20) ; seules les
+            -- notes spontanées V1 conservées (applies_to = 'average') s'ajoutent encore à la moyenne.
             LEAST(20::numeric, GREATEST(0::numeric,
-              SUM(normalized_score * evaluation_coefficient) FILTER (WHERE evaluation_type = 'scheduled')
-                / NULLIF(SUM(evaluation_coefficient) FILTER (WHERE evaluation_type = 'scheduled'), 0)
-              + COALESCE(SUM(
-                  CASE
-                    WHEN evaluation_type = 'spontaneous' AND label LIKE 'Note spontanée -%' THEN -raw_score
-                    WHEN evaluation_type = 'spontaneous' THEN raw_score
-                    ELSE 0
-                  END
+              SUM(normalized_score * evaluation_coefficient) / NULLIF(SUM(evaluation_coefficient), 0)
+              + COALESCE((
+                  SELECT SUM(ga.points)
+                  FROM grade_adjustments ga
+                  WHERE ga.student_id = grade_rows.student_id AND ga.subject_id = grade_rows.subject_id
+                    AND ga.grading_period_id = grade_rows.grading_period_id AND ga.applies_to = 'average'
                 ), 0)
             )) AS subject_average
           FROM grade_rows
-          GROUP BY level_id, student_id, subject_id, subject_coefficient
-          HAVING COUNT(*) FILTER (WHERE evaluation_type = 'scheduled') > 0
+          GROUP BY level_id, student_id, subject_id, subject_coefficient, grading_period_id
         ), student_averages AS (
           SELECT
             level_id,

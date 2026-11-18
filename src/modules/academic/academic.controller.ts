@@ -23,6 +23,7 @@ import {
   evaluationsScopeQuerySchema,
   entryPeriodQuerySchema,
   spontaneousGradeBodySchema,
+  updateGradeAdjustmentBodySchema,
 } from './academic-grading.types.js';
 import { AcademicModuleError, buildAcademicService } from './academic.service.js';
 import { EvaluationReviewError, buildEvaluationReviewService } from './evaluation-review.service.js';
@@ -575,6 +576,32 @@ export default async function academicController(app: FastifyInstance): Promise<
         )
       );
       return reply.code(201).send(result);
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
+
+  // Bonus / malus d'une note spontanée : rattachement à un devoir (ou au prochain) et annulation.
+  app.patch('/api/v1/grade-adjustments/:id', { preHandler: requireTeacher }, async (request, reply) => {
+    try {
+      const { id } = academicIdParamsSchema.parse(request.params ?? {});
+      const body = updateGradeAdjustmentBodySchema.parse(request.body ?? {});
+      const result = await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
+        tenantDb.transaction((tx) => buildAcademicGradingService(tx).updateGradeAdjustment(id, body, request.user!.userId))
+      );
+      return reply.send(result);
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
+
+  app.delete('/api/v1/grade-adjustments/:id', { preHandler: requireTeacher }, async (request, reply) => {
+    try {
+      const { id } = academicIdParamsSchema.parse(request.params ?? {});
+      const result = await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
+        tenantDb.transaction((tx) => buildAcademicGradingService(tx).cancelGradeAdjustment(id, request.user!.userId))
+      );
+      return reply.send(result);
     } catch (error) {
       return handleError(request, reply, error);
     }

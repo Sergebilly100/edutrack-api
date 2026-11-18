@@ -97,11 +97,16 @@ export type TeacherConductScopeItem = {
   isLocked: boolean;
 };
 
+/**
+ * Note spontanée de l'élève : `grade` = note sur `maxScore` ; `bonus` = points ajoutés (positif)
+ * ou retirés (négatif), sans barème. `label` = matière.
+ */
 export type SpontaneousEvaluationItem = {
   id: string;
+  kind: 'grade' | 'bonus';
   label: string;
   score: number;
-  maxScore: number;
+  maxScore: number | null;
   comment: string | null;
   createdAt: string;
 };

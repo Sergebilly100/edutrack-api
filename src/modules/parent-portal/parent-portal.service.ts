@@ -8,7 +8,8 @@ import {
   type TeacherCourseStatus,
 } from '../../shared/attendance/student-presence.js';
 
-import { ParentPortalRepository, type ChildSubscriptionRow } from './parent-portal.repository.js';
+import { retainedScore } from '../../shared/utils/grade-adjustment.js';
+import { ParentPortalRepository, type ChildSubscriptionRow, type ParentGradeAdjustmentRow } from './parent-portal.repository.js';
 import type { TenantDb } from './parent-portal.repository.js';
 import type {
   ParentGradeEvaluation,
@@ -17,6 +18,39 @@ import type {
   ParentStudentSummary,
   ParentSubscriptionStatus,
 } from './parent-portal.types.js';
+
+/**
+ * Bonus / malus d'un élève rangés sous leur matière. Un bonus rattaché à un devoir n'apparaît que si
+ * ce devoir est visible du parent, et la note retenue du devoir est alors indiquée.
+ */
+export const attachGradeAdjustments = (
+  subjects: ParentGradeSubject[],
+  rows: ParentGradeAdjustmentRow[],
+): void => {
+  const subjectsById = new Map(subjects.map((subject) => [subject.id, subject]));
+  for (const row of rows) {
+    const subject = subjectsById.get(row.subjectId);
+    if (!subject) continue;
+    const status = row.appliesTo === 'average' ? 'average' : row.evaluationId ? 'applied' : 'pending';
+    if (status === 'applied' && !subject.evaluations.some((evaluation) => evaluation.id === row.evaluationId)) continue;
+    subject.adjustments.push({
+      id: row.id,
+      date: row.date,
+      points: row.points,
+      reason: row.reason,
+      status,
+      evaluationId: row.evaluationId,
+    });
+  }
+  for (const subject of subjects) {
+    for (const evaluation of subject.evaluations) {
+      const points = subject.adjustments
+        .filter((adjustment) => adjustment.status === 'applied' && adjustment.evaluationId === evaluation.id)
+        .map((adjustment) => adjustment.points);
+      if (points.length > 0) evaluation.retainedScore = retainedScore(evaluation.score, evaluation.maxScore, points);
+    }
+  }
+};
 
 type ServiceContext = {
   parentId: string;
@@ -302,7 +336,7 @@ export class ParentPortalService {
       };
     }
 
-    const [subjectRows, conductGrade, resultsInRevision] = await Promise.all([
+    const [subjectRows, conductGrade, resultsInRevision, adjustmentRows] = await Promise.all([
       this.repository.listAvailableSubjectGrades({
         studentId: input.studentId,
         classId: gradeContext.classId,
@@ -319,6 +353,11 @@ export class ParentPortalService {
         classId: gradeContext.classId,
         gradingPeriodId: selectedPeriod.id,
       }),
+      this.repository.listStudentGradeAdjustments({
+        studentId: input.studentId,
+        classId: gradeContext.classId,
+        gradingPeriodId: selectedPeriod.id,
+      }),
     ]);
 
     const subjectsById = new Map<string, ParentGradeSubject>();
@@ -330,6 +369,7 @@ export class ParentPortalService {
           name: row.name,
           average: row.average,
           evaluations: [],
+          adjustments: [],
         };
         subjectsById.set(row.id, subject);
       }
@@ -357,6 +397,8 @@ export class ParentPortalService {
         subject.evaluations.push(evaluation);
       }
     }
+
+    attachGradeAdjustments([...subjectsById.values()], adjustmentRows);
 
     return {
       schoolYear: { id: gradeContext.schoolYearId, label: gradeContext.schoolYearLabel },

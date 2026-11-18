@@ -111,5 +111,6 @@
   "0106_admin_access_log_tenant_set_null.sql": "20607683cd3a6c784470d8edde3a15216209c83220d5b5a5cceb5c1c1896d78b",
   "0107_drop_redundant_attendance_index.sql": "02500c538a151234e35e22bfad1689e2eedc38b9583a0e1abd79d39f2a3d8203",
   "0108_evaluation_max_score.sql": "03209d9336cb9ed537fd17773028be5335dd09a4ffad321e68b4ab60e669ed5e",
-  "0109_academic_audit_evaluation_reference.sql": "b21f985f8c92d22eafdcefd2e8df8a3b824d219ae8fd1484e0fa603c4acb2451"
+  "0109_academic_audit_evaluation_reference.sql": "b21f985f8c92d22eafdcefd2e8df8a3b824d219ae8fd1484e0fa603c4acb2451",
+  "0110_grade_adjustments.sql": "707f29d53afad064856154b98b32d325ea6b484b662a7185a70c948d113bffbc"
 }
