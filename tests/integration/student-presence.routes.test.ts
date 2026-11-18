@@ -24,6 +24,7 @@ const PARENT_PHONE = '2250709993333';
 const PARENT_PASSWORD = '4242';
 
 let classId = '';
+let yearId = '';
 let studentIds: string[] = [];
 
 const insertTeacherStatus = async (status: 'present' | 'absent' | 'excused', date = DAY) => {
@@ -81,7 +82,7 @@ describe('présence élève : cours non assuré ≠ absence', () => {
       WHERE id = (SELECT time_slot_id FROM schedules WHERE id = $1)`, [scheduleId]);
     await queryTenant('UPDATE schedules SET day_of_week = 4, start_date = NULL, end_date = NULL WHERE id = $1', [scheduleId]);
 
-    const yearId = (await queryTenant<IdRow>(`SELECT id::text AS id FROM school_years WHERE status = 'active' LIMIT 1`))[0]?.id
+    yearId = (await queryTenant<IdRow>(`SELECT id::text AS id FROM school_years WHERE status = 'active' LIMIT 1`))[0]?.id
       ?? (await queryTenant<IdRow>(`INSERT INTO school_years (label, start_date, end_date, status)
         VALUES ('Présence', '2025-09-01', '2027-08-31', 'active') RETURNING id::text AS id`))[0]!.id;
     await queryTenant('UPDATE classes SET school_year_id = $1 WHERE id = $2', [yearId, classId]);
@@ -176,6 +177,42 @@ describe('présence élève : cours non assuré ≠ absence', () => {
         attendance_rate_month: 33.3,
         absence_rate_month: 66.7,
       });
+    });
+
+    it('la liste des absences montre les absences non justifiées ET justifiées, avec le motif', async () => {
+      await insertRollcall(['absent']);
+      await insertRollcall(['excused'], '2026-01-08');
+      await queryTenant(`UPDATE attendances_student SET excuse_reason = 'Certificat médical'
+        WHERE student_id = $1 AND status = 'excused'`, [studentIds[0]]);
+
+      const response = await request()
+        .get(`/api/v1/parent/students/${studentIds[0]}/absences?month=2026-01`)
+        .set('authorization', `Bearer ${await parentToken()}`);
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      expect(response.body.data).toEqual([
+        expect.objectContaining({ date: '2026-01-08', status: 'excused', excuse_reason: 'Certificat médical' }),
+        expect.objectContaining({ date: DAY, status: 'absent', excuse_reason: null }),
+      ]);
+    });
+
+    it('total de l’année : depuis la rentrée scolaire de l’élève, pas depuis le 1er janvier', async () => {
+      // Rentrée maîtrisée par le test : 1er septembre de l'année scolaire en cours.
+      const yearStart = (await queryTenant<{ d: string }>(`SELECT make_date(
+        EXTRACT(YEAR FROM CURRENT_DATE)::int - CASE WHEN EXTRACT(MONTH FROM CURRENT_DATE) < 9 THEN 1 ELSE 0 END, 9, 1)::text AS d`))[0]!.d;
+      await queryTenant('UPDATE school_years SET start_date = $1::date WHERE id = $2', [yearStart, yearId]);
+      const { scheduleId } = getSeedContext();
+      // Veille de la rentrée (année précédente) : non comptée. Rentrée et lendemain : comptés,
+      // même s'ils tombent avant le 1er janvier civil.
+      for (const offset of [-1, 0, 1]) {
+        await queryTenant(`INSERT INTO attendances_student (student_id, schedule_id, date, status)
+          VALUES ($1, $2, $3::date + $4::int, 'absent')`, [studentIds[0], scheduleId, yearStart, offset]);
+      }
+
+      const response = await request()
+        .get(`/api/v1/parent/students/${studentIds[0]}/stats`)
+        .set('authorization', `Bearer ${await parentToken()}`);
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      expect(response.body.total_absences_year).toBe(2);
     });
 
     it('sans aucun appel ce mois : taux null, pas 0 % ni 100 %', async () => {

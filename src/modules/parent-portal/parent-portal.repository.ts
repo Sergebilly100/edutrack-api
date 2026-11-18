@@ -99,6 +99,9 @@ type AbsenceRow = {
   subject: string;
   teacher_name: string;
   room_name: string;
+  /** `absent` = non justifiée, `excused` = justifiée auprès de l'école. */
+  status: 'absent' | 'excused';
+  excuse_reason: string | null;
 };
 
 type ParentNotificationRow = {
@@ -573,7 +576,9 @@ export class ParentPortalRepository {
         ts.label AS time_label,
         s.subject,
         u.name AS teacher_name,
-        r.name AS room_name
+        r.name AS room_name,
+        a.status::text AS status,
+        a.excuse_reason
       FROM attendances_student a
       INNER JOIN schedules s ON s.id = a.schedule_id
       INNER JOIN teachers t ON t.id = s.teacher_id
@@ -581,7 +586,8 @@ export class ParentPortalRepository {
       INNER JOIN rooms r ON r.id = s.room_id
       INNER JOIN time_slots ts ON ts.id = s.time_slot_id
       WHERE a.student_id = ${input.studentId}::uuid
-        AND a.status = 'absent'
+        -- Absences non justifiées ET justifiées : le parent voit toutes les absences de son enfant.
+        AND a.status IN ('absent', 'excused')
         AND a.date BETWEEN ${input.monthStart}::date AND ${input.monthEnd}::date
         AND NOT EXISTS (
           SELECT 1 FROM schedule_exceptions se
@@ -671,6 +677,24 @@ export class ParentPortalRepository {
     `);
 
     return result.rows[0]?.count ?? 0;
+  }
+
+  /**
+   * Début de l'année scolaire de l'élève (inscription confirmée) : l'année
+   * active en priorité, sinon la plus récente déjà commencée. null si aucune.
+   */
+  async getStudentSchoolYearStart(studentId: string): Promise<string | null> {
+    const result = await this.db.execute<{ start_date: string }>(sql`
+      SELECT sy.start_date::text AS start_date
+      FROM enrollments e
+      INNER JOIN school_years sy ON sy.id = e.school_year_id
+      WHERE e.student_id = ${studentId}::uuid
+        AND e.status = 'confirmed'
+        AND sy.start_date <= ${todayInBusinessTimezone()}::date
+      ORDER BY (sy.status = 'active') DESC, sy.start_date DESC
+      LIMIT 1
+    `);
+    return result.rows[0]?.start_date ?? null;
   }
 
   /** Appels enregistrés pour l'élève sur le mois, par statut (présent, absent, absence justifiée). */

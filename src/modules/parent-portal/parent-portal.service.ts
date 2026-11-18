@@ -386,8 +386,9 @@ export class ParentPortalService {
 
     const month = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
     const { monthStart, monthEnd } = monthBounds(month);
-    const yearStart = `${now.getUTCFullYear()}-01-01`;
     const today = toIsoDate(now);
+    // L'année se compte depuis la rentrée de l'élève, pas depuis le 1er janvier.
+    const schoolYearStart = await this.repository.getStudentSchoolYearStart(input.studentId);
 
     const [weekAbsences, monthAbsences, yearAbsences, monthBreakdown] = await Promise.all([
       this.repository.countAbsencesForStudentInRange({
@@ -400,11 +401,13 @@ export class ParentPortalService {
         from: monthStart,
         to: monthEnd,
       }),
-      this.repository.countAbsencesForStudentInRange({
-        studentId: input.studentId,
-        from: yearStart,
-        to: today,
-      }),
+      schoolYearStart
+        ? this.repository.countAbsencesForStudentInRange({
+          studentId: input.studentId,
+          from: schoolYearStart,
+          to: today,
+        })
+        : Promise.resolve(0),
       this.repository.countAttendanceBreakdownForStudentMonth({
         studentId: input.studentId,
         monthStart,

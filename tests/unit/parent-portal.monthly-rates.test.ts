@@ -7,11 +7,15 @@ const context = { parentId: 'parent-id', allowedStudentIds: ['student-id'] };
 describe('taux du mois côté parent', () => {
   afterEach(() => vi.useRealTimers());
 
-  const statsFor = async (breakdown: { present: number; absent: number; excused: number }) => {
+  const statsFor = async (
+    breakdown: { present: number; absent: number; excused: number },
+    schoolYearStart: string | null = '2026-09-01'
+  ) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-05T12:00:00.000Z'));
     const repository = {
       parentCanAccessStudent: vi.fn().mockResolvedValue(true),
+      getStudentSchoolYearStart: vi.fn().mockResolvedValue(schoolYearStart),
       countAbsencesForStudentInRange: vi.fn().mockResolvedValue(breakdown.absent),
       countAttendanceBreakdownForStudentMonth: vi.fn().mockResolvedValue(breakdown),
     };
@@ -36,6 +40,20 @@ describe('taux du mois côté parent', () => {
       attendance_rate_month: 50,
       absence_rate_month: 50,
     });
+  });
+
+  it('total de l’année : de la rentrée de l’élève à aujourd’hui, pas du 1er janvier', async () => {
+    const { stats, repository } = await statsFor({ present: 0, absent: 2, excused: 0 });
+    expect(repository.countAbsencesForStudentInRange).toHaveBeenCalledWith({
+      studentId: 'student-id', from: '2026-09-01', to: '2026-10-05',
+    });
+    expect(stats.total_absences_year).toBe(2);
+  });
+
+  it('sans année scolaire connue : total de l’année à 0, sans requête sur une période inventée', async () => {
+    const { stats, repository } = await statsFor({ present: 0, absent: 2, excused: 0 }, null);
+    expect(repository.countAbsencesForStudentInRange).toHaveBeenCalledTimes(2);
+    expect(stats.total_absences_year).toBe(0);
   });
 
   it('sans appel ce mois : aucun taux inventé (ni 0 % ni 100 %)', async () => {
