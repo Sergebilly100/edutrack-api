@@ -32,11 +32,25 @@ export type TeacherAttendanceStats = {
 };
 
 export type StudentAttendanceStats = {
-  rate: number;
+  /** Présents / élèves appelés (appels faits) ; null tant qu'aucun appel n'est fait. */
+  rate: number | null;
   present: number;
   absent: number;
+  /** Absences justifiées par la vie scolaire (jamais comptées présentes). */
+  excused: number;
+  /** Élèves pas encore appelés sur les cours assurés ou à venir. */
   notMarked: number;
+  /** Élèves attendus sur les cours assurés ou à venir (hors cours non assurés). */
   total: number;
+  courses: {
+    total: number;
+    /** Cours où l'appel a été fait. */
+    rollcallDone: number;
+    /** Cours non assurés (professeur absent) : exclus du taux. */
+    notHeld: number;
+    /** Cours à venir, en cours ou terminés sans appel. */
+    pending: number;
+  };
 };
 
 export type SalaryStats = {

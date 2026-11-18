@@ -87,6 +87,12 @@ type StudentAttendanceRow = {
   status: 'present' | 'absent' | 'excused';
 };
 
+type TeacherCourseStatusRow = {
+  schedule_id: string;
+  date: string;
+  status: 'present' | 'absent' | 'late' | 'excused';
+};
+
 type AbsenceRow = {
   date: string;
   time_label: string;
@@ -536,6 +542,26 @@ export class ParentPortalRepository {
     return result.rows;
   }
 
+  /** Pointages professeurs des cours d'une classe : sert à distinguer « cours non assuré » d'« appel non fait ». */
+  async listTeacherStatusesForClassInRange(input: {
+    classId: string;
+    from: string;
+    to: string;
+  }): Promise<TeacherCourseStatusRow[]> {
+    const result = await this.db.execute<TeacherCourseStatusRow>(sql`
+      SELECT
+        at.schedule_id::text AS schedule_id,
+        at.date::text AS date,
+        at.status::text AS status
+      FROM attendances_teacher at
+      INNER JOIN schedules s ON s.id = at.schedule_id
+      WHERE s.class_id = ${input.classId}::uuid
+        AND at.date BETWEEN ${input.from}::date AND ${input.to}::date
+    `);
+
+    return result.rows;
+  }
+
   async listAbsencesByStudentAndMonth(input: {
     studentId: string;
     monthStart: string;
@@ -630,36 +656,47 @@ export class ParentPortalRepository {
     from: string;
     to: string;
   }): Promise<number> {
+    // Même périmètre que la liste des absences (listAbsencesByStudentAndMonth) :
+    // un cours annulé ou déplacé ce jour-là (schedule_exceptions) n'est pas une absence.
     const result = await this.db.execute<{ count: number }>(sql`
       SELECT COUNT(*)::int AS count
-      FROM attendances_student
-      WHERE student_id = ${input.studentId}::uuid
-        AND status = 'absent'
-        AND date BETWEEN ${input.from}::date AND ${input.to}::date
+      FROM attendances_student a
+      WHERE a.student_id = ${input.studentId}::uuid
+        AND a.status = 'absent'
+        AND a.date BETWEEN ${input.from}::date AND ${input.to}::date
+        AND NOT EXISTS (
+          SELECT 1 FROM schedule_exceptions se
+          WHERE se.schedule_id = a.schedule_id AND se.exception_date = a.date
+        )
     `);
 
     return result.rows[0]?.count ?? 0;
   }
 
+  /** Appels enregistrés pour l'élève sur le mois, par statut (présent, absent, absence justifiée). */
   async countAttendanceBreakdownForStudentMonth(input: {
     studentId: string;
     monthStart: string;
     monthEnd: string;
-  }): Promise<{ present: number; absent: number; total: number }> {
-    const result = await this.db.execute<{ present_count: number; absent_count: number; total_count: number }>(sql`
+  }): Promise<{ present: number; absent: number; excused: number }> {
+    const result = await this.db.execute<{ present_count: number; absent_count: number; excused_count: number }>(sql`
       SELECT
-        COUNT(*) FILTER (WHERE status IN ('present', 'excused'))::int AS present_count,
-        COUNT(*) FILTER (WHERE status = 'absent')::int AS absent_count,
-        COUNT(*) FILTER (WHERE status IN ('present', 'excused', 'late', 'absent'))::int AS total_count
-      FROM attendances_student
-      WHERE student_id = ${input.studentId}::uuid
-        AND date BETWEEN ${input.monthStart}::date AND ${input.monthEnd}::date
+        COUNT(*) FILTER (WHERE a.status = 'present')::int AS present_count,
+        COUNT(*) FILTER (WHERE a.status = 'absent')::int AS absent_count,
+        COUNT(*) FILTER (WHERE a.status = 'excused')::int AS excused_count
+      FROM attendances_student a
+      WHERE a.student_id = ${input.studentId}::uuid
+        AND a.date BETWEEN ${input.monthStart}::date AND ${input.monthEnd}::date
+        AND NOT EXISTS (
+          SELECT 1 FROM schedule_exceptions se
+          WHERE se.schedule_id = a.schedule_id AND se.exception_date = a.date
+        )
     `);
 
     return {
       present: result.rows[0]?.present_count ?? 0,
       absent: result.rows[0]?.absent_count ?? 0,
-      total: result.rows[0]?.total_count ?? 0,
+      excused: result.rows[0]?.excused_count ?? 0,
     };
   }
 

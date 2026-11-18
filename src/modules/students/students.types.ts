@@ -319,7 +319,9 @@ export type StudentAbsenceStatRecord = {
   parentPhone2: string | null;
   absenceCount: number;
   excusedCount: number;
+  /** Séances où l'appel de l'élève a été fait (nom historique conservé pour compatibilité). */
   totalScheduled: number;
+  /** (absences + absences justifiées) / séances avec appel. */
   absenceRate: number;
   smsSummary: 'all_sent' | 'partial' | 'none';
 };

@@ -2,6 +2,11 @@ import argon2 from 'argon2';
 import { resolveScheduleSubjectDisplay } from '../../shared/utils/schedule-subject-display.js';
 import { resolveParentAlertsSubscriptionStatus } from '../../shared/utils/parent-alerts.js';
 import { todayInBusinessTimezone } from '../../shared/utils/business-time.js';
+import {
+  computeStudentPresenceRates,
+  resolveStudentCourseStatus,
+  type TeacherCourseStatus,
+} from '../../shared/attendance/student-presence.js';
 
 import { ParentPortalRepository, type ChildSubscriptionRow } from './parent-portal.repository.js';
 import type { TenantDb } from './parent-portal.repository.js';
@@ -66,19 +71,6 @@ const monthBounds = (month: string): { monthStart: string; monthEnd: string } =>
 const toIsoDate = (date: Date): string => date.toISOString().slice(0, 10);
 
 const toDateWithTime = (date: string, time: string): Date => new Date(`${date}T${time}.000Z`);
-
-export const monthlyAttendanceRates = (breakdown: { present: number; absent: number; total: number }) => {
-  const total = Number.isFinite(breakdown.total) ? Math.max(0, breakdown.total) : 0;
-  const clampCount = (count: number) => Number.isFinite(count) ? Math.min(total, Math.max(0, count)) : 0;
-  const rate = (count: number) => total > 0 ? Math.min(100, Math.max(0, Math.round(clampCount(count) / total * 100))) : 0;
-  return {
-    // Legacy field: present + excused / all recorded statuses; late is in the denominator.
-    // With no recorded session, attendance retains its historical neutral value of 100%.
-    attendanceRateMonth: total > 0 ? rate(breakdown.present) : 100,
-    // All four recorded statuses count as sessions; only absent contributes to this rate.
-    absenceRateMonth: rate(breakdown.absent),
-  };
-};
 
 export class ParentPortalService {
   constructor(private readonly repository: ParentPortalRepository) {}
@@ -211,12 +203,18 @@ export class ParentPortalService {
     }
 
     const { weekStart, weekEnd, weekLabel } = parseWeek(input.week);
-    const [schedules, attendances] = await Promise.all([
+    const [schedules, attendances, teacherStatuses] = await Promise.all([
       this.repository.listWeekSchedulesForClass({ classId, weekStart, weekEnd }),
       this.repository.listAttendancesForStudentInRange({ studentId: input.studentId, from: weekStart, to: weekEnd }),
+      this.repository.listTeacherStatusesForClassInRange({ classId, from: weekStart, to: weekEnd }),
     ]);
 
     const attendanceMap = new Map(attendances.map((row) => [`${row.schedule_id}:${row.date}`, row.status]));
+    const teacherStatusMap = new Map<string, TeacherCourseStatus[]>();
+    for (const row of teacherStatuses) {
+      const key = `${row.schedule_id}:${row.date}`;
+      teacherStatusMap.set(key, [...(teacherStatusMap.get(key) ?? []), row.status]);
+    }
 
     const now = new Date();
     const days = Array.from({ length: 7 }).map((_, index) => {
@@ -229,21 +227,16 @@ export class ParentPortalService {
         .map((slot) => {
           const startAt = toDateWithTime(iso, slot.start_time);
           const endAt = toDateWithTime(iso, slot.end_time);
-          const attendance = attendanceMap.get(`${slot.schedule_id}:${iso}`);
-
-          let status: 'present' | 'absent' | 'upcoming' | 'unknown' = 'unknown';
-          if (startAt > now) {
-            status = 'upcoming';
-          } else if (attendance === 'present' || attendance === 'excused') {
-            status = 'present';
-          } else if (attendance === 'absent') {
-            status = 'absent';
-          } else if (endAt > now) {
-            status = 'upcoming';
-          } else {
-            // Règle métier parent: cours terminé non pointé => élève présent par défaut.
-            status = 'present';
-          }
+          const key = `${slot.schedule_id}:${iso}`;
+          // Aucun statut présumé : sans appel, le parent voit « appel non fait »
+          // ou « cours non assuré » (professeur absent), jamais « présent ».
+          const status = resolveStudentCourseStatus({
+            now,
+            startAt,
+            endAt,
+            studentStatus: attendanceMap.get(key) ?? null,
+            teacherStatuses: teacherStatusMap.get(key) ?? [],
+          });
 
           return {
             time: slot.slot_label,
@@ -419,12 +412,16 @@ export class ParentPortalService {
       }),
     ]);
 
-    const { attendanceRateMonth, absenceRateMonth } = monthlyAttendanceRates(monthBreakdown);
+    // Taux calculés sur les seuls appels faits : un cours non assuré ou sans
+    // appel ne fait ni monter ni baisser la présence de l'élève.
+    const rates = computeStudentPresenceRates(monthBreakdown);
     return {
       absences_this_week: weekAbsences,
       absences_this_month: monthAbsences,
-      attendance_rate_month: attendanceRateMonth,
-      absence_rate_month: absenceRateMonth,
+      excused_this_month: monthBreakdown.excused,
+      recorded_sessions_month: rates.recorded,
+      attendance_rate_month: rates.attendanceRate,
+      absence_rate_month: rates.absenceRate,
       total_absences_year: yearAbsences,
     };
   }

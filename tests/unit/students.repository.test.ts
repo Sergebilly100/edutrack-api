@@ -35,7 +35,9 @@ const buildRepository = () => {
 };
 
 describe('StudentsRepository.getStudentAbsenceStats()', () => {
-  it('calcule le total planifié par jour sur la période et normalise la matière', async () => {
+  // Règle présence élève (nov. 2026) : le dénominateur est le nombre de cours où l'appel
+  // de l'élève a été fait, pas les cours planifiés (à venir, non assurés ou sans appel).
+  it('calcule le taux sur les cours avec appel de l’élève et normalise la matière', async () => {
     const { repository, getCapturedSql } = buildRepository();
 
     await repository.getStudentAbsenceStats({
@@ -46,11 +48,11 @@ describe('StudentsRepository.getStudentAbsenceStats()', () => {
     });
 
     const query = getCapturedSql();
-    expect(query).toContain('active_period_by_day');
-    expect(query).toContain('valid_from <= d.date');
-    expect(query).toContain('valid_to >= d.date');
+    expect(query).toContain('WITH student_recorded AS');
+    expect(query).toContain('FROM attendances_student ast');
+    expect(query).toContain('sr.student_id = sa.student_id AND sr.class_id = sa.class_id');
     expect(query).toContain('regexp_replace');
-    expect(query).not.toContain('WITH active_period AS');
+    expect(query).not.toContain('active_period_by_day');
   });
 
   it('filtre au niveau de la classe résolue, y compris avec une classe explicite', async () => {

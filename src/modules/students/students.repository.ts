@@ -1360,38 +1360,21 @@ export class StudentsRepository {
       ? sql`AND ${normalizeSubjectSql(sql`s.subject`)} = ${normalizeSubjectSql(sql`${query.subject}`)}`
       : sql``;
 
+    // Dénominateur du taux d'absence = séances où l'appel de l'élève a été
+    // fait. Les cours à venir, non assurés (professeur absent) ou sans appel
+    // n'y entrent pas : ils ne disent rien de la présence de l'élève.
     const result = await this.db.execute(sql`
-      WITH dates AS (
-        SELECT generate_series(${query.from}::date, ${query.to}::date, INTERVAL '1 day')::date AS date
-      ),
-      active_period_by_day AS (
-        SELECT d.date, sp.id AS period_id
-        FROM dates d
-        LEFT JOIN LATERAL (
-          SELECT id
-          FROM schedule_periods
-          WHERE is_active = true
-            AND valid_from <= d.date
-            AND valid_to >= d.date
-          ORDER BY created_at DESC
-          LIMIT 1
-        ) sp ON true
-      ),
-      class_scheduled AS (
-        SELECT s.class_id, COUNT(*)::int AS total
-        FROM active_period_by_day d
-        INNER JOIN schedules s
-          ON s.schedule_period_id = d.period_id
-         AND s.day_of_week = EXTRACT(ISODOW FROM d.date)::int
-         AND s.is_active = true
-         AND (s.start_date IS NULL OR s.start_date <= d.date)
-         AND (s.end_date IS NULL OR s.end_date >= d.date)
-         AND NOT EXISTS (
-           SELECT 1 FROM schedule_exceptions se
-           WHERE se.schedule_id = s.id AND se.exception_date = d.date
-         )
-        ${subjectScheduledFilter}
-        GROUP BY s.class_id
+      WITH student_recorded AS (
+        SELECT ast.student_id, s.class_id, COUNT(*)::int AS total
+        FROM attendances_student ast
+        INNER JOIN schedules s ON s.id = ast.schedule_id
+        WHERE ast.date BETWEEN ${query.from}::date AND ${query.to}::date
+          AND NOT EXISTS (
+            SELECT 1 FROM schedule_exceptions se
+            WHERE se.schedule_id = s.id AND se.exception_date = ast.date
+          )
+          ${subjectScheduledFilter}
+        GROUP BY ast.student_id, s.class_id
       ),
       absence_rows AS (
         SELECT
@@ -1441,9 +1424,9 @@ export class StudentsRepository {
         st.parent_phone_2,
         sa.absence_count,
         sa.excused_count,
-        COALESCE(cs.total, 0) AS total_scheduled,
+        COALESCE(sr.total, 0) AS total_scheduled,
         ROUND(
-          100.0 * (sa.absence_count + sa.excused_count)::numeric / NULLIF(COALESCE(cs.total, 0), 0),
+          100.0 * (sa.absence_count + sa.excused_count)::numeric / NULLIF(COALESCE(sr.total, 0), 0),
           2
         )::float AS absence_rate,
         CASE
@@ -1454,7 +1437,7 @@ export class StudentsRepository {
       FROM student_absences sa
       INNER JOIN students st ON st.id = sa.student_id
       INNER JOIN classes c ON c.id = sa.class_id
-      LEFT JOIN class_scheduled cs ON cs.class_id = c.id
+      LEFT JOIN student_recorded sr ON sr.student_id = sa.student_id AND sr.class_id = sa.class_id
       WHERE ${sql.join(filters, sql` AND `)}
       ORDER BY (sa.absence_count + sa.excused_count) DESC, student_name ASC
     `);

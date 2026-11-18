@@ -404,7 +404,7 @@ describe('parent auth + parent routes integration', () => {
 
     const allSlots = response.body.days.flatMap((day: { slots: Array<{ status: string }> }) => day.slots);
     expect(allSlots.length).toBeGreaterThan(0);
-    const allowedStatuses = new Set(['present', 'absent', 'upcoming', 'unknown']);
+    const allowedStatuses = new Set(['present', 'absent', 'excused', 'upcoming', 'not_held', 'not_recorded']);
     expect(allSlots.every((slot: { status: string }) => allowedStatuses.has(slot.status))).toBe(true);
   });
 

@@ -2,6 +2,8 @@ import type { TenantDb } from '../../shared/database/db.js';
 import { sql } from 'drizzle-orm';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
 import { studentGradeRiskCtes } from '../../shared/database/student-grade-risk-query.js';
+import { computeStudentPresenceRates, courseNotHeldSql } from '../../shared/attendance/student-presence.js';
+import type { StudentAttendanceStats } from './dashboard.types.js';
 
 const monthToBounds = (month: string): { monthStart: string; monthEnd: string } => {
   const [yearRaw, monthRaw] = month.split('-');
@@ -389,15 +391,21 @@ export function buildDashboardRepository(db: TenantDb) {
   }
 
   /**
-   * Calcule le taux de présence élèves pour le jour donné
-   * Les attendus correspondent aux appels élèves requis par les cours du jour.
+   * Présence élèves du jour donné, calculée sur les seuls appels faits.
+   * Un cours non assuré (professeur absent, sans appel) sort des attendus :
+   * ce n'est pas une absence des élèves. Un cours sans appel n'est compté ni
+   * présent ni absent ; il reste visible comme « appel restant ».
    */
-  async function getStudentAttendanceForDay(date: string) {
+  async function getStudentAttendanceForDay(date: string): Promise<StudentAttendanceStats> {
     const result = await db.execute<{
-      total: number;
       present: number;
       absent: number;
-      marked: number;
+      excused: number;
+      expected_students: number;
+      marked_students: number;
+      courses_total: number;
+      courses_done: number;
+      courses_not_held: number;
     }>(sql`
       WITH active_period AS (
         SELECT id
@@ -422,42 +430,62 @@ export function buildDashboardRepository(db: TenantDb) {
             SELECT 1 FROM schedule_exceptions se
             WHERE se.schedule_id = s.id AND se.exception_date = ${date}::date
           )
+      ),
+      rollcall_rows AS (
+        SELECT er.schedule_id, ast.id AS attendance_id, ast.status
+        FROM expected_rollcall er
+        LEFT JOIN attendances_student ast
+          ON ast.student_id = er.student_id
+         AND ast.schedule_id = er.schedule_id
+         AND ast.date = ${date}::date
+      ),
+      course_rows AS (
+        SELECT
+          rr.schedule_id,
+          COUNT(rr.attendance_id) > 0 AS rollcall_done,
+          ${courseNotHeldSql(sql`rr.schedule_id`, sql`${date}::date`)} AS teacher_absent,
+          COUNT(*)::int AS expected_students,
+          COUNT(rr.attendance_id)::int AS marked_students,
+          COUNT(*) FILTER (WHERE rr.status = 'present')::int AS present,
+          COUNT(*) FILTER (WHERE rr.status = 'absent')::int AS absent,
+          COUNT(*) FILTER (WHERE rr.status = 'excused')::int AS excused
+        FROM rollcall_rows rr
+        GROUP BY rr.schedule_id
       )
       SELECT
-        COUNT(*)::int AS total,
-        COUNT(*) FILTER (WHERE ast.status = 'present')::int AS present,
-        COUNT(*) FILTER (WHERE ast.status = 'absent')::int AS absent,
-        COUNT(ast.id)::int AS marked
-      FROM expected_rollcall er
-      LEFT JOIN attendances_student ast
-        ON ast.student_id = er.student_id
-       AND ast.schedule_id = er.schedule_id
-       AND ast.date = ${date}::date
+        COALESCE(SUM(present), 0)::int AS present,
+        COALESCE(SUM(absent), 0)::int AS absent,
+        COALESCE(SUM(excused), 0)::int AS excused,
+        -- Un appel fait est un fait et prime ; sinon un cours non assuré sort des attendus.
+        COALESCE(SUM(expected_students) FILTER (WHERE rollcall_done OR NOT teacher_absent), 0)::int AS expected_students,
+        COALESCE(SUM(marked_students), 0)::int AS marked_students,
+        COUNT(*)::int AS courses_total,
+        COUNT(*) FILTER (WHERE rollcall_done)::int AS courses_done,
+        COUNT(*) FILTER (WHERE NOT rollcall_done AND teacher_absent)::int AS courses_not_held
+      FROM course_rows
     `);
-    const total = result.rows[0]?.total ?? 0;
-    const present = result.rows[0]?.present ?? 0;
-    const absent = result.rows[0]?.absent ?? 0;
-    const marked = result.rows[0]?.marked ?? 0;
-
-    if (total <= 0) {
-      return {
-        rate: 0,
-        present: 0,
-        absent: 0,
-        notMarked: 0,
-        total: 0,
-      };
-    }
-
-    const notMarked = Math.max(0, total - marked);
-    const rate = total > 0 ? (present / total) * 100 : 0;
+    const row = result.rows[0];
+    const present = row?.present ?? 0;
+    const absent = row?.absent ?? 0;
+    const excused = row?.excused ?? 0;
+    const expectedStudents = row?.expected_students ?? 0;
+    const coursesTotal = row?.courses_total ?? 0;
+    const coursesDone = row?.courses_done ?? 0;
+    const coursesNotHeld = row?.courses_not_held ?? 0;
 
     return {
-      rate,
+      rate: computeStudentPresenceRates({ present, absent, excused }).attendanceRate,
       present,
       absent,
-      notMarked,
-      total,
+      excused,
+      notMarked: Math.max(0, expectedStudents - (row?.marked_students ?? 0)),
+      total: expectedStudents,
+      courses: {
+        total: coursesTotal,
+        rollcallDone: coursesDone,
+        notHeld: coursesNotHeld,
+        pending: Math.max(0, coursesTotal - coursesDone - coursesNotHeld),
+      },
     };
   }
 
