@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import type { TenantDb } from '../../shared/database/db.js';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
 import { authorizedConductClass, homeroomConductDecider } from '../../shared/database/conduct-decision-scope.js';
@@ -52,6 +53,7 @@ export class ConductReviewRepository {
       LEFT JOIN enrollments e ON e.class_id = c.id AND e.school_year_id = c.school_year_id
         AND e.status = 'confirmed'
       LEFT JOIN students s ON s.id = e.student_id AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`gp.id`)}
       LEFT JOIN teacher_conduct_inputs tci ON tci.student_id = s.id AND tci.teacher_id = t.id
         AND tci.grading_period_id = gp.id
       LEFT JOIN conduct_grades cg ON cg.student_id = s.id AND cg.grading_period_id = gp.id
@@ -94,6 +96,7 @@ export class ConductReviewRepository {
       INNER JOIN grading_periods gp ON gp.school_year_id = sy.id
       LEFT JOIN enrollments e ON e.class_id = c.id AND e.school_year_id = sy.id AND e.status = 'confirmed'
       LEFT JOIN students s ON s.id = e.student_id AND ${confirmedSchoolStudent(sql`s.id`, sql`sy.id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`gp.id`)}
       LEFT JOIN conduct_grades cg ON cg.student_id = s.id AND cg.grading_period_id = gp.id
       WHERE ${authorizedConductClass(userId, canFinalize)}
       GROUP BY c.id, c.name, l.id, l.name, sy.id, sy.label, sy.status, gp.id, gp.label

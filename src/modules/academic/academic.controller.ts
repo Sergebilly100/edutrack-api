@@ -10,6 +10,7 @@ import {
   claimResponseBodySchema,
   claimResponseParamsSchema,
   completionBodySchema,
+  noEvaluationBodySchema,
   completionQuerySchema,
   createEvaluationBodySchema,
   createGradingPeriodBodySchema,
@@ -627,6 +628,18 @@ export default async function academicController(app: FastifyInstance): Promise<
       }
     }
   );
+
+  app.post('/api/v1/academic/teacher/subjects/no-evaluation', { preHandler: requireTeacher }, async (request, reply) => {
+    try {
+      const body = noEvaluationBodySchema.parse(request.body ?? {});
+      const completion = await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
+        buildAcademicGradingService(tenantDb).declareSubjectWithoutEvaluation({ ...body, status: 'completed' }, request.user!.userId)
+      );
+      return reply.send({ completion });
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
 
   app.get('/api/v1/academic/teacher/claims', { preHandler: requireTeacher }, async (request, reply) => {
     try {

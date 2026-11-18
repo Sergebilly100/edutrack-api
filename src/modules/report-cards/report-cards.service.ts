@@ -254,6 +254,37 @@ export class ReportCardsService {
   }
 
   /**
+   * La direction déclare une matière « sans évaluation » sur la période, sans attendre le professeur :
+   * elle n'a alors ni moyenne ni ligne de bulletin. Uniquement avant la génération des bulletins ;
+   * ensuite, toute correction passe par une réclamation.
+   */
+  async declareSubjectWithoutEvaluation(input: { classId: string; subjectId: string; gradingPeriodId: string; userId: string }) {
+    return this.repository.transaction(async (repository) => {
+      await repository.lockClassPeriod(input.classId, input.gradingPeriodId);
+      const klass = await repository.findClassContext(input.classId);
+      const period = await repository.findGradingPeriod(input.gradingPeriodId);
+      if (!klass || !period || klass.schoolYearId !== period.schoolYearId
+        || !(await repository.subjectBelongsToClass(input.classId, input.subjectId))) {
+        throw new ReportCardsModuleError('Classe, matière ou période incohérente', 400, 'COMPLETION_SCOPE_MISMATCH');
+      }
+      await new ReportCardsService(repository).assertYearEditable(klass.schoolYearId);
+      if ((await repository.getCardsPhase(input.classId, input.gradingPeriodId)) !== 'before') {
+        throw new ReportCardsModuleError('Les bulletins de cette classe sont déjà générés : ouvrez une réclamation', 409, 'CARDS_ALREADY_GENERATED');
+      }
+      if (await repository.isSubjectCompleted(input.classId, input.subjectId, input.gradingPeriodId)) {
+        throw new ReportCardsModuleError('Les moyennes de cette matière sont déjà validées', 409, 'SUBJECT_AVERAGES_VALIDATED');
+      }
+      if ((await repository.countSubjectNotes(input.classId, input.subjectId, input.gradingPeriodId)) > 0) {
+        throw new ReportCardsModuleError(
+          'Cette matière a déjà des évaluations ou des bonus / malus : le professeur doit calculer puis valider ses moyennes',
+          409, 'SUBJECT_HAS_EVALUATIONS');
+      }
+      await repository.declareSubjectWithoutEvaluation(input);
+      return { subjectId: input.subjectId, status: 'completed' as const, noEvaluation: true as const };
+    });
+  }
+
+  /**
    * Clôture une réclamation dont le professeur a répondu, avant génération des bulletins : la
    * direction prend acte. Après génération, la réclamation se termine à la republication.
    */
@@ -329,7 +360,8 @@ export class ReportCardsService {
     }
     await this.assertYearEditable(klass.schoolYearId);
     const wasClosed = await this.repository.isClassReviewClosed(gradingPeriodId, classId);
-    const roster = await this.repository.listClassStudents(classId);
+    // Seuls les élèves présents sur la période : un élève arrivé après n'a ni conduite ni bulletin à produire.
+    const roster = await this.repository.listClassStudents(classId, gradingPeriodId);
     const existingCards = await Promise.all(roster.map((student) => this.repository.findExistingCard(student.id, gradingPeriodId)));
     if (wasClosed && (existingCards.some(card => card === null) || existingCards.every(card => card?.status === 'published'))) {
       return { generatedCount: 0, classClosed: true, periodCompleted: true };

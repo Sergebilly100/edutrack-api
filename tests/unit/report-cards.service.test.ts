@@ -312,7 +312,7 @@ describe('ReportCardsService.generateForClass', () => {
       code: 'SUBJECT_AVERAGES_PENDING',
       statusCode: 409,
     });
-    expect(repository.listClassStudents).toHaveBeenCalledWith('class-1');
+    expect(repository.listClassStudents).toHaveBeenCalledWith('class-1', 'period-1');
   });
 });
 

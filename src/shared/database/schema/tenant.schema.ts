@@ -1228,6 +1228,8 @@ export const classSubjectCompletion = tenant.table(
     gradingPeriodId: uuid('grading_period_id').notNull().references(() => gradingPeriods.id, { onDelete: 'cascade' }),
     status: classSubjectCompletionStatusEnum('status').notNull().default('in_progress'),
     completedAt: timestamp('completed_at', { withTimezone: true, mode: 'date' }),
+    /** Matière déclarée « sans évaluation » sur la période (0113) : validée à vide, absente du bulletin. */
+    noEvaluation: boolean('no_evaluation').notNull().default(false),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (table) => ({

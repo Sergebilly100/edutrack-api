@@ -50,6 +50,12 @@ export const reportCardClaimQuerySchema = z.object({
   status: z.enum(['open', 'pending_exceptional_authorization', 'approved', 'refused', 'cancelled', 'corrected', 'regenerated', 'republished']).optional(),
 });
 
+export const declareNoEvaluationBodySchema = z.object({
+  classId: z.string().uuid(),
+  subjectId: z.string().uuid(),
+  gradingPeriodId: z.string().uuid(),
+});
+
 export const claimIdParamsSchema = z.object({ id: z.string().uuid() });
 
 export type PublishBulkBody = z.infer<typeof publishBulkBodySchema>;

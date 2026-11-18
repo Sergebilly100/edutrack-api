@@ -1,3 +1,4 @@
+import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import { sql } from 'drizzle-orm';
 import { formatPersonName } from '../../shared/utils/person-name.js';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
@@ -123,7 +124,7 @@ export class EvaluationReviewRepository {
       FROM public.tenants WHERE schema_name = current_schema() LIMIT 1`))[0] ?? { grace_days: 7, late_days: 14 };
     const summary = rows(await this.db.execute<{ evaluation_count: string; grade_count: string; missing_count: string }>(sql`
       WITH scoped AS (
-        SELECT e.id, e.class_id FROM evaluations e JOIN classes c ON c.id = e.class_id
+        SELECT e.id, e.class_id, e.grading_period_id FROM evaluations e JOIN classes c ON c.id = e.class_id
         JOIN subjects s ON s.id = e.subject_id WHERE ${filter}
       ), eligible AS (
         SELECT DISTINCT en.class_id, en.student_id FROM enrollments en
@@ -132,7 +133,12 @@ export class EvaluationReviewRepository {
         JOIN (SELECT DISTINCT class_id FROM scoped) classes_in_scope ON classes_in_scope.class_id = en.class_id
         WHERE en.school_year_id = ${schoolYearId}::uuid AND en.status = 'confirmed'
       ), enrolled AS (
-        SELECT class_id, COUNT(*) AS student_count FROM eligible GROUP BY class_id
+        -- Effectif attendu par classe ET par période : un élève arrivé après la fin d'une période n'y doit aucune note.
+        SELECT en.class_id, period_scope.grading_period_id, COUNT(*) AS student_count
+        FROM eligible en
+        JOIN (SELECT DISTINCT class_id, grading_period_id FROM scoped) period_scope ON period_scope.class_id = en.class_id
+        WHERE ${studentInGradingPeriod(sql`en.student_id`, sql`en.class_id`, sql`period_scope.grading_period_id`)}
+        GROUP BY en.class_id, period_scope.grading_period_id
       ), graded AS (
         SELECT eg.evaluation_id, COUNT(*) AS grade_count FROM evaluation_grades eg
         JOIN scoped e ON e.id = eg.evaluation_id
@@ -141,7 +147,7 @@ export class EvaluationReviewRepository {
       )
       SELECT COUNT(*)::text AS evaluation_count, COALESCE(SUM(COALESCE(graded.grade_count, 0)), 0)::text AS grade_count,
         COALESCE(SUM(GREATEST(COALESCE(enrolled.student_count, 0) - COALESCE(graded.grade_count, 0), 0)), 0)::text AS missing_count
-      FROM scoped e LEFT JOIN enrolled ON enrolled.class_id = e.class_id
+      FROM scoped e LEFT JOIN enrolled ON enrolled.class_id = e.class_id AND enrolled.grading_period_id = e.grading_period_id
       LEFT JOIN graded ON graded.evaluation_id = e.id`))[0]!;
     const evaluations = rows(await this.db.execute<{
       id: string; label: string; evaluation_date: string | null; type: 'scheduled' | 'spontaneous'; coefficient: string;
@@ -157,6 +163,7 @@ export class EvaluationReviewRepository {
         JOIN subjects s ON s.id = e.subject_id
         LEFT JOIN enrollments en ON en.class_id = c.id AND en.school_year_id = c.school_year_id AND en.status = 'confirmed'
         LEFT JOIN students st ON st.id = en.student_id AND st.is_active = true AND c.is_active = true
+          AND ${studentInGradingPeriod(sql`st.id`, sql`c.id`, sql`e.grading_period_id`)}
         LEFT JOIN evaluation_grades eg ON eg.evaluation_id = e.id AND eg.student_id = st.id
         WHERE ${filter}
         GROUP BY e.id
@@ -245,7 +252,8 @@ export class EvaluationReviewRepository {
           (SELECT COUNT(DISTINCT st.id)::text FROM enrollments en
            JOIN students st ON st.id = en.student_id AND st.is_active = true
            WHERE en.class_id = c.id AND en.school_year_id = c.school_year_id
-             AND en.status = 'confirmed' AND c.is_active = true) AS expected_count,
+             AND en.status = 'confirmed' AND c.is_active = true
+             AND ${studentInGradingPeriod(sql`st.id`, sql`c.id`, sql`e.grading_period_id`)}) AS expected_count,
           (SELECT COUNT(DISTINCT eg.student_id)::text FROM evaluation_grades eg
            JOIN enrollments en ON en.student_id = eg.student_id AND en.class_id = c.id
              AND en.school_year_id = c.school_year_id AND en.status = 'confirmed'

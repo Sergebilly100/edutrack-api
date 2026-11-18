@@ -26,6 +26,16 @@ export const getPeriodCapabilities = (
   };
 };
 
+/**
+ * Une classe est-elle verrouillée sur cette période ? Une classe dont les bulletins sont rouverts par une
+ * réclamation (`correctionClassIds`) ne l'est plus, même si la période reste terminée pour l'ensemble de l'école.
+ */
+export const isClassClosedInPeriod = (
+  period: { isCompleted: boolean; closedClassIds: string[]; correctionClassIds?: string[] },
+  classId: string,
+): boolean => !(period.correctionClassIds ?? []).includes(classId)
+  && (period.isCompleted || period.closedClassIds.includes(classId));
+
 export const validatePeriodSequence = (periods: Array<PeriodDates & { orderIndex: number }>): string | null => {
   const ordered = [...periods].sort((a, b) => a.orderIndex - b.orderIndex);
   for (const [index, period] of ordered.entries()) {

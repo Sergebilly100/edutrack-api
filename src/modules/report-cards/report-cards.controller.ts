@@ -20,6 +20,7 @@ import {
   decideReportCardClaimBodySchema,
   reportCardClaimQuerySchema,
   claimIdParamsSchema,
+  declareNoEvaluationBodySchema,
 } from './report-cards.types.js';
 
 const handleError = (
@@ -157,6 +158,16 @@ export default async function reportCardsController(
         canPublish: request.permissions?.has('report_cards.publish') ?? false,
       }));
       return reply.send({ claim });
+    } catch (error) { return handleError(request, reply, error); }
+  });
+
+  app.post('/api/v1/report-cards/subjects/no-evaluation', { preHandler: requirePermission('report_cards.publish') }, async (request, reply) => {
+    try {
+      const body = declareNoEvaluationBodySchema.parse(request.body ?? {});
+      const result = await withTenantSchema(request.claims!.schemaName, db => buildReportCardsService(db).declareSubjectWithoutEvaluation({
+        ...body, userId: request.user!.userId,
+      }));
+      return reply.send({ completion: result });
     } catch (error) { return handleError(request, reply, error); }
   });
 

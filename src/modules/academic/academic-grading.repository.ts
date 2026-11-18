@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
+import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import { teacherClassRelation } from '../../shared/database/teacher-class-relation.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { QueryResult, QueryResultRow } from 'pg';
@@ -67,6 +68,7 @@ const mapPeriod = (row: PeriodRow): GradingPeriodItem => ({
   ...getPeriodCapabilities({ startDate: row.start_date, reviewStartDate: row.review_start_date, endDate: row.end_date }, null, row.is_completed ?? false,
     undefined, row.school_year_status === 'active'),
   closedClassIds: [],
+  correctionClassIds: [],
   hasGeneratedCards: false,
   isCompleted: row.is_completed ?? false,
   isCurrent: false,
@@ -256,6 +258,7 @@ export class AcademicGradingRepository {
             OR EXISTS (SELECT 1 FROM report_cards existing WHERE existing.class_id = c.id AND existing.grading_period_id = gp.id)
             OR EXISTS (SELECT 1 FROM grading_period_class_closures closure WHERE closure.class_id = c.id AND closure.grading_period_id = gp.id))
         LEFT JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+          AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`gp.id`)}
         LEFT JOIN report_cards rc ON rc.student_id = s.id AND rc.grading_period_id = gp.id
         WHERE gp.id = ANY(ARRAY[${sql.join(periodIds.map((id) => sql`${id}::uuid`), sql`, `)}]::uuid[])
         GROUP BY gp.id, c.id
@@ -273,6 +276,18 @@ export class AcademicGradingRepository {
              ) AS has_cards
       FROM class_progress
     `);
+    // Classes dont une réclamation a rouvert des bulletins déjà générés (leur clôture a été supprimée).
+    const correctionResult = await this.db.execute<{ grading_period_id: string; class_id: string }>(sql`
+      SELECT DISTINCT r.grading_period_id::text, r.class_id::text
+      FROM report_card_claims r
+      WHERE r.grading_period_id = ANY(ARRAY[${sql.join(periodIds.map((id) => sql`${id}::uuid`), sql`, `)}]::uuid[])
+        AND r.phase IS NOT NULL AND r.phase <> 'before'
+        AND r.status IN ('approved', 'corrected', 'regenerated')
+    `);
+    const correctionByPeriod = new Map<string, string[]>();
+    for (const row of rows(correctionResult)) {
+      correctionByPeriod.set(row.grading_period_id, [...(correctionByPeriod.get(row.grading_period_id) ?? []), row.class_id]);
+    }
     const closedByPeriod = new Map<string, string[]>();
     const cardsByPeriod = new Set<string>();
     const classCountByPeriod = new Map<string, number>();
@@ -283,8 +298,11 @@ export class AcademicGradingRepository {
     }
     const mapped = periods.map((period) => {
       const closedClassIds = closedByPeriod.get(period.id) ?? [];
-      const isCompleted = closedClassIds.length > 0 && closedClassIds.length === classCountByPeriod.get(period.id);
-      return { ...mapPeriod({ ...period, is_completed: isCompleted }), closedClassIds, hasGeneratedCards: cardsByPeriod.has(period.id) };
+      // Une classe dont la clôture a sauté à cause d'une réclamation reste « en correction », sans rouvrir la période.
+      const correctionClassIds = (correctionByPeriod.get(period.id) ?? []).filter((classId) => !closedClassIds.includes(classId));
+      const closedOrCorrecting = closedClassIds.length + correctionClassIds.length;
+      const isCompleted = closedOrCorrecting > 0 && closedOrCorrecting === classCountByPeriod.get(period.id);
+      return { ...mapPeriod({ ...period, is_completed: isCompleted }), closedClassIds, correctionClassIds, hasGeneratedCards: cardsByPeriod.has(period.id) };
     });
     const byYear = new Map<string, GradingPeriodItem[]>();
     for (const period of mapped) {
@@ -1164,6 +1182,7 @@ export class AcademicGradingRepository {
               CASE WHEN ${input.status} = 'completed' THEN now() ELSE NULL END)
       ON CONFLICT (class_id, subject_id, grading_period_id) DO UPDATE
       SET status = EXCLUDED.status,
+          no_evaluation = false,
           completed_at = CASE WHEN EXCLUDED.status = 'completed' THEN COALESCE(class_subject_completion.completed_at, now()) ELSE NULL END,
           updated_at = now()
       RETURNING id, class_id, subject_id, grading_period_id, status, completed_at
@@ -1171,6 +1190,32 @@ export class AcademicGradingRepository {
     const row = rows(result)[0];
     if (!row) throw new Error('Failed to save completion status');
     return { ...row, completed_at: row.completed_at ? new Date(row.completed_at).toISOString() : null };
+  }
+
+  /** Évaluations (toutes natures) et bonus / malus de la matière : une matière « sans évaluation » n'en a aucun. */
+  async countSubjectNotes(classId: string, subjectId: string, gradingPeriodId: string): Promise<number> {
+    const result = await this.db.execute<{ total: number }>(sql`
+      SELECT ((SELECT count(*) FROM evaluations WHERE class_id = ${classId}::uuid AND subject_id = ${subjectId}::uuid
+                 AND grading_period_id = ${gradingPeriodId}::uuid)
+            + (SELECT count(*) FROM grade_adjustments WHERE class_id = ${classId}::uuid AND subject_id = ${subjectId}::uuid
+                 AND grading_period_id = ${gradingPeriodId}::uuid))::int AS total
+    `);
+    return rows(result)[0]?.total ?? 0;
+  }
+
+  async declareSubjectWithoutEvaluation(input: CompletionInput) {
+    const result = await this.db.execute<{
+      id: string; class_id: string; subject_id: string; grading_period_id: string;
+      status: 'in_progress' | 'completed'; completed_at: Date | string | null;
+    }>(sql`
+      INSERT INTO class_subject_completion (class_id, subject_id, grading_period_id, status, completed_at, no_evaluation)
+      VALUES (${input.classId}::uuid, ${input.subjectId}::uuid, ${input.gradingPeriodId}::uuid, 'completed', now(), true)
+      ON CONFLICT (class_id, subject_id, grading_period_id) DO UPDATE
+      SET status = 'completed', completed_at = COALESCE(class_subject_completion.completed_at, now()),
+          no_evaluation = true, updated_at = now()
+      RETURNING id, class_id, subject_id, grading_period_id, status, completed_at
+    `);
+    return rows(result)[0]!;
   }
 
   async getSubjectCompletion(classId: string, subjectId: string, gradingPeriodId: string): Promise<{
@@ -1206,6 +1251,7 @@ export class AcademicGradingRepository {
         AND e.grading_period_id = ${gradingPeriodId}::uuid
         AND e.type = 'scheduled'
         AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`e.grading_period_id`)}
         AND eg.id IS NULL
     `);
     return Number(rows(result)[0]?.missing_count ?? 0);
@@ -1239,6 +1285,7 @@ export class AcademicGradingRepository {
         SELECT s.id FROM students s
         INNER JOIN classes c ON c.id = ${classId}::uuid
         WHERE ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+          AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`${gradingPeriodId}::uuid`)}
       ), scheduled AS (
         SELECT e.id, e.subject_id FROM evaluations e
         WHERE e.teacher_id = ${teacherId}::uuid AND e.class_id = ${classId}::uuid
@@ -1266,13 +1313,18 @@ export class AcademicGradingRepository {
       subject_id: string; subject_name: string; subject_coefficient: string | number;
       teacher_id: string | null; teacher_name: string | null; teacher_matricule: string | null;
       status: 'in_progress' | 'completed'; completed_at: Date | string | null;
-      calculation_started: boolean;
+      calculation_started: boolean; no_evaluation: boolean; evaluation_count: number;
     }>(sql`
       SELECT s.id AS subject_id, s.name AS subject_name, s.coefficient AS subject_coefficient,
              tsa.teacher_id, u.name AS teacher_name, t.matricule AS teacher_matricule,
              COALESCE(csc.status, 'in_progress'::class_subject_completion_status) AS status,
              csc.completed_at,
-             csc.id IS NOT NULL AS calculation_started
+             csc.id IS NOT NULL AS calculation_started,
+             COALESCE(csc.no_evaluation, false) AS no_evaluation,
+             ((SELECT count(*) FROM evaluations ev WHERE ev.class_id = c.id AND ev.subject_id = s.id
+                 AND ev.grading_period_id = ${gradingPeriodId}::uuid)
+              + (SELECT count(*) FROM grade_adjustments ga WHERE ga.class_id = c.id AND ga.subject_id = s.id
+                 AND ga.grading_period_id = ${gradingPeriodId}::uuid))::int AS evaluation_count
       FROM classes c
       INNER JOIN subjects s ON s.level_id = c.level_id
       LEFT JOIN teacher_subject_assignments tsa ON tsa.class_id = c.id AND tsa.subject_id = s.id
@@ -1291,6 +1343,8 @@ export class AcademicGradingRepository {
       status: row.status,
       completedAt: row.completed_at ? new Date(row.completed_at).toISOString() : null,
       calculationStarted: row.calculation_started,
+      noEvaluation: row.no_evaluation,
+      evaluationCount: row.evaluation_count,
     }));
   }
 

@@ -177,6 +177,9 @@ export type UpdateEvaluationInput = z.infer<typeof updateEvaluationBodySchema>;
 export type UpsertEvaluationGradeInput = z.infer<typeof upsertEvaluationGradeBodySchema>;
 export type CompletionInput = z.infer<typeof completionBodySchema>;
 
+/** Déclaration « sans évaluation » : même périmètre qu'une validation, sans statut à choisir. */
+export const noEvaluationBodySchema = completionBodySchema.omit({ status: true });
+
 /**
  * Réponse du professeur à une réclamation de bulletin (refonte nov. 2026) : la note a été corrigée,
  * ou elle est maintenue (justification obligatoire). Dans les deux cas les moyennes sont revalidées.
@@ -257,6 +260,8 @@ export type GradingPeriodItem = {
   bulletinGenerationAvailable: boolean;
   isClosed: boolean;
   closedClassIds: string[];
+  /** Classes dont les bulletins sont rouverts par une réclamation : la période reste terminée pour les autres. */
+  correctionClassIds: string[];
   hasGeneratedCards: boolean;
   /** Toutes les classes actives avec inscriptions confirmées ont leurs bulletins. */
   isCompleted: boolean;

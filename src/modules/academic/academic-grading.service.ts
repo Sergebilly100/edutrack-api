@@ -5,7 +5,7 @@ import {
   calculateStudentSubjectAverages,
 } from './academic-grading.calculations.js';
 import { AcademicGradingRepository, type GradeAdjustmentItem } from './academic-grading.repository.js';
-import { validatePeriodChange, validatePeriodSequence } from './grading-period-capabilities.js';
+import { isClassClosedInPeriod, validatePeriodChange, validatePeriodSequence } from './grading-period-capabilities.js';
 import { isFinalPeriodCalculationStarted, resolvePedagogicalEntryPeriod } from './pedagogical-entry-period.js';
 import type {
   ClaimResponseInput,
@@ -441,7 +441,7 @@ export class AcademicGradingService {
     if (schoolClass?.isActive === false) {
       throw new AcademicGradingError('La classe est inactive', 409, 'CLASS_INACTIVE');
     }
-    if (period.isCompleted || period.closedClassIds.includes(classId)) {
+    if (isClassClosedInPeriod(period, classId)) {
       throw new AcademicGradingError(
         'Cette période est finalisée : ses bulletins ont déjà été générés',
         409,
@@ -548,7 +548,7 @@ export class AcademicGradingService {
     const progressBySubject = new Map(gradeProgress.map((item) => [item.subjectId, item]));
     const closureReason = schoolClass.schoolYearStatus === 'closed' ? 'SCHOOL_YEAR_CLOSED'
       : schoolClass.isActive === false ? 'CLASS_INACTIVE'
-        : period.isCompleted || period.closedClassIds.includes(classId) ? 'PERIOD_CLOSED' : null;
+        : isClassClosedInPeriod(period, classId) ? 'PERIOD_CLOSED' : null;
     const periodClosed = closureReason !== null;
     return {
       lessonSlots,
@@ -577,6 +577,8 @@ export class AcademicGradingService {
           subjectName: subject.name,
           status: state?.status ?? 'in_progress',
           calculationStarted: state?.calculationStarted ?? false,
+          /** Matière déclarée « sans évaluation » : validée à vide, sans moyenne. */
+          noEvaluation: state?.noEvaluation ?? false,
           correctionStatus: correction?.status ?? null,
           ...subjectPreparation({
             evaluationCount: counts?.evaluationCount ?? 0,
@@ -1072,6 +1074,29 @@ export class AcademicGradingService {
     return this.repository.listTeacherClaims(await this.teacherIdForUser(userId));
   }
 
+  /**
+   * Déclare la matière « sans évaluation » sur la période (décision de Serge, nov. 2026) : validée à vide,
+   * sans moyenne, absente du bulletin. Refusé s'il existe déjà une évaluation ou un bonus / malus.
+   */
+  async declareSubjectWithoutEvaluation(input: CompletionInput, userId: string) {
+    return this.repository.transaction(async (repository) => {
+      const service = new AcademicGradingService(repository);
+      await service.assertTeacherCompletionScope(input, userId);
+      if ((await repository.countSubjectNotes(input.classId, input.subjectId, input.gradingPeriodId)) > 0) {
+        throw new AcademicGradingError(
+          'Cette matière a déjà des évaluations ou des bonus / malus : calculez puis validez ses moyennes',
+          409, 'SUBJECT_HAS_EVALUATIONS');
+      }
+      const completion = await repository.declareSubjectWithoutEvaluation(input);
+      await repository.appendAudit({
+        actorUserId: userId, classId: input.classId, subjectId: input.subjectId, gradingPeriodId: input.gradingPeriodId,
+        claimId: await repository.activeCorrectionClaimId(input.classId, input.subjectId, input.gradingPeriodId),
+        operation: 'subject_declared_empty', oldValue: null, newValue: 'no_evaluation',
+      });
+      return completion;
+    });
+  }
+
   /** Détail d'une réclamation confiée au professeur : motif, élève, et les notes qu'il peut vérifier. */
   async getTeacherClaimDetail(claimId: string, userId: string): Promise<TeacherClaimDetail> {
     const claim = await this.repository.findTeacherClaim(await this.teacherIdForUser(userId), claimId);
@@ -1112,7 +1137,8 @@ export class AcademicGradingService {
       new AcademicGradingService(repository).updateCompletionInTransaction(input, userId));
   }
 
-  private async updateCompletionInTransaction(input: CompletionInput, userId: string) {
+  /** Verrouille la classe et la période, vérifie le périmètre et l'affectation du professeur ; renvoie son identifiant. */
+  private async assertTeacherCompletionScope(input: CompletionInput, userId: string): Promise<string> {
     await this.repository.lockClassPeriod(input.classId, input.gradingPeriodId);
     const teacherId = await this.teacherIdForUser(userId);
     const subject = await this.repository.findSubject(input.subjectId);
@@ -1130,7 +1156,7 @@ export class AcademicGradingService {
     if (schoolClass.isActive === false) {
       throw new AcademicGradingError('La classe est inactive', 409, 'CLASS_INACTIVE');
     }
-    const classClosed = period.isCompleted || period.closedClassIds.includes(input.classId);
+    const classClosed = isClassClosedInPeriod(period, input.classId);
     if (classClosed) {
       throw new AcademicGradingError(
         'Cette période est finalisée : ses bulletins ont déjà été générés',
@@ -1142,6 +1168,11 @@ export class AcademicGradingService {
     if (!assigned) {
       throw new AcademicGradingError('Cette matière ne vous est pas attribuée dans cette classe', 403, 'COMPLETION_SCOPE_FORBIDDEN');
     }
+    return teacherId;
+  }
+
+  private async updateCompletionInTransaction(input: CompletionInput, userId: string) {
+    const teacherId = await this.assertTeacherCompletionScope(input, userId);
     const current = await this.repository.getSubjectCompletion(
       input.classId,
       input.subjectId,

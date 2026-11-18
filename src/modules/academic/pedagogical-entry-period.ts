@@ -1,3 +1,4 @@
+import { isClassClosedInPeriod } from './grading-period-capabilities.js';
 import type { GradingPeriodItem } from './academic-grading.types.js';
 
 export type EntryPeriodCode =
@@ -57,7 +58,7 @@ export const resolvePedagogicalEntryPeriod = (
       : date >= finalPeriod.reviewStartDate && finalPeriod.orderIndex === (finalPeriod.type === 'trimester' ? 3 : 2)
         ? 'NEXT_SCHOOL_YEAR_REQUIRED' : 'NEXT_GRADING_PERIOD_REQUIRED',
   };
-  if (target.isCompleted || target.closedClassIds.includes(classId)) return {
+  if (isClassClosedInPeriod(target, classId)) return {
     period: null, state: 'unavailable', code: 'GRADING_PERIOD_CLOSED',
   };
   return { period: target, state: 'open', code: null };

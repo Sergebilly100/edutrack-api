@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import { BUSINESS_DATE_SQL } from '../../shared/database/business-date.js';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
 import { authorizedConductClass, homeroomConductDecider } from '../../shared/database/conduct-decision-scope.js';
@@ -176,6 +177,7 @@ export class ConductRepository {
       SELECT s.id::text, format_person_name(s.first_name, s.last_name) AS full_name, s.matricule, cg.note::text AS final_note
       FROM classes c INNER JOIN grading_periods gp ON gp.school_year_id = c.school_year_id
       INNER JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`gp.id`)}
       LEFT JOIN conduct_grades cg ON cg.student_id = s.id AND cg.grading_period_id = gp.id
       WHERE c.id = ${classId}::uuid AND gp.id = ${gradingPeriodId}::uuid
       ORDER BY s.last_name, s.first_name
@@ -459,6 +461,7 @@ export class ConductRepository {
         FROM target_period gp
         INNER JOIN classes c ON c.school_year_id = gp.school_year_id AND c.id = ${classId}::uuid
         LEFT JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+          AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`gp.id`)}
         LEFT JOIN report_cards rc ON rc.student_id = s.id AND rc.grading_period_id = gp.id
         GROUP BY c.id
       )
@@ -537,6 +540,7 @@ export class ConductRepository {
        AND tci.grading_period_id = ${gradingPeriodId}::uuid
       LEFT JOIN conduct_grades cg ON cg.student_id = s.id AND cg.grading_period_id = ${gradingPeriodId}::uuid
       WHERE ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`${gradingPeriodId}::uuid`)}
       ORDER BY s.last_name, s.first_name
     `);
     return getRows<{

@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
+import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import {
   visibleReportCardRank,
   visibleReportCardRankTied,
@@ -119,6 +120,33 @@ export class ReportCardsRepository {
       ) AS allowed
     `);
     return getRows<{ allowed: boolean }>(result)[0]?.allowed ?? false;
+  }
+
+  /** Évaluations (toutes natures) et bonus / malus de la matière sur la période. */
+  async countSubjectNotes(classId: string, subjectId: string, gradingPeriodId: string): Promise<number> {
+    const result = await this.db.execute<{ total: number }>(sql`
+      SELECT ((SELECT count(*) FROM evaluations WHERE class_id = ${classId}::uuid AND subject_id = ${subjectId}::uuid
+                 AND grading_period_id = ${gradingPeriodId}::uuid)
+            + (SELECT count(*) FROM grade_adjustments WHERE class_id = ${classId}::uuid AND subject_id = ${subjectId}::uuid
+                 AND grading_period_id = ${gradingPeriodId}::uuid))::int AS total
+    `);
+    return getRows<{ total: number }>(result)[0]?.total ?? 0;
+  }
+
+  /** La direction déclare la matière « sans évaluation » : validée à vide, sans moyenne ni ligne de bulletin. */
+  async declareSubjectWithoutEvaluation(input: { classId: string; subjectId: string; gradingPeriodId: string; userId: string }): Promise<void> {
+    await this.db.execute(sql`
+      INSERT INTO class_subject_completion (class_id, subject_id, grading_period_id, status, completed_at, no_evaluation)
+      VALUES (${input.classId}::uuid, ${input.subjectId}::uuid, ${input.gradingPeriodId}::uuid, 'completed', now(), true)
+      ON CONFLICT (class_id, subject_id, grading_period_id) DO UPDATE
+      SET status = 'completed', completed_at = COALESCE(class_subject_completion.completed_at, now()),
+          no_evaluation = true, updated_at = now()
+    `);
+    await this.db.execute(sql`
+      INSERT INTO academic_change_audit (actor_user_id, class_id, subject_id, grading_period_id, operation, old_value, new_value)
+      VALUES (${input.userId}::uuid, ${input.classId}::uuid, ${input.subjectId}::uuid, ${input.gradingPeriodId}::uuid,
+        'subject_declared_empty', NULL, '"no_evaluation"'::jsonb)
+    `);
   }
 
   async isSubjectCompleted(classId: string, subjectId: string, gradingPeriodId: string): Promise<boolean> {
@@ -329,7 +357,7 @@ export class ReportCardsRepository {
 
   async reopenSubject(input: { classId: string; gradingPeriodId: string; subjectId: string; claimId: string; userId: string }): Promise<void> {
     const result = await this.db.execute(sql`
-      UPDATE class_subject_completion SET status = 'in_progress', completed_at = NULL, updated_at = now()
+      UPDATE class_subject_completion SET status = 'in_progress', completed_at = NULL, no_evaluation = false, updated_at = now()
       WHERE class_id = ${input.classId}::uuid AND subject_id = ${input.subjectId}::uuid
         AND grading_period_id = ${input.gradingPeriodId}::uuid AND status = 'completed'
       RETURNING id
@@ -522,12 +550,14 @@ export class ReportCardsRepository {
     `);
   }
 
-  async listClassStudents(classId: string): Promise<Array<{ id: string; fullName: string }>> {
+  /** Élèves de la classe ; avec `gradingPeriodId`, seulement ceux qui font partie de cette période. */
+  async listClassStudents(classId: string, gradingPeriodId?: string): Promise<Array<{ id: string; fullName: string }>> {
     const result = await this.db.execute<{ id: string; full_name: string }>(sql`
       SELECT s.id::text, format_person_name(s.first_name, s.last_name) AS full_name
       FROM students s
       INNER JOIN classes c ON c.id = ${classId}::uuid
       WHERE ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+        ${gradingPeriodId ? sql`AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`${gradingPeriodId}::uuid`)}` : sql``}
       ORDER BY s.last_name ASC, s.first_name ASC
     `);
     return getRows<{ id: string; full_name: string }>(result).map((row) => ({
@@ -845,6 +875,7 @@ export class ReportCardsRepository {
              ,COUNT(DISTINCT cg.student_id)::int AS with_conduct
       FROM classes c
       LEFT JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`${gradingPeriodId}::uuid`)}
       LEFT JOIN student_period_averages spa
         ON spa.student_id = s.id AND spa.grading_period_id = ${gradingPeriodId}::uuid AND spa.subject_id IS NULL
       LEFT JOIN conduct_grades cg ON cg.student_id = s.id AND cg.grading_period_id = ${gradingPeriodId}::uuid
