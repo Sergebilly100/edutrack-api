@@ -160,6 +160,17 @@ export default async function reportCardsController(
     } catch (error) { return handleError(request, reply, error); }
   });
 
+  app.post('/api/v1/report-cards/claims/:id/close', { preHandler: requireReportClaimAccess }, async (request, reply) => {
+    try {
+      const { id } = claimIdParamsSchema.parse(request.params ?? {});
+      const claim = await withTenantSchema(request.claims!.schemaName, db => buildReportCardsService(db).closeClaim({
+        claimId: id, userId: request.user!.userId,
+        canPublish: request.permissions?.has('report_cards.publish') ?? false,
+      }));
+      return reply.send({ claim });
+    } catch (error) { return handleError(request, reply, error); }
+  });
+
   app.get('/api/v1/report-cards/claims/:id', { preHandler: requireReportClaimAccess }, async (request, reply) => {
     try {
       const { id } = claimIdParamsSchema.parse(request.params ?? {});

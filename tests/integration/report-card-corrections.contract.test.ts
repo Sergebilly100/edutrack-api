@@ -303,7 +303,18 @@ describe('C30 tenant migration', () => {
         const grading = new AcademicGradingService(new AcademicGradingRepository(tx as unknown as TenantDb));
         expect(await grading.listTeacherClaims(teacherUser)).toEqual([expect.objectContaining({
           id: created.id, subjectName: 'Anglais', className: '6e A', periodLabel: 'Trimestre 1', studentName: 'KOUAMÉ Serge',
+          requestedByName: 'Direction Test', reason: 'Le parent signale une note de 8 au lieu de 18',
         })]);
+        // Fenêtre de détail du prof : motif, date, élève et notes de l'élève par évaluation.
+        const teacherDetail = await grading.getTeacherClaimDetail(created.id, teacherUser);
+        expect(teacherDetail.claim).toMatchObject({ studentName: 'KOUAMÉ Serge', createdAt: expect.any(String) });
+        expect(teacherDetail.evaluations).toEqual([expect.objectContaining({
+          label: 'Devoir 1', coefficient: 1, score: 8, maxScore: 20, gradedCount: 1, classAverage: 8,
+        })]);
+        expect(teacherDetail.adjustments).toEqual([]);
+        const otherTeacherUser = await one(sql`INSERT INTO users (role, name, password_hash) VALUES ('teacher', 'Autre Prof', 'test') RETURNING id::text`);
+        await tx.execute(sql`INSERT INTO teachers (user_id, username, type) VALUES (${otherTeacherUser}::uuid, 'prof-autre', 'permanent')`);
+        await expect(grading.getTeacherClaimDetail(created.id, otherTeacherUser)).rejects.toMatchObject({ code: 'CLAIM_NOT_FOUND' });
         await grading.upsertGrade(evaluation, { studentId: student, score: 8, maxScore: 20, comment: 'Copie revue' }, teacherUser);
         await expect(grading.respondToClaim(created.id, { outcome: 'grade_maintained', comment: 'Copie revue avec le parent : 8 est juste.' }, teacherUser))
           .resolves.toMatchObject({ status: 'corrected', outcome: 'grade_maintained' });
@@ -311,12 +322,19 @@ describe('C30 tenant migration', () => {
         await expect(grading.respondToClaim(created.id, { outcome: 'corrected' }, teacherUser))
           .rejects.toMatchObject({ code: 'CLAIM_NOT_AWAITING_TEACHER' });
 
+        // La matière revalidée reste « en cours » pour la direction tant qu'elle n'a pas clôturé.
+        expect((await new AcademicGradingRepository(tx as unknown as TenantDb).listCorrectionStatuses(klass, period)).find((item) => item.subjectId === english)).toMatchObject({ status: 'corrected' });
+        await expect(cards.closeClaim({ claimId: created.id, userId: director, canPublish: false })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+        await expect(cards.closeClaim({ claimId: created.id, userId: director, canPublish: true })).resolves.toEqual({ id: created.id, closed: true });
+        await expect(cards.closeClaim({ claimId: created.id, userId: director, canPublish: true })).rejects.toMatchObject({ code: 'CLAIM_NOT_CLOSABLE' });
+        expect((await new AcademicGradingRepository(tx as unknown as TenantDb).listCorrectionStatuses(klass, period)).find((item) => item.subjectId === english)).toBeUndefined();
+
         const { claim, timeline } = await cards.getClaimDetail(created.id);
         expect(claim).toMatchObject({ status: 'corrected', teacher_outcome: 'grade_maintained', teacher_names: ['KONÉ Awa'],
-          requested_by_name: 'Direction Test', period_label: 'Trimestre 1' });
+          requested_by_name: 'Direction Test', period_label: 'Trimestre 1', closed_at: expect.any(String) });
         expect(timeline.map((entry) => entry.operation)).toEqual([
           'claim_created', 'claim_approved', 'correction_opened', 'grade_updated', 'teacher_responded',
-          'averages_recalculated', 'averages_validated', 'claim_corrected',
+          'averages_recalculated', 'averages_validated', 'claim_corrected', 'claim_closed',
         ]);
         expect(timeline.find((entry) => entry.operation === 'grade_updated')).toMatchObject({
           actor_name: 'KONÉ Awa', student_name: 'KOUAMÉ Serge', evaluation_label: 'Devoir 1',

@@ -253,6 +253,23 @@ export class ReportCardsService {
     });
   }
 
+  /**
+   * Clôture une réclamation dont le professeur a répondu, avant génération des bulletins : la
+   * direction prend acte. Après génération, la réclamation se termine à la republication.
+   */
+  async closeClaim(input: { claimId: string; userId: string; canPublish: boolean }) {
+    return this.repository.transaction(async (repository) => {
+      if (!input.canPublish) throw new ReportCardsModuleError('Autorisation de publication requise', 403, 'FORBIDDEN');
+      const claim = await repository.findClaim(input.claimId, true);
+      if (!claim) throw new ReportCardsModuleError('Réclamation introuvable', 404, 'CLAIM_NOT_FOUND');
+      if (claim.status !== 'corrected' || claim.phase !== 'before' || claim.closed_at) {
+        throw new ReportCardsModuleError('Cette réclamation ne peut pas être clôturée maintenant', 409, 'CLAIM_NOT_CLOSABLE');
+      }
+      await repository.closeClaim(claim.id, input.userId);
+      return { id: claim.id, closed: true as const };
+    });
+  }
+
   async listClaims(filters: Parameters<ReportCardsRepository['listClaims']>[0]) {
     if (filters.classId && filters.gradingPeriodId) {
       await this.assertClassPeriodScope(filters.classId, filters.gradingPeriodId);

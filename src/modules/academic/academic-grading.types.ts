@@ -202,8 +202,35 @@ export type TeacherClaimItem = {
   studentId: string | null;
   studentName: string | null;
   reason: string;
+  createdAt: string;
+  requestedByName: string | null;
+  decisionReason: string | null;
   decidedAt: string | null;
   phase: string | null;
+};
+
+/** Une évaluation de la matière, avec la note de l'élève concerné par la réclamation. */
+export type TeacherClaimEvaluation = {
+  id: string;
+  label: string;
+  type: string;
+  evaluationDate: string | null;
+  coefficient: number;
+  /** Note de l'élève concerné ; null pour une réclamation de classe ou une note non saisie. */
+  score: number | null;
+  maxScore: number | null;
+  comment: string | null;
+  gradedCount: number;
+  /** Moyenne de la classe à cette évaluation, ramenée sur 20. */
+  classAverage: number | null;
+};
+
+export type TeacherClaimAdjustment = { id: string; points: number; reason: string; appliesTo: string; evaluationId: string | null };
+
+export type TeacherClaimDetail = {
+  claim: TeacherClaimItem;
+  evaluations: TeacherClaimEvaluation[];
+  adjustments: TeacherClaimAdjustment[];
 };
 
 export type SubjectItem = {

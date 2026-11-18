@@ -9,6 +9,7 @@ import { validatePeriodChange, validatePeriodSequence } from './grading-period-c
 import { isFinalPeriodCalculationStarted, resolvePedagogicalEntryPeriod } from './pedagogical-entry-period.js';
 import type {
   ClaimResponseInput,
+  TeacherClaimDetail,
   CompletionInput,
   CreateEvaluationInput,
   CreateGradingPeriodInput,
@@ -1069,6 +1070,17 @@ export class AcademicGradingService {
   /** Réclamations de bulletin que la direction a confiées au professeur connecté. */
   async listTeacherClaims(userId: string) {
     return this.repository.listTeacherClaims(await this.teacherIdForUser(userId));
+  }
+
+  /** Détail d'une réclamation confiée au professeur : motif, élève, et les notes qu'il peut vérifier. */
+  async getTeacherClaimDetail(claimId: string, userId: string): Promise<TeacherClaimDetail> {
+    const claim = await this.repository.findTeacherClaim(await this.teacherIdForUser(userId), claimId);
+    if (!claim) throw new AcademicGradingError('Réclamation introuvable', 404, 'CLAIM_NOT_FOUND');
+    const scope = { classId: claim.classId, subjectId: claim.subjectId, gradingPeriodId: claim.gradingPeriodId, studentId: claim.studentId };
+    const [evaluations, adjustments] = await Promise.all([
+      this.repository.listClaimEvaluations(scope), this.repository.listClaimAdjustments(scope),
+    ]);
+    return { claim, evaluations, adjustments };
   }
 
   /**

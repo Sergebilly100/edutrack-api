@@ -639,6 +639,18 @@ export default async function academicController(app: FastifyInstance): Promise<
     }
   });
 
+  app.get('/api/v1/academic/teacher/claims/:id', { preHandler: requireTeacher }, async (request, reply) => {
+    try {
+      const { id } = claimResponseParamsSchema.parse(request.params ?? {});
+      const detail = await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
+        buildAcademicGradingService(tenantDb).getTeacherClaimDetail(id, request.user!.userId)
+      );
+      return reply.send(detail);
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
+
   app.post('/api/v1/academic/teacher/claims/:id/response', { preHandler: requireTeacher }, async (request, reply) => {
     try {
       const { id } = claimResponseParamsSchema.parse(request.params ?? {});

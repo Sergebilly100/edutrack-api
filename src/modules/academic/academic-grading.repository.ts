@@ -5,7 +5,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { getPeriodCapabilities } from './grading-period-capabilities.js';
 
-import type { TeacherClaimItem,
+import type { TeacherClaimAdjustment, TeacherClaimEvaluation, TeacherClaimItem,
   CompletionInput,
   CreateEvaluationInput,
   CreateGradingPeriodInput,
@@ -887,22 +887,19 @@ export class AcademicGradingRepository {
       SELECT DISTINCT ON (subject_id) subject_id::text, status FROM report_card_claims
       WHERE class_id = ${classId}::uuid AND grading_period_id = ${gradingPeriodId}::uuid
         AND status IN ('open', 'pending_exceptional_authorization', 'approved', 'corrected', 'regenerated')
+        AND closed_at IS NULL
       ORDER BY subject_id, created_at DESC, id DESC
     `);
     return rows(result).map((row) => ({ subjectId: row.subject_id, status: row.status }));
   }
 
-  /** Réclamations confiées au professeur (matière rouverte, en attente de sa réponse). */
-  async listTeacherClaims(teacherId: string): Promise<TeacherClaimItem[]> {
-    const result = await this.db.execute<{
-      id: string; class_id: string; class_name: string; subject_id: string; subject_name: string;
-      grading_period_id: string; period_label: string; student_id: string | null; student_name: string | null;
-      reason: string; decided_at: string | null; phase: string | null;
-    }>(sql`
+  private claimSelect(teacherId: string, where: ReturnType<typeof sql>) {
+    return sql`
       SELECT r.id::text, r.class_id::text, c.name AS class_name, r.subject_id::text, s.name AS subject_name,
         r.grading_period_id::text, gp.label AS period_label, r.student_id::text,
         CASE WHEN st.id IS NULL THEN NULL ELSE format_person_name(st.first_name, st.last_name) END AS student_name,
-        r.reason, r.decided_at::text, r.phase
+        r.reason, r.created_at::text, requester.name AS requested_by_name, r.decision_reason,
+        r.decided_at::text, r.phase
       FROM report_card_claims r
       JOIN teacher_subject_assignments tsa ON tsa.class_id = r.class_id AND tsa.subject_id = r.subject_id
         AND tsa.teacher_id = ${teacherId}::uuid
@@ -910,14 +907,76 @@ export class AcademicGradingRepository {
       JOIN subjects s ON s.id = r.subject_id
       JOIN grading_periods gp ON gp.id = r.grading_period_id
       LEFT JOIN students st ON st.id = r.student_id
-      WHERE r.status = 'approved'
-      ORDER BY r.decided_at ASC NULLS LAST, r.created_at ASC
-    `);
-    return rows(result).map((row) => ({
+      LEFT JOIN users requester ON requester.id = r.requested_by_user_id
+      WHERE ${where}
+      ORDER BY r.decided_at ASC NULLS LAST, r.created_at ASC`;
+  }
+
+  private toTeacherClaim(row: {
+    id: string; class_id: string; class_name: string; subject_id: string; subject_name: string;
+    grading_period_id: string; period_label: string; student_id: string | null; student_name: string | null;
+    reason: string; created_at: string; requested_by_name: string | null; decision_reason: string | null;
+    decided_at: string | null; phase: string | null;
+  }): TeacherClaimItem {
+    return {
       id: row.id, classId: row.class_id, className: row.class_name, subjectId: row.subject_id,
       subjectName: row.subject_name, gradingPeriodId: row.grading_period_id, periodLabel: row.period_label,
-      studentId: row.student_id, studentName: row.student_name, reason: row.reason,
+      studentId: row.student_id, studentName: row.student_name, reason: row.reason, createdAt: row.created_at,
+      requestedByName: row.requested_by_name, decisionReason: row.decision_reason,
       decidedAt: row.decided_at, phase: row.phase,
+    };
+  }
+
+  /** Réclamations confiées au professeur (matière rouverte, en attente de sa réponse). */
+  async listTeacherClaims(teacherId: string): Promise<TeacherClaimItem[]> {
+    const result = await this.db.execute<Parameters<AcademicGradingRepository['toTeacherClaim']>[0]>(
+      this.claimSelect(teacherId, sql`r.status = 'approved'`));
+    return rows(result).map((row) => this.toTeacherClaim(row));
+  }
+
+  async findTeacherClaim(teacherId: string, claimId: string): Promise<TeacherClaimItem | null> {
+    const result = await this.db.execute<Parameters<AcademicGradingRepository['toTeacherClaim']>[0]>(
+      this.claimSelect(teacherId, sql`r.id = ${claimId}::uuid`));
+    const row = rows(result)[0];
+    return row ? this.toTeacherClaim(row) : null;
+  }
+
+  /** Évaluations de la matière sur la période, avec la note de l'élève visé (s'il y en a un). */
+  async listClaimEvaluations(claim: { classId: string; subjectId: string; gradingPeriodId: string; studentId: string | null }): Promise<TeacherClaimEvaluation[]> {
+    const result = await this.db.execute<{
+      id: string; label: string; type: string; evaluation_date: string | null; coefficient: string;
+      score: string | null; max_score: string | null; comment: string | null; graded_count: number; class_average: string | null;
+    }>(sql`
+      SELECT e.id::text, e.label, e.type::text, e.evaluation_date::text, e.coefficient::text,
+        g.score::text, g.max_score::text, g.comment,
+        (SELECT count(*)::int FROM evaluation_grades x WHERE x.evaluation_id = e.id) AS graded_count,
+        (SELECT round(avg(x.score / NULLIF(x.max_score, 0) * 20), 2)::text FROM evaluation_grades x WHERE x.evaluation_id = e.id) AS class_average
+      FROM evaluations e
+      LEFT JOIN evaluation_grades g ON g.evaluation_id = e.id AND g.student_id = ${claim.studentId}::uuid
+      WHERE e.class_id = ${claim.classId}::uuid AND e.subject_id = ${claim.subjectId}::uuid
+        AND e.grading_period_id = ${claim.gradingPeriodId}::uuid
+      ORDER BY e.evaluation_date NULLS LAST, e.created_at, e.id
+    `);
+    return rows(result).map((row) => ({
+      id: row.id, label: row.label, type: row.type, evaluationDate: row.evaluation_date,
+      coefficient: Number(row.coefficient), score: row.score === null ? null : Number(row.score),
+      maxScore: row.max_score === null ? null : Number(row.max_score), comment: row.comment,
+      gradedCount: row.graded_count, classAverage: row.class_average === null ? null : Number(row.class_average),
+    }));
+  }
+
+  /** Bonus / malus de l'élève visé dans la matière et la période. */
+  async listClaimAdjustments(claim: { classId: string; subjectId: string; gradingPeriodId: string; studentId: string | null }): Promise<TeacherClaimAdjustment[]> {
+    if (!claim.studentId) return [];
+    const result = await this.db.execute<{ id: string; points: string; reason: string; applies_to: string; evaluation_id: string | null }>(sql`
+      SELECT id::text, points::text, reason, applies_to, evaluation_id::text
+      FROM grade_adjustments
+      WHERE student_id = ${claim.studentId}::uuid AND class_id = ${claim.classId}::uuid
+        AND subject_id = ${claim.subjectId}::uuid AND grading_period_id = ${claim.gradingPeriodId}::uuid
+      ORDER BY given_on, created_at
+    `);
+    return rows(result).map((row) => ({
+      id: row.id, points: Number(row.points), reason: row.reason, appliesTo: row.applies_to, evaluationId: row.evaluation_id,
     }));
   }
 

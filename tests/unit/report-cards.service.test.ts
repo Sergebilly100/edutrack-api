@@ -423,7 +423,7 @@ describe('réclamations et autorisation de correction', () => {
     isAssignedSubject: vi.fn(), isSubjectCompleted: vi.fn(), listClaims: vi.fn(), listClassStudents: vi.fn(),
     getCardsPhase: vi.fn(), createClaim: vi.fn(), findClaim: vi.fn(),
     setClaimDecision: vi.fn(), reopenSubject: vi.fn(), invalidateClassCards: vi.fn(),
-    listClaimTeacherUserIds: vi.fn(), insertClaimTeacherNotifications: vi.fn(), cancelClaim: vi.fn(),
+    listClaimTeacherUserIds: vi.fn(), insertClaimTeacherNotifications: vi.fn(), cancelClaim: vi.fn(), closeClaim: vi.fn(),
   };
   const service = new ReportCardsService(scopedRepository as unknown as ReportCardsRepository);
 
@@ -551,6 +551,21 @@ describe('réclamations et autorisation de correction', () => {
     expect(scopedRepository.reopenSubject).not.toHaveBeenCalled();
     expect(scopedRepository.invalidateClassCards).not.toHaveBeenCalled();
     expect(scopedRepository.insertClaimTeacherNotifications).not.toHaveBeenCalled();
+  });
+
+  it('clôture une réclamation corrigée avant génération, une seule fois et avec le droit de décider', async () => {
+    scopedRepository.findClaim.mockResolvedValue({ ...claim, status: 'corrected', phase: 'before', closed_at: null });
+    await expect(service.closeClaim({ claimId: 'claim-1', userId: 'user-1', canPublish: false })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(service.closeClaim({ claimId: 'claim-1', userId: 'user-1', canPublish: true })).resolves.toEqual({ id: 'claim-1', closed: true });
+    expect(scopedRepository.closeClaim).toHaveBeenCalledWith('claim-1', 'user-1');
+    for (const state of [
+      { status: 'corrected', phase: 'before', closed_at: '2026-11-18' },
+      { status: 'corrected', phase: 'published', closed_at: null },
+      { status: 'approved', phase: 'before', closed_at: null },
+    ]) {
+      scopedRepository.findClaim.mockResolvedValue({ ...claim, ...state });
+      await expect(service.closeClaim({ claimId: 'claim-1', userId: 'user-1', canPublish: true })).rejects.toMatchObject({ code: 'CLAIM_NOT_CLOSABLE' });
+    }
   });
 
   it('refuse d’approuver une 2e correction de classe quand les bulletins ont été générés entre-temps', async () => {

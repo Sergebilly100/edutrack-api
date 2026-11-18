@@ -12,7 +12,7 @@ import type { TenantDb } from '../../shared/database/db.js';
 type Rows<T> = { rows?: T[] };
 type ClaimRow = {
   id: string; class_id: string; student_id: string | null; subject_id: string; grading_period_id: string;
-  requested_by_user_id: string; reason: string; status: string; phase: string | null;
+  requested_by_user_id: string; reason: string; status: string; phase: string | null; closed_at: string | null;
 };
 export type ClaimListRow = ClaimRow & {
   school_year_id: string; subject_name: string; class_name: string; period_label: string;
@@ -151,7 +151,7 @@ export class ReportCardsRepository {
   async findClaim(claimId: string, forUpdate = false) {
     const result = await this.db.execute<ClaimRow>(sql`
       SELECT id::text, class_id::text, student_id::text, subject_id::text, grading_period_id::text,
-        requested_by_user_id::text, reason, status, phase
+        requested_by_user_id::text, reason, status, phase, closed_at::text
       FROM report_card_claims WHERE id = ${claimId}::uuid
       ${forUpdate ? sql`FOR UPDATE` : sql``}
     `);
@@ -173,7 +173,7 @@ export class ReportCardsRepository {
           WHERE tsa.class_id = r.class_id AND tsa.subject_id = r.subject_id), ARRAY[]::text[]) AS teacher_names,
         r.teacher_outcome, r.teacher_response,
         r.created_at::text, r.decided_at::text, r.revalidated_at::text, r.teacher_responded_at::text,
-        r.cancelled_at::text, r.regenerated_at::text, r.republished_at::text
+        r.cancelled_at::text, r.closed_at::text, r.regenerated_at::text, r.republished_at::text
       FROM report_card_claims r
       JOIN classes c ON c.id = r.class_id
       JOIN subjects s ON s.id = r.subject_id
@@ -233,6 +233,21 @@ export class ReportCardsRepository {
     `);
   }
 
+  /** Clôture : la direction prend acte de la réponse du professeur (avant génération des bulletins). */
+  async closeClaim(claimId: string, userId: string): Promise<void> {
+    await this.db.execute(sql`
+      UPDATE report_card_claims SET closed_at = now(), closed_by_user_id = ${userId}::uuid
+      WHERE id = ${claimId}::uuid
+    `);
+    await this.db.execute(sql`
+      INSERT INTO academic_change_audit (actor_user_id, class_id, subject_id, grading_period_id,
+        claim_id, operation, old_value, new_value)
+      SELECT ${userId}::uuid, class_id, subject_id, grading_period_id, id, 'claim_closed',
+        jsonb_build_object('status', status), jsonb_build_object('status', status, 'closed', true)
+      FROM report_card_claims WHERE id = ${claimId}::uuid
+    `);
+  }
+
   /** Historique d'UNE réclamation, avec les noms (auteur, élève, évaluation) plutôt que des identifiants. */
   async listClaimTimeline(claimId: string): Promise<ClaimTimelineRow[]> {
     const result = await this.db.execute<ClaimTimelineRow>(sql`
@@ -250,7 +265,7 @@ export class ReportCardsRepository {
         WHEN 'claim_created' THEN 1 WHEN 'claim_approved' THEN 2 WHEN 'claim_refused' THEN 2
         WHEN 'claim_cancelled' THEN 2 WHEN 'correction_opened' THEN 3 WHEN 'teacher_responded' THEN 5
         WHEN 'averages_recalculated' THEN 6 WHEN 'averages_validated' THEN 7 WHEN 'claim_corrected' THEN 8
-        WHEN 'cards_regenerated' THEN 9 WHEN 'cards_republished' THEN 10 ELSE 4 END, a.id
+        WHEN 'claim_closed' THEN 9 WHEN 'cards_regenerated' THEN 10 WHEN 'cards_republished' THEN 11 ELSE 4 END, a.id
     `);
     return getRows<ClaimTimelineRow>(result);
   }

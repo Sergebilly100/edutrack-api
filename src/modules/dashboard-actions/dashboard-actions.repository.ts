@@ -294,7 +294,7 @@ export class DashboardActionsRepository {
 
   /**
    * Réclamations de bulletin qui attendent la direction : décision à prendre, bulletins à régénérer
-   * ou à republier après correction, et réponses récentes du professeur (14 jours) avant génération.
+   * ou à republier après correction, et réponses du professeur à clôturer (avant génération).
    */
   async listClaimsAwaitingDirection(limit = 20): Promise<ClaimAwaitingDirection[]> {
     const result = await this.db.execute<{
@@ -310,7 +310,7 @@ export class DashboardActionsRepository {
       JOIN school_years sy ON sy.id = gp.school_year_id AND sy.status = 'active'
       WHERE r.status IN ('open', 'pending_exceptional_authorization', 'regenerated')
         OR (r.status = 'corrected' AND r.phase <> 'before')
-        OR (r.status = 'corrected' AND r.phase = 'before' AND r.revalidated_at > now() - interval '14 days')
+        OR (r.status = 'corrected' AND r.phase = 'before' AND r.closed_at IS NULL)
       ORDER BY r.created_at ASC
       LIMIT ${limit}
     `);

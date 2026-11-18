@@ -1077,6 +1077,9 @@ export const reportCardClaims = tenant.table('report_card_claims', {
   teacherResponse: text('teacher_response'),
   teacherRespondedAt: timestamp('teacher_responded_at', { withTimezone: true }),
   cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  /** Clôture par la direction après la réponse du professeur (0112). */
+  closedAt: timestamp('closed_at', { withTimezone: true }),
+  closedByUserId: uuid('closed_by_user_id').references(() => users.id),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => ({
   scopeIdx: index('idx_report_card_claims_scope').on(table.gradingPeriodId, table.classId, table.subjectId),

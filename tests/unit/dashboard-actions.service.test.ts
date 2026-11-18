@@ -171,7 +171,7 @@ describe('describeClaimAwaitingDirection', () => {
     expect(describeClaimAwaitingDirection({ ...base, status: 'corrected', phase: 'generated', teacherOutcome: 'corrected' }))
       .toContain('la note est corrigée. Régénérez les bulletins');
     expect(describeClaimAwaitingDirection({ ...base, status: 'corrected', phase: 'before', teacherOutcome: 'grade_maintained' }))
-      .toContain('le professeur maintient la note');
+      .toContain('le professeur maintient la note. Prenez acte puis clôturez-la.');
     expect(describeClaimAwaitingDirection({ ...base, status: 'regenerated', phase: 'published' }))
       .toContain('republiez-les');
   });

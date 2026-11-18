@@ -104,7 +104,7 @@ export const describeClaimAwaitingDirection = (claim: ClaimAwaitingDirection): s
   const answer = claim.teacherOutcome === 'grade_maintained' ? 'le professeur maintient la note' : 'la note est corrigée';
   if (claim.status === 'regenerated') return `Réclamation en ${scope} : bulletins régénérés, republiez-les pour les parents.`;
   if (claim.phase !== 'before') return `Réclamation en ${scope} : ${answer}. Régénérez les bulletins de la classe.`;
-  return `Réclamation en ${scope} : ${answer}. Consultez sa réponse.`;
+  return `Réclamation en ${scope} : ${answer}. Prenez acte puis clôturez-la.`;
 };
 
 export class DashboardActionsService {
