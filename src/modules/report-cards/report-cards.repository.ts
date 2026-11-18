@@ -14,12 +14,26 @@ type ClaimRow = {
   id: string; class_id: string; student_id: string | null; subject_id: string; grading_period_id: string;
   requested_by_user_id: string; reason: string; status: string; phase: string | null;
 };
-type ClaimListRow = ClaimRow & {
-  school_year_id: string; subject_name: string; class_name: string; student_name: string | null; student_matricule: string | null;
-  decided_by_user_id: string | null; decision_reason: string | null;
+export type ClaimListRow = ClaimRow & {
+  school_year_id: string; subject_name: string; class_name: string; period_label: string;
+  student_name: string | null; student_matricule: string | null;
+  requested_by_name: string | null; decided_by_user_id: string | null; decided_by_name: string | null;
+  decision_reason: string | null; teacher_names: string[];
+  teacher_outcome: 'corrected' | 'grade_maintained' | null; teacher_response: string | null;
   created_at: string; decided_at: string | null; revalidated_at: string | null;
+  teacher_responded_at: string | null; cancelled_at: string | null;
   regenerated_at: string | null; republished_at: string | null;
 };
+
+export type ClaimTimelineRow = {
+  id: string; operation: string; created_at: string; actor_name: string | null;
+  student_name: string | null; evaluation_label: string | null; old_value: unknown; new_value: unknown;
+};
+
+/** Statuts qui occupent la matière (une seule réclamation active par matière, 0111). */
+export const ACTIVE_CLAIM_STATUSES = ['open', 'pending_exceptional_authorization', 'approved'] as const;
+/** Statuts d'un cycle de correction de bulletins déjà générés : un seul par classe et période (0111). */
+export const CLASS_CYCLE_CLAIM_STATUSES = [...ACTIVE_CLAIM_STATUSES, 'corrected', 'regenerated'] as const;
 
 const getRows = <T>(result: unknown): T[] => {
   if (typeof result !== 'object' || result === null || !('rows' in result)) {
@@ -144,21 +158,31 @@ export class ReportCardsRepository {
     return getRows<ClaimRow>(result)[0] ?? null;
   }
 
-  async listClaims(filters: { schoolYearId?: string; gradingPeriodId?: string; classId?: string; studentId?: string; subjectId?: string; status?: string }) {
+  async listClaims(filters: { id?: string; schoolYearId?: string; gradingPeriodId?: string; classId?: string; studentId?: string; subjectId?: string; status?: string }) {
     const result = await this.db.execute<ClaimListRow>(sql`
       SELECT r.id::text, r.class_id::text, r.student_id::text, r.subject_id::text, r.grading_period_id::text,
-        gp.school_year_id::text, s.name AS subject_name, c.name AS class_name,
+        gp.school_year_id::text, s.name AS subject_name, c.name AS class_name, gp.label AS period_label,
         CASE WHEN student.id IS NULL THEN NULL ELSE format_person_name(student.first_name, student.last_name) END AS student_name,
         student.matricule AS student_matricule,
-        r.status, r.reason, r.phase, r.requested_by_user_id::text,
-        r.decided_by_user_id::text, r.decision_reason, r.created_at::text,
-        r.decided_at::text, r.revalidated_at::text, r.regenerated_at::text, r.republished_at::text
+        r.status, r.reason, r.phase, r.requested_by_user_id::text, requester.name AS requested_by_name,
+        r.decided_by_user_id::text, decider.name AS decided_by_name, r.decision_reason,
+        COALESCE((SELECT array_agg(DISTINCT tu.name ORDER BY tu.name)
+          FROM teacher_subject_assignments tsa
+          JOIN teachers t ON t.id = tsa.teacher_id AND t.is_blocked = false
+          JOIN users tu ON tu.id = t.user_id AND tu.is_active = true
+          WHERE tsa.class_id = r.class_id AND tsa.subject_id = r.subject_id), ARRAY[]::text[]) AS teacher_names,
+        r.teacher_outcome, r.teacher_response,
+        r.created_at::text, r.decided_at::text, r.revalidated_at::text, r.teacher_responded_at::text,
+        r.cancelled_at::text, r.regenerated_at::text, r.republished_at::text
       FROM report_card_claims r
       JOIN classes c ON c.id = r.class_id
       JOIN subjects s ON s.id = r.subject_id
       LEFT JOIN students student ON student.id = r.student_id
+      LEFT JOIN users requester ON requester.id = r.requested_by_user_id
+      LEFT JOIN users decider ON decider.id = r.decided_by_user_id
       JOIN grading_periods gp ON gp.id = r.grading_period_id AND gp.school_year_id = c.school_year_id
-      WHERE (${filters.schoolYearId ?? null}::uuid IS NULL OR gp.school_year_id = ${filters.schoolYearId ?? null}::uuid)
+      WHERE (${filters.id ?? null}::uuid IS NULL OR r.id = ${filters.id ?? null}::uuid)
+        AND (${filters.schoolYearId ?? null}::uuid IS NULL OR gp.school_year_id = ${filters.schoolYearId ?? null}::uuid)
         AND (${filters.gradingPeriodId ?? null}::uuid IS NULL OR r.grading_period_id = ${filters.gradingPeriodId ?? null}::uuid)
         AND (${filters.classId ?? null}::uuid IS NULL OR r.class_id = ${filters.classId ?? null}::uuid)
         AND (${filters.studentId ?? null}::uuid IS NULL OR r.student_id = ${filters.studentId ?? null}::uuid)
@@ -167,6 +191,68 @@ export class ReportCardsRepository {
       ORDER BY r.created_at DESC
     `);
     return getRows<ClaimListRow>(result);
+  }
+
+  /** Comptes professeurs actifs affectés à la matière dans la classe (destinataires de la réclamation). */
+  async listClaimTeacherUserIds(classId: string, subjectId: string): Promise<string[]> {
+    const result = await this.db.execute<{ user_id: string }>(sql`
+      SELECT DISTINCT u.id::text AS user_id
+      FROM teacher_subject_assignments tsa
+      JOIN teachers t ON t.id = tsa.teacher_id AND t.is_blocked = false
+      JOIN users u ON u.id = t.user_id AND u.is_active = true
+      WHERE tsa.class_id = ${classId}::uuid AND tsa.subject_id = ${subjectId}::uuid
+    `);
+    return getRows<{ user_id: string }>(result).map((row) => row.user_id);
+  }
+
+  /**
+   * Notification in-app du professeur (même canal que les relances de saisie : notifications_log,
+   * type 'custom', kind 'report_card_claim'), écrite dans la transaction de la décision.
+   */
+  async insertClaimTeacherNotifications(input: { claimId: string; teacherUserIds: string[]; message: string; url: string }): Promise<void> {
+    for (const teacherUserId of input.teacherUserIds) {
+      await this.db.execute(sql`
+        INSERT INTO notifications_log (type, channel, recipient_id, recipient_phone, message, status, related_id, metadata, sent_at)
+        VALUES ('custom', 'in_app', ${teacherUserId}::uuid, '', ${input.message}, 'sent', ${input.claimId}::uuid,
+          ${JSON.stringify({ kind: 'report_card_claim', url: input.url, claimId: input.claimId })}::jsonb, NOW())
+      `);
+    }
+  }
+
+  async cancelClaim(claimId: string, userId: string, oldStatus: string): Promise<void> {
+    await this.db.execute(sql`
+      UPDATE report_card_claims SET status = 'cancelled', cancelled_at = now()
+      WHERE id = ${claimId}::uuid
+    `);
+    await this.db.execute(sql`
+      INSERT INTO academic_change_audit (actor_user_id, class_id, subject_id, grading_period_id,
+        claim_id, operation, old_value, new_value)
+      SELECT ${userId}::uuid, class_id, subject_id, grading_period_id, id, 'claim_cancelled',
+        jsonb_build_object('status', ${oldStatus}::text), jsonb_build_object('status', 'cancelled')
+      FROM report_card_claims WHERE id = ${claimId}::uuid
+    `);
+  }
+
+  /** Historique d'UNE réclamation, avec les noms (auteur, élève, évaluation) plutôt que des identifiants. */
+  async listClaimTimeline(claimId: string): Promise<ClaimTimelineRow[]> {
+    const result = await this.db.execute<ClaimTimelineRow>(sql`
+      SELECT a.id::text, a.operation, a.created_at::text, actor.name AS actor_name,
+        CASE WHEN st.id IS NULL THEN NULL ELSE format_person_name(st.first_name, st.last_name) END AS student_name,
+        COALESCE(e.label, a.old_value #>> '{evaluation,label}', a.new_value ->> 'label') AS evaluation_label,
+        a.old_value, a.new_value
+      FROM academic_change_audit a
+      LEFT JOIN users actor ON actor.id = a.actor_user_id
+      LEFT JOIN students st ON st.id = a.student_id
+      LEFT JOIN evaluations e ON e.id = a.evaluation_id
+      WHERE a.claim_id = ${claimId}::uuid
+      -- Les étapes d'une même transaction partagent l'horodatage : l'ordre métier les départage.
+      ORDER BY a.created_at, CASE a.operation
+        WHEN 'claim_created' THEN 1 WHEN 'claim_approved' THEN 2 WHEN 'claim_refused' THEN 2
+        WHEN 'claim_cancelled' THEN 2 WHEN 'correction_opened' THEN 3 WHEN 'teacher_responded' THEN 5
+        WHEN 'averages_recalculated' THEN 6 WHEN 'averages_validated' THEN 7 WHEN 'claim_corrected' THEN 8
+        WHEN 'cards_regenerated' THEN 9 WHEN 'cards_republished' THEN 10 ELSE 4 END, a.id
+    `);
+    return getRows<ClaimTimelineRow>(result);
   }
 
   async getCardsPhase(classId: string, gradingPeriodId: string): Promise<'published' | 'generated' | 'before'> {

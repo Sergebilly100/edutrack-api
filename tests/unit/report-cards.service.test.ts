@@ -423,6 +423,7 @@ describe('réclamations et autorisation de correction', () => {
     isAssignedSubject: vi.fn(), isSubjectCompleted: vi.fn(), listClaims: vi.fn(), listClassStudents: vi.fn(),
     getCardsPhase: vi.fn(), createClaim: vi.fn(), findClaim: vi.fn(),
     setClaimDecision: vi.fn(), reopenSubject: vi.fn(), invalidateClassCards: vi.fn(),
+    listClaimTeacherUserIds: vi.fn(), insertClaimTeacherNotifications: vi.fn(), cancelClaim: vi.fn(),
   };
   const service = new ReportCardsService(scopedRepository as unknown as ReportCardsRepository);
 
@@ -440,19 +441,20 @@ describe('réclamations et autorisation de correction', () => {
     scopedRepository.getCardsPhase.mockResolvedValue('before');
     scopedRepository.createClaim.mockResolvedValue('claim-1');
     scopedRepository.findClaim.mockResolvedValue(claim);
+    scopedRepository.listClaimTeacherUserIds.mockResolvedValue(['teacher-user-1']);
   });
 
   it('accepte une nouvelle réclamation après correction avant génération', async () => {
     scopedRepository.listClaims.mockResolvedValue([{ status: 'corrected', phase: 'before' }]);
-    await expect(service.createClaim({ classId: 'class-1', subjectId: 'subject-1', gradingPeriodId: 'period-1', userId: 'user-1', reason: 'Erreur de note' }))
-      .resolves.toEqual({ id: 'claim-1' });
+    await expect(service.createClaim({ classId: 'class-1', subjectId: 'subject-1', gradingPeriodId: 'period-1', userId: 'user-1', reason: 'Erreur de note', canPublish: false, canCorrectPublished: false }))
+      .resolves.toEqual({ id: 'claim-1', status: 'open', phase: 'before' });
     expect(scopedRepository.createClaim).toHaveBeenCalled();
   });
 
   it('cible un élève confirmé de la classe et refuse un élève extérieur', async () => {
     const input = { classId: 'class-1', studentId: 'student-1', subjectId: 'subject-1',
-      gradingPeriodId: 'period-1', userId: 'user-1', reason: 'Erreur de note' };
-    await expect(service.createClaim(input)).resolves.toEqual({ id: 'claim-1' });
+      gradingPeriodId: 'period-1', userId: 'user-1', reason: 'Erreur de note', canPublish: false, canCorrectPublished: false };
+    await expect(service.createClaim(input)).resolves.toEqual({ id: 'claim-1', status: 'open', phase: 'before' });
     expect(scopedRepository.createClaim).toHaveBeenCalledWith(expect.objectContaining({ studentId: 'student-1' }));
     scopedRepository.createClaim.mockClear();
     await expect(service.createClaim({ ...input, studentId: 'student-exterieur' }))
@@ -460,11 +462,56 @@ describe('réclamations et autorisation de correction', () => {
     expect(scopedRepository.createClaim).not.toHaveBeenCalled();
   });
 
-  it('refuse une deuxième correction ouverte dans la même classe et période', async () => {
-    scopedRepository.listClaims.mockResolvedValue([{ status: 'corrected', phase: 'published' }]);
-    await expect(service.createClaim({ classId: 'class-1', subjectId: 'subject-2', gradingPeriodId: 'period-1', userId: 'user-1', reason: 'Erreur de note' }))
+  // Refonte nov. 2026 (0111) : la règle « une correction par classe » ne vaut plus qu'une fois les
+  // bulletins générés ; avant génération, chaque matière a sa propre réclamation.
+  it('refuse une deuxième correction de bulletins générés dans la même classe et période', async () => {
+    scopedRepository.getCardsPhase.mockResolvedValue('generated');
+    scopedRepository.listClaims.mockResolvedValue([{ subject_id: 'subject-1', status: 'corrected', phase: 'published' }]);
+    await expect(service.createClaim({ classId: 'class-1', subjectId: 'subject-2', gradingPeriodId: 'period-1', userId: 'user-1',
+      reason: 'Erreur de note', canPublish: true, canCorrectPublished: true }))
       .rejects.toMatchObject({ code: 'CLAIM_ALREADY_OPEN' });
     expect(scopedRepository.createClaim).not.toHaveBeenCalled();
+  });
+
+  it('accepte une autre matière de la même classe avant génération, mais pas la même matière', async () => {
+    scopedRepository.listClaims.mockResolvedValue([{ subject_id: 'subject-1', status: 'approved', phase: 'before' }]);
+    const input = { classId: 'class-1', gradingPeriodId: 'period-1', userId: 'user-1', reason: 'Erreur de note',
+      canPublish: false, canCorrectPublished: false };
+    await expect(service.createClaim({ ...input, subjectId: 'subject-2' })).resolves.toMatchObject({ status: 'open' });
+    await expect(service.createClaim({ ...input, subjectId: 'subject-1' })).rejects.toMatchObject({ code: 'CLAIM_ALREADY_OPEN' });
+  });
+
+  it('envoie directement la réclamation au professeur quand l’auteur peut décider', async () => {
+    await expect(service.createClaim({ classId: 'class-1', studentId: 'student-1', subjectId: 'subject-1', gradingPeriodId: 'period-1',
+      userId: 'user-1', reason: 'Erreur de note', canPublish: true, canCorrectPublished: false }))
+      .resolves.toEqual({ id: 'claim-1', status: 'approved', phase: 'before' });
+    expect(scopedRepository.setClaimDecision).toHaveBeenCalledWith('claim-1', expect.objectContaining({ status: 'approved', oldStatus: 'open' }));
+    expect(scopedRepository.reopenSubject).toHaveBeenCalledWith(expect.objectContaining({ claimId: 'claim-1', subjectId: 'subject-1' }));
+    expect(scopedRepository.insertClaimTeacherNotifications).toHaveBeenCalledWith(expect.objectContaining({
+      claimId: 'claim-1', teacherUserIds: ['teacher-user-1'],
+      url: '/academic/notes?classId=class-1&gradingPeriodId=period-1&claimId=claim-1',
+    }));
+  });
+
+  it('attend l’autorisation exceptionnelle après publication sans le droit dédié', async () => {
+    scopedRepository.getCardsPhase.mockResolvedValue('published');
+    await expect(service.createClaim({ classId: 'class-1', subjectId: 'subject-1', gradingPeriodId: 'period-1',
+      userId: 'user-1', reason: 'Erreur de note', canPublish: true, canCorrectPublished: false }))
+      .resolves.toMatchObject({ status: 'pending_exceptional_authorization' });
+    expect(scopedRepository.setClaimDecision).not.toHaveBeenCalled();
+    expect(scopedRepository.insertClaimTeacherNotifications).not.toHaveBeenCalled();
+  });
+
+  it('n’annule qu’une réclamation pas encore confiée au professeur, par son auteur ou un décideur', async () => {
+    scopedRepository.findClaim.mockResolvedValue({ ...claim, status: 'open', requested_by_user_id: 'author' });
+    await expect(service.cancelClaim({ claimId: 'claim-1', userId: 'someone-else', canPublish: false }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(service.cancelClaim({ claimId: 'claim-1', userId: 'author', canPublish: false }))
+      .resolves.toEqual({ id: 'claim-1', status: 'cancelled' });
+    expect(scopedRepository.cancelClaim).toHaveBeenCalledWith('claim-1', 'author', 'open');
+    scopedRepository.findClaim.mockResolvedValue({ ...claim, status: 'approved', requested_by_user_id: 'author' });
+    await expect(service.cancelClaim({ claimId: 'claim-1', userId: 'author', canPublish: true }))
+      .rejects.toMatchObject({ code: 'CLAIM_NOT_CANCELLABLE' });
   });
 
   it('exige le droit de correction publiée sans imposer le rôle directeur', async () => {
@@ -475,6 +522,7 @@ describe('réclamations et autorisation de correction', () => {
     expect(scopedRepository.invalidateClassCards).not.toHaveBeenCalled();
     await expect(service.decideClaim(input)).resolves.toMatchObject({ status: 'approved', phase: 'published' });
     expect(scopedRepository.invalidateClassCards).toHaveBeenCalledWith(expect.objectContaining({ claimId: 'claim-1', classId: 'class-1', reason: 'Erreur confirmée' }));
+    expect(scopedRepository.insertClaimTeacherNotifications).toHaveBeenCalledOnce();
   });
 
   it('ouvre la seule matière avant génération avec le droit de publication', async () => {
@@ -502,5 +550,20 @@ describe('réclamations et autorisation de correction', () => {
     expect(scopedRepository.setClaimDecision).toHaveBeenCalled();
     expect(scopedRepository.reopenSubject).not.toHaveBeenCalled();
     expect(scopedRepository.invalidateClassCards).not.toHaveBeenCalled();
+    expect(scopedRepository.insertClaimTeacherNotifications).not.toHaveBeenCalled();
+  });
+
+  it('refuse d’approuver une 2e correction de classe quand les bulletins ont été générés entre-temps', async () => {
+    scopedRepository.findClaim.mockResolvedValue({ ...claim, subject_id: 'subject-2', status: 'open' });
+    scopedRepository.getCardsPhase.mockResolvedValue('generated');
+    scopedRepository.listClaims.mockResolvedValue([
+      { id: 'claim-0', subject_id: 'subject-1', status: 'approved', phase: 'generated' },
+      { id: 'claim-1', subject_id: 'subject-2', status: 'open', phase: 'before' },
+    ]);
+    await expect(service.decideClaim({ claimId: 'claim-1', decision: 'approved', userId: 'user-1',
+      reason: 'Erreur confirmée', canPublish: true, canCorrectPublished: false }))
+      .rejects.toMatchObject({ code: 'CLAIM_ALREADY_OPEN' });
+    expect(scopedRepository.invalidateClassCards).not.toHaveBeenCalled();
   });
 });
+

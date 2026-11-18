@@ -1072,11 +1072,22 @@ export const reportCardClaims = tenant.table('report_card_claims', {
   revalidatedAt: timestamp('revalidated_at', { withTimezone: true }),
   regeneratedAt: timestamp('regenerated_at', { withTimezone: true }),
   republishedAt: timestamp('republished_at', { withTimezone: true }),
+  /** Réponse du professeur (0111) : 'corrected' ou 'grade_maintained', avec justification. */
+  teacherOutcome: varchar('teacher_outcome', { length: 24 }),
+  teacherResponse: text('teacher_response'),
+  teacherRespondedAt: timestamp('teacher_responded_at', { withTimezone: true }),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => ({
   scopeIdx: index('idx_report_card_claims_scope').on(table.gradingPeriodId, table.classId, table.subjectId),
-  openScopeUnique: uniqueIndex('report_card_claims_open_scope_unique').on(table.gradingPeriodId, table.classId)
-    .where(sql`status IN ('open', 'pending_exceptional_authorization', 'approved') OR (phase <> 'before' AND status IN ('corrected', 'regenerated'))`),
+  // 0111 : une réclamation active par matière ; un seul cycle de correction de bulletins par classe.
+  activeSubjectUnique: uniqueIndex('report_card_claims_active_subject_unique')
+    .on(table.gradingPeriodId, table.classId, table.subjectId)
+    .where(sql`status IN ('open', 'pending_exceptional_authorization', 'approved')`),
+  classCycleUnique: uniqueIndex('report_card_claims_class_cycle_unique').on(table.gradingPeriodId, table.classId)
+    .where(sql`phase <> 'before' AND status IN ('open', 'pending_exceptional_authorization', 'approved', 'corrected', 'regenerated')`),
+  teacherOutcomeCheck: check('report_card_claims_teacher_outcome_check',
+    sql`${table.teacherOutcome} IS NULL OR ${table.teacherOutcome} IN ('corrected', 'grade_maintained')`),
 }));
 
 export const academicChangeAudit = tenant.table('academic_change_audit', {

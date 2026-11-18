@@ -1,6 +1,6 @@
 import { logger } from '../../shared/observability/logger.js';
 import { DashboardActionsRepository } from './dashboard-actions.repository.js';
-import type { ActionItemPriority, SpontaneousGradeAlert } from './dashboard-actions.repository.js';
+import type { ActionItemPriority, ClaimAwaitingDirection, SpontaneousGradeAlert } from './dashboard-actions.repository.js';
 
 /** Résultats des sources, injectés depuis le point de composition. */
 export type MigratedSources = {
@@ -94,6 +94,19 @@ export const spontaneousGradeHref = (grade: SpontaneousGradeAlert): string => {
   return `/academic/evaluations?${params.toString()}`;
 };
 
+/** Ce que la direction doit faire pour une réclamation de bulletin, en une phrase. */
+export const describeClaimAwaitingDirection = (claim: ClaimAwaitingDirection): string => {
+  const scope = `${claim.subjectName} en ${claim.className} (${claim.periodLabel})`;
+  if (claim.status === 'open') return `Réclamation de note en ${scope} : décision à prendre.`;
+  if (claim.status === 'pending_exceptional_authorization') {
+    return `Réclamation de note en ${scope} : les bulletins sont publiés, une autorisation exceptionnelle est nécessaire.`;
+  }
+  const answer = claim.teacherOutcome === 'grade_maintained' ? 'le professeur maintient la note' : 'la note est corrigée';
+  if (claim.status === 'regenerated') return `Réclamation en ${scope} : bulletins régénérés, republiez-les pour les parents.`;
+  if (claim.phase !== 'before') return `Réclamation en ${scope} : ${answer}. Régénérez les bulletins de la classe.`;
+  return `Réclamation en ${scope} : ${answer}. Consultez sa réponse.`;
+};
+
 export class DashboardActionsService {
   constructor(private readonly repository: DashboardActionsRepository) {}
 
@@ -165,6 +178,13 @@ export class DashboardActionsService {
       message: `En ${row.className} (${row.periodLabel}), les moyennes de ${plural(row.incomplete, 'matière')} ne sont pas validées : les bulletins ne peuvent pas être générés. Les professeurs doivent clôturer ces matières.`,
     })));
 
+    await sync('report_card_claim_action', async () =>
+      (await this.repository.listClaimsAwaitingDirection()).map((claim) => ({
+        referenceId: claim.claimId,
+        priority: (claim.status === 'corrected' && claim.phase === 'before' ? 'low' : 'medium') as ActionItemPriority,
+        message: describeClaimAwaitingDirection(claim),
+      })));
+
     if (sources.config) {
       const config = sources.config;
       for (const rule of CONFIG_RULES) {
@@ -199,17 +219,20 @@ export class DashboardActionsService {
 
   /** Éléments ouverts ; une note spontanée porte le lien vers son évaluation. */
   async listOpen() {
-    const items = await this.repository.listOpen();
-    if (!items.some((item) => item.type === 'spontaneous_grade_high')) {
-      return items.map((item) => ({ ...item, href: null as string | null }));
-    }
+    const items = (await this.repository.listOpen()).map((item) => ({
+      ...item,
+      // Une réclamation de bulletin ouvre directement son détail.
+      href: item.type === 'report_card_claim_action' && item.referenceId
+        ? `/academic/report-card-claims?claimId=${item.referenceId}` : null as string | null,
+    }));
+    if (!items.some((item) => item.type === 'spontaneous_grade_high')) return items;
     const grades = new Map(
       (await this.repository.listHighSpontaneousGrades(SPONTANEOUS_GRADE_ALERT_THRESHOLD))
         .map((grade) => [grade.evaluationId, grade])
     );
     return items.map((item) => {
       const grade = item.type === 'spontaneous_grade_high' && item.referenceId ? grades.get(item.referenceId) : undefined;
-      return { ...item, href: grade ? spontaneousGradeHref(grade) : null };
+      return grade ? { ...item, href: spontaneousGradeHref(grade) } : item;
     });
   }
 

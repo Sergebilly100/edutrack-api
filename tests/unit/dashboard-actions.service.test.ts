@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DashboardActionsRepository } from '../../src/modules/dashboard-actions/dashboard-actions.repository.js';
-import { DashboardActionsService } from '../../src/modules/dashboard-actions/dashboard-actions.service.js';
+import { DashboardActionsService, describeClaimAwaitingDirection } from '../../src/modules/dashboard-actions/dashboard-actions.service.js';
 
 const build = (riskCounts: Record<string, number>) => {
   const replaceType = vi.fn().mockResolvedValue(undefined);
@@ -11,6 +11,7 @@ const build = (riskCounts: Record<string, number>) => {
     countTeachersAtRisk: vi.fn().mockResolvedValue(1),
     listBlockedClasses: vi.fn().mockResolvedValue([{ classId: 'c1', className: '6ème A', periodLabel: 'Trimestre 2', incomplete: 1 }]),
     listHighSpontaneousGrades: vi.fn().mockResolvedValue([]),
+    listClaimsAwaitingDirection: vi.fn().mockResolvedValue([]),
   };
   return { service: new DashboardActionsService(repository as unknown as DashboardActionsRepository), replaceType };
 };
@@ -159,5 +160,19 @@ describe('recalcul isolé par source', () => {
     expect(types).not.toContain('report_cards_blocked');
     expect(types).toEqual(expect.arrayContaining(['spontaneous_grade_high', 'payment_reminder_needed', 'dossier_incomplete']));
     expect(result.failed).toEqual(['report_cards_blocked']);
+  });
+});
+
+describe('describeClaimAwaitingDirection', () => {
+  const base = { claimId: 'c', subjectName: 'Anglais', className: '6ème A', periodLabel: 'Trimestre 3', teacherOutcome: null };
+  it('formule l’action attendue de la direction selon l’étape', () => {
+    expect(describeClaimAwaitingDirection({ ...base, status: 'open', phase: 'before' }))
+      .toBe('Réclamation de note en Anglais en 6ème A (Trimestre 3) : décision à prendre.');
+    expect(describeClaimAwaitingDirection({ ...base, status: 'corrected', phase: 'generated', teacherOutcome: 'corrected' }))
+      .toContain('la note est corrigée. Régénérez les bulletins');
+    expect(describeClaimAwaitingDirection({ ...base, status: 'corrected', phase: 'before', teacherOutcome: 'grade_maintained' }))
+      .toContain('le professeur maintient la note');
+    expect(describeClaimAwaitingDirection({ ...base, status: 'regenerated', phase: 'published' }))
+      .toContain('republiez-les');
   });
 });

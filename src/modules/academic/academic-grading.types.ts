@@ -177,6 +177,35 @@ export type UpdateEvaluationInput = z.infer<typeof updateEvaluationBodySchema>;
 export type UpsertEvaluationGradeInput = z.infer<typeof upsertEvaluationGradeBodySchema>;
 export type CompletionInput = z.infer<typeof completionBodySchema>;
 
+/**
+ * Réponse du professeur à une réclamation de bulletin (refonte nov. 2026) : la note a été corrigée,
+ * ou elle est maintenue (justification obligatoire). Dans les deux cas les moyennes sont revalidées.
+ */
+export const claimResponseBodySchema = z.object({
+  outcome: z.enum(['corrected', 'grade_maintained']),
+  comment: z.string().trim().max(2000).optional(),
+}).refine((body) => body.outcome !== 'grade_maintained' || (body.comment?.length ?? 0) >= 10, {
+  message: 'Expliquez en au moins 10 caractères pourquoi la note est maintenue',
+  path: ['comment'],
+});
+export const claimResponseParamsSchema = z.object({ id: z.string().uuid() });
+export type ClaimResponseInput = z.infer<typeof claimResponseBodySchema>;
+
+export type TeacherClaimItem = {
+  id: string;
+  classId: string;
+  className: string;
+  subjectId: string;
+  subjectName: string;
+  gradingPeriodId: string;
+  periodLabel: string;
+  studentId: string | null;
+  studentName: string | null;
+  reason: string;
+  decidedAt: string | null;
+  phase: string | null;
+};
+
 export type SubjectItem = {
   id: string;
   levelId: string;

@@ -47,7 +47,7 @@ export const reportCardClaimQuerySchema = z.object({
   classId: z.string().uuid().optional(),
   studentId: z.string().uuid().optional(),
   subjectId: z.string().uuid().optional(),
-  status: z.enum(['open', 'pending_exceptional_authorization', 'approved', 'refused', 'corrected', 'regenerated', 'republished']).optional(),
+  status: z.enum(['open', 'pending_exceptional_authorization', 'approved', 'refused', 'cancelled', 'corrected', 'regenerated', 'republished']).optional(),
 });
 
 export const claimIdParamsSchema = z.object({ id: z.string().uuid() });

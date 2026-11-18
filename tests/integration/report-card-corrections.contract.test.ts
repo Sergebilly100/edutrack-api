@@ -39,12 +39,17 @@ describe('C30 tenant migration', () => {
         expect(guards.rows.map((row) => row.tgname)).toEqual([
           'academic_change_audit_immutable', 'report_card_versions_guard',
         ]);
-        const index = await tx.execute<{ indexdef: string }>(sql`
-          SELECT indexdef FROM pg_indexes WHERE schemaname = ${schema}
-            AND indexname = 'report_card_claims_open_scope_unique'
+        // 0111 : une réclamation active par matière ; un seul cycle de correction de bulletins par classe.
+        const indexes = await tx.execute<{ indexname: string; indexdef: string }>(sql`
+          SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = ${schema}
+            AND indexname LIKE 'report_card_claims_%unique' ORDER BY indexname
         `);
-        expect(index.rows[0]?.indexdef).toContain('(grading_period_id, class_id)');
-        expect(index.rows[0]?.indexdef).toMatch(/phase.*before/);
+        expect(indexes.rows.map((row) => row.indexname)).toEqual([
+          'report_card_claims_active_subject_unique', 'report_card_claims_class_cycle_unique',
+        ]);
+        expect(indexes.rows[0]!.indexdef).toContain('(grading_period_id, class_id, subject_id)');
+        expect(indexes.rows[1]!.indexdef).toContain('(grading_period_id, class_id)');
+        expect(indexes.rows[1]!.indexdef).toMatch(/phase.*before/);
         throw new Error('ROLLBACK_C30_MIGRATION_TEST');
       })).rejects.toThrow('ROLLBACK_C30_MIGRATION_TEST');
     } finally {
@@ -128,11 +133,12 @@ describe('C30 tenant migration', () => {
           INSERT INTO students (first_name, last_name) VALUES ('Autre', 'Classe') RETURNING id::text
         `)).rows[0]!.id;
         await expect(cards.createClaim({ classId: klass, studentId: outsideStudent, subjectId: subject,
-          gradingPeriodId: period, userId: director, reason: 'La note publiée est incorrecte' }))
+          gradingPeriodId: period, userId: director, reason: 'La note publiée est incorrecte',
+          canPublish: false, canCorrectPublished: false }))
           .rejects.toMatchObject({ code: 'CLAIM_STUDENT_CLASS_MISMATCH' });
         const { id: claimId } = await cards.createClaim({
           classId: klass, studentId: students[0], subjectId: subject, gradingPeriodId: period, userId: director,
-          reason: 'Une note publiée est incorrecte',
+          reason: 'Une note publiée est incorrecte', canPublish: true, canCorrectPublished: false,
         });
         expect(await cards.listClaims({ classId: klass, studentId: students[0] })).toMatchObject([
           // Audit T12 (C5) : nom au format « NOM Prénom » (format_person_name, 0102).
@@ -236,6 +242,91 @@ describe('C30 tenant migration', () => {
         if (error instanceof Error && 'cause' in error && error.cause) throw error.cause;
         throw error;
       })).rejects.toThrow('ROLLBACK_C30_LIFECYCLE_TEST');
+    } finally {
+      await pool.end();
+    }
+  }, 120_000);
+
+  it('confie la réclamation au professeur, qui la voit, répond « note maintenue » et revalide la matière', async () => {
+    const schema = `school_demo_c30_${randomBytes(4).toString('hex')}`;
+    const statements = await loadDemoMigrations(schema);
+    const pool = new Pool({ connectionString: process.env.DATABASE_URL_TEST, max: 1 });
+    try {
+      await expect(drizzle(pool).transaction(async (tx) => {
+        await new DemoRepository(tx as unknown as TenantDb).migrate(schema, statements);
+        const one = async (query: ReturnType<typeof sql>) => (await tx.execute<{ id: string }>(query)).rows[0]!.id;
+        const director = await one(sql`INSERT INTO users (role, name, password_hash) VALUES ('director', 'Direction Test', 'test') RETURNING id::text`);
+        const teacherUser = await one(sql`INSERT INTO users (role, name, password_hash) VALUES ('teacher', 'KONÉ Awa', 'test') RETURNING id::text`);
+        const teacher = await one(sql`INSERT INTO teachers (user_id, username, type) VALUES (${teacherUser}::uuid, 'prof-claim', 'permanent') RETURNING id::text`);
+        const year = await one(sql`INSERT INTO school_years (label, start_date, end_date, end_of_year_review_start_date, status)
+          VALUES ('Réclamation test', '2026-09-01', '2027-07-01', '2027-06-01', 'active') RETURNING id::text`);
+        const level = await one(sql`INSERT INTO levels (name, order_index) VALUES ('6e R', 1) RETURNING id::text`);
+        const klass = await one(sql`INSERT INTO classes (name, level_id, school_year_id) VALUES ('6e A', ${level}::uuid, ${year}::uuid) RETURNING id::text`);
+        const english = await one(sql`INSERT INTO subjects (level_id, name, coefficient) VALUES (${level}::uuid, 'Anglais', 2) RETURNING id::text`);
+        const maths = await one(sql`INSERT INTO subjects (level_id, name, coefficient) VALUES (${level}::uuid, 'Mathématiques', 4) RETURNING id::text`);
+        const period = await one(sql`INSERT INTO grading_periods (school_year_id, type, order_index, label, start_date, review_start_date, end_date)
+          VALUES (${year}::uuid, 'trimester', 1, 'Trimestre 1', '2026-09-01', '2026-11-01', '2026-12-01') RETURNING id::text`);
+        for (const subject of [english, maths]) {
+          await tx.execute(sql`INSERT INTO teacher_subject_assignments (teacher_id, subject_id, class_id)
+            VALUES (${teacher}::uuid, ${subject}::uuid, ${klass}::uuid)`);
+          await tx.execute(sql`INSERT INTO class_subject_completion (class_id, subject_id, grading_period_id, status, completed_at)
+            VALUES (${klass}::uuid, ${subject}::uuid, ${period}::uuid, 'completed', now())`);
+        }
+        const student = await one(sql`INSERT INTO students (first_name, last_name) VALUES ('Serge', 'Kouamé') RETURNING id::text`);
+        await tx.execute(sql`INSERT INTO enrollments (student_id, class_id, school_year_id, type, status)
+          VALUES (${student}::uuid, ${klass}::uuid, ${year}::uuid, 'new_registration', 'confirmed')`);
+        const evaluation = await one(sql`INSERT INTO evaluations (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label)
+          VALUES (${english}::uuid, ${klass}::uuid, ${period}::uuid, ${teacher}::uuid, 'scheduled', 1, 'Devoir 1') RETURNING id::text`);
+        await tx.execute(sql`INSERT INTO evaluation_grades (evaluation_id, student_id, score, max_score)
+          VALUES (${evaluation}::uuid, ${student}::uuid, 8, 20)`);
+
+        const cards = new ReportCardsService(new ReportCardsRepository(tx as unknown as TenantDb));
+        // La direction (droit de publier) envoie directement la réclamation au professeur.
+        const created = await cards.createClaim({ classId: klass, studentId: student, subjectId: english, gradingPeriodId: period,
+          userId: director, reason: 'Le parent signale une note de 8 au lieu de 18', canPublish: true, canCorrectPublished: false });
+        expect(created).toMatchObject({ status: 'approved', phase: 'before' });
+        // Une autre matière de la même classe peut faire l'objet d'une réclamation en parallèle (0111).
+        await expect(cards.createClaim({ classId: klass, subjectId: maths, gradingPeriodId: period, userId: director,
+          reason: 'Moyenne de classe incohérente', canPublish: false, canCorrectPublished: false }))
+          .resolves.toMatchObject({ status: 'open' });
+        await expect(cards.createClaim({ classId: klass, subjectId: english, gradingPeriodId: period, userId: director,
+          reason: 'Doublon de la même matière', canPublish: false, canCorrectPublished: false }))
+          .rejects.toMatchObject({ code: 'CLAIM_ALREADY_OPEN' });
+
+        const notification = await tx.execute<{ recipient_id: string; message: string; metadata: { kind: string; url: string } }>(sql`
+          SELECT recipient_id::text, message, metadata FROM notifications_log WHERE related_id = ${created.id}::uuid`);
+        expect(notification.rows).toHaveLength(1);
+        expect(notification.rows[0]).toMatchObject({ recipient_id: teacherUser,
+          metadata: { kind: 'report_card_claim', url: `/academic/notes?classId=${klass}&gradingPeriodId=${period}&claimId=${created.id}` } });
+        expect(notification.rows[0]!.message).toContain('Anglais en 6e A (Trimestre 1) pour KOUAMÉ Serge');
+
+        const grading = new AcademicGradingService(new AcademicGradingRepository(tx as unknown as TenantDb));
+        expect(await grading.listTeacherClaims(teacherUser)).toEqual([expect.objectContaining({
+          id: created.id, subjectName: 'Anglais', className: '6e A', periodLabel: 'Trimestre 1', studentName: 'KOUAMÉ Serge',
+        })]);
+        await grading.upsertGrade(evaluation, { studentId: student, score: 8, maxScore: 20, comment: 'Copie revue' }, teacherUser);
+        await expect(grading.respondToClaim(created.id, { outcome: 'grade_maintained', comment: 'Copie revue avec le parent : 8 est juste.' }, teacherUser))
+          .resolves.toMatchObject({ status: 'corrected', outcome: 'grade_maintained' });
+        expect(await grading.listTeacherClaims(teacherUser)).toEqual([]);
+        await expect(grading.respondToClaim(created.id, { outcome: 'corrected' }, teacherUser))
+          .rejects.toMatchObject({ code: 'CLAIM_NOT_AWAITING_TEACHER' });
+
+        const { claim, timeline } = await cards.getClaimDetail(created.id);
+        expect(claim).toMatchObject({ status: 'corrected', teacher_outcome: 'grade_maintained', teacher_names: ['KONÉ Awa'],
+          requested_by_name: 'Direction Test', period_label: 'Trimestre 1' });
+        expect(timeline.map((entry) => entry.operation)).toEqual([
+          'claim_created', 'claim_approved', 'correction_opened', 'grade_updated', 'teacher_responded',
+          'averages_recalculated', 'averages_validated', 'claim_corrected',
+        ]);
+        expect(timeline.find((entry) => entry.operation === 'grade_updated')).toMatchObject({
+          actor_name: 'KONÉ Awa', student_name: 'KOUAMÉ Serge', evaluation_label: 'Devoir 1',
+        });
+        throw new Error('ROLLBACK_CLAIM_TEACHER_TEST');
+      }).catch((error: unknown) => {
+        if (error instanceof Error && error.message === 'ROLLBACK_CLAIM_TEACHER_TEST') throw error;
+        if (error instanceof Error && 'cause' in error && error.cause) throw error.cause;
+        throw error;
+      })).rejects.toThrow('ROLLBACK_CLAIM_TEACHER_TEST');
     } finally {
       await pool.end();
     }

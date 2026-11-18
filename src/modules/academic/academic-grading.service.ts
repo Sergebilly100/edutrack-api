@@ -8,6 +8,7 @@ import { AcademicGradingRepository, type GradeAdjustmentItem } from './academic-
 import { validatePeriodChange, validatePeriodSequence } from './grading-period-capabilities.js';
 import { isFinalPeriodCalculationStarted, resolvePedagogicalEntryPeriod } from './pedagogical-entry-period.js';
 import type {
+  ClaimResponseInput,
   CompletionInput,
   CreateEvaluationInput,
   CreateGradingPeriodInput,
@@ -1063,6 +1064,35 @@ export class AcademicGradingService {
       await this.repository.deleteAverage(studentId, gradingPeriodId, null);
     }
     return { subjects, generalAverage };
+  }
+
+  /** Réclamations de bulletin que la direction a confiées au professeur connecté. */
+  async listTeacherClaims(userId: string) {
+    return this.repository.listTeacherClaims(await this.teacherIdForUser(userId));
+  }
+
+  /**
+   * Réponse du professeur à une réclamation : sa réponse est enregistrée, puis les moyennes de la
+   * matière sont revalidées dans la même transaction (la réclamation passe alors à « corrigée »).
+   * Si la revalidation échoue (note manquante, bonus en attente…), rien n'est enregistré.
+   */
+  async respondToClaim(claimId: string, input: ClaimResponseInput, userId: string) {
+    return this.repository.transaction(async (repository) => {
+      const claim = await repository.findClaimForResponse(claimId);
+      if (!claim) throw new AcademicGradingError('Réclamation introuvable', 404, 'CLAIM_NOT_FOUND');
+      if (claim.status !== 'approved') {
+        throw new AcademicGradingError('Cette réclamation n’attend plus de réponse', 409, 'CLAIM_NOT_AWAITING_TEACHER');
+      }
+      const teacherId = await new AcademicGradingService(repository).teacherIdForUser(userId);
+      if (!(await repository.hasTeacherSubjectAssignment(teacherId, claim.subjectId, claim.classId))) {
+        throw new AcademicGradingError('Cette matière ne vous est pas attribuée dans cette classe', 403, 'CLAIM_SCOPE_FORBIDDEN');
+      }
+      await repository.recordClaimResponse({ claimId, userId, outcome: input.outcome, comment: input.comment || null });
+      await new AcademicGradingService(repository).updateCompletionInTransaction({
+        classId: claim.classId, subjectId: claim.subjectId, gradingPeriodId: claim.gradingPeriodId, status: 'completed',
+      }, userId);
+      return { id: claimId, status: 'corrected' as const, outcome: input.outcome };
+    });
   }
 
   async updateCompletion(input: CompletionInput, userId: string) {

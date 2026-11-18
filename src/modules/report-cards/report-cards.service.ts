@@ -1,5 +1,6 @@
 import { formatTeacherLabel } from '../../shared/pdf/report-card-format.js';
-import { ReportCardsRepository } from './report-cards.repository.js';
+import { emit } from '../../shared/events/event-bus.js';
+import { ACTIVE_CLAIM_STATUSES, CLASS_CYCLE_CLAIM_STATUSES, ReportCardsRepository } from './report-cards.repository.js';
 import type { ReportCardPdfPayload, ReportCardLinePayload } from '../../shared/pdf/index.js';
 import type { ClassReadiness, ReportCardDetail } from './report-cards.types.js';
 
@@ -64,6 +65,68 @@ export const computeWeightedGeneralAverage = (
   return Math.round((weightedTotal / totalCoefficient) * 1000) / 1000;
 };
 
+export type ClaimStatus = 'open' | 'pending_exceptional_authorization' | 'approved' | 'refused' | 'cancelled'
+  | 'corrected' | 'regenerated' | 'republished';
+export type ClaimEventContext = { tenantId?: string; schemaName: string };
+export type ClaimCreateInput = {
+  classId: string; studentId?: string; subjectId: string; gradingPeriodId: string; userId: string; reason: string;
+  canPublish: boolean; canCorrectPublished: boolean; context?: ClaimEventContext;
+};
+type ClaimAssignment = { claimId: string; teacherUserIds: string[]; subjectName: string; className: string; url: string };
+
+/**
+ * Règles d'unicité (0111) : une réclamation active par matière ; une fois les bulletins générés,
+ * un seul cycle de correction par classe et période (la régénération porte sur toute la classe).
+ */
+export const assertNoConflictingClaim = (
+  existing: ReadonlyArray<{ subject_id: string; status: string; phase: string | null }>,
+  target: { subjectId: string; phase: 'before' | 'generated' | 'published' },
+): void => {
+  if (existing.some((claim) => claim.subject_id === target.subjectId
+    && (ACTIVE_CLAIM_STATUSES as readonly string[]).includes(claim.status))) {
+    throw new ReportCardsModuleError('Une réclamation est déjà en cours pour cette matière', 409, 'CLAIM_ALREADY_OPEN');
+  }
+  // Avant génération, des matières différentes se corrigent en parallèle. Après génération, la
+  // régénération touche toute la classe : une seule correction à la fois.
+  const classCycleBusy = target.phase !== 'before' && existing.some((claim) => claim.phase !== 'before'
+    && (CLASS_CYCLE_CLAIM_STATUSES as readonly string[]).includes(claim.status));
+  if (classCycleBusy) {
+    throw new ReportCardsModuleError('Une correction des bulletins est déjà en cours pour cette classe et cette période', 409, 'CLAIM_ALREADY_OPEN');
+  }
+};
+
+export const claimTeacherUrl = (claim: { id: string; class_id: string; grading_period_id: string }): string =>
+  `/academic/notes?classId=${claim.class_id}&gradingPeriodId=${claim.grading_period_id}&claimId=${claim.id}`;
+
+/** Réouvre la matière (ou invalide les bulletins de la classe) et prévient le(s) professeur(s), dans la transaction. */
+const approveClaimInTransaction = async (
+  repository: ReportCardsRepository,
+  input: { claim: { id: string; class_id: string; subject_id: string; grading_period_id: string; status: string };
+    phase: 'before' | 'generated' | 'published'; userId: string; reason: string },
+): Promise<ClaimAssignment> => {
+  const { claim, phase } = input;
+  await repository.setClaimDecision(claim.id, { status: 'approved', phase, userId: input.userId, reason: input.reason, oldStatus: claim.status });
+  const scope = { classId: claim.class_id, subjectId: claim.subject_id,
+    gradingPeriodId: claim.grading_period_id, claimId: claim.id, userId: input.userId, reason: input.reason };
+  if (phase === 'before') await repository.reopenSubject(scope);
+  else await repository.invalidateClassCards(scope);
+  const [detail] = await repository.listClaims({ id: claim.id });
+  const teacherUserIds = await repository.listClaimTeacherUserIds(claim.class_id, claim.subject_id);
+  const url = claimTeacherUrl(claim);
+  const target = detail?.student_name ? ` pour ${detail.student_name}` : '';
+  const message = `La direction vous demande de vérifier les notes de ${detail?.subject_name ?? 'votre matière'} en ${detail?.class_name ?? 'classe'} (${detail?.period_label ?? 'période'})${target}. Corrigez la note si besoin, puis revalidez les moyennes.`;
+  await repository.insertClaimTeacherNotifications({ claimId: claim.id, teacherUserIds, message, url });
+  return { claimId: claim.id, teacherUserIds, subjectName: detail?.subject_name ?? '', className: detail?.class_name ?? '', url };
+};
+
+/** Push après validation de la transaction ; un échec n'annule jamais la décision. */
+const emitClaimAssigned = (context: ClaimEventContext | undefined, assignment: ClaimAssignment): void => {
+  if (!context || assignment.teacherUserIds.length === 0) return;
+  emit('report_card.claim_assigned', {
+    tenantId: context.tenantId ?? '', schemaName: context.schemaName, ...assignment,
+  });
+};
+
 export class ReportCardsService {
   constructor(private readonly repository: ReportCardsRepository) {}
 
@@ -96,8 +159,13 @@ export class ReportCardsService {
     }
   }
 
-  async createClaim(input: { classId: string; studentId?: string; subjectId: string; gradingPeriodId: string; userId: string; reason: string }) {
-    return this.repository.transaction(async (repository) => {
+  /**
+   * Ouvre une réclamation (refonte nov. 2026). Quand l'auteur a le droit de publier (et, après publication,
+   * le droit de correction exceptionnelle), la réclamation part directement chez le professeur : la
+   * direction ne s'approuve plus elle-même. Sinon elle attend la décision de la direction.
+   */
+  async createClaim(input: ClaimCreateInput) {
+    const result = await this.repository.transaction(async (repository) => {
       await repository.lockClassPeriod(input.classId, input.gradingPeriodId);
       const klass = await repository.findClassContext(input.classId);
       const period = await repository.findGradingPeriod(input.gradingPeriodId);
@@ -112,21 +180,32 @@ export class ReportCardsService {
       if (input.studentId && !(await repository.listClassStudents(input.classId)).some((student) => student.id === input.studentId)) {
         throw new ReportCardsModuleError('Cet élève ne fait pas partie de la classe', 400, 'CLAIM_STUDENT_CLASS_MISMATCH');
       }
+      // Le conflit d'abord : une matière déjà rouverte par une réclamation n'est plus « validée ».
+      const phase = await repository.getCardsPhase(input.classId, input.gradingPeriodId);
+      const existing = await repository.listClaims({ classId: input.classId, gradingPeriodId: input.gradingPeriodId });
+      assertNoConflictingClaim(existing, { subjectId: input.subjectId, phase });
       if (!(await repository.isSubjectCompleted(input.classId, input.subjectId, input.gradingPeriodId))) {
         throw new ReportCardsModuleError('Les moyennes de cette matière ne sont pas validées', 409, 'CLAIM_SUBJECT_NOT_COMPLETED');
       }
-      const existing = await repository.listClaims({ classId: input.classId, gradingPeriodId: input.gradingPeriodId });
-      if (existing.some((claim) => ['open', 'pending_exceptional_authorization', 'approved'].includes(claim.status)
-        || (claim.phase !== 'before' && ['corrected', 'regenerated'].includes(claim.status)))) {
-        throw new ReportCardsModuleError('Une correction est déjà en cours pour cette classe et cette période', 409, 'CLAIM_ALREADY_OPEN');
-      }
-      const phase = await repository.getCardsPhase(input.classId, input.gradingPeriodId);
-      return { id: await repository.createClaim({ ...input, phase, status: phase === 'published' ? 'pending_exceptional_authorization' : 'open' }) };
+      const status = phase === 'published' ? 'pending_exceptional_authorization' : 'open';
+      const id = await repository.createClaim({
+        classId: input.classId, studentId: input.studentId, subjectId: input.subjectId,
+        gradingPeriodId: input.gradingPeriodId, userId: input.userId, reason: input.reason, status, phase,
+      });
+      const canApproveNow = input.canPublish && (phase !== 'published' || input.canCorrectPublished);
+      if (!canApproveNow) return { id, status: status as ClaimStatus, phase, assignment: null };
+      const assignment = await approveClaimInTransaction(repository, {
+        claim: { id, class_id: input.classId, subject_id: input.subjectId, grading_period_id: input.gradingPeriodId, status },
+        phase, userId: input.userId, reason: input.reason,
+      });
+      return { id, status: 'approved' as ClaimStatus, phase, assignment };
     });
+    if (result.assignment) emitClaimAssigned(input.context, result.assignment);
+    return { id: result.id, status: result.status, phase: result.phase };
   }
 
-  async decideClaim(input: { claimId: string; decision: 'approved' | 'refused'; userId: string; reason: string; canPublish: boolean; canCorrectPublished: boolean }) {
-    return this.repository.transaction(async (repository) => {
+  async decideClaim(input: { claimId: string; decision: 'approved' | 'refused'; userId: string; reason: string; canPublish: boolean; canCorrectPublished: boolean; context?: ClaimEventContext }) {
+    const result = await this.repository.transaction(async (repository) => {
       const claim = await repository.findClaim(input.claimId, true);
       if (!claim) throw new ReportCardsModuleError('Réclamation introuvable', 404, 'CLAIM_NOT_FOUND');
       await repository.lockClassPeriod(claim.class_id, claim.grading_period_id);
@@ -141,14 +220,36 @@ export class ReportCardsService {
       if (input.decision === 'approved' && phase === 'published' && !input.canCorrectPublished) {
         throw new ReportCardsModuleError('Autorisation de correction après publication requise', 403, 'PUBLISHED_CORRECTION_FORBIDDEN');
       }
-      await repository.setClaimDecision(claim.id, { status: input.decision, phase, userId: input.userId, reason: input.reason, oldStatus: claim.status });
-      if (input.decision === 'approved') {
-        const scope = { classId: claim.class_id, subjectId: claim.subject_id,
-          gradingPeriodId: claim.grading_period_id, claimId: claim.id, userId: input.userId, reason: input.reason };
-        if (phase === 'before') await repository.reopenSubject(scope);
-        else await repository.invalidateClassCards(scope);
+      if (input.decision === 'refused') {
+        await repository.setClaimDecision(claim.id, { status: 'refused', phase, userId: input.userId, reason: input.reason, oldStatus: claim.status });
+        return { id: claim.id, status: 'refused' as const, phase, assignment: null };
       }
-      return { id: claim.id, status: input.decision, phase };
+      if (phase !== 'before') {
+        // Les bulletins ont été générés depuis l'ouverture : un seul cycle de régénération par classe.
+        const others = (await repository.listClaims({ classId: claim.class_id, gradingPeriodId: claim.grading_period_id }))
+          .filter((item) => item.id !== claim.id);
+        assertNoConflictingClaim(others, { subjectId: claim.subject_id, phase });
+      }
+      const assignment = await approveClaimInTransaction(repository, { claim, phase, userId: input.userId, reason: input.reason });
+      return { id: claim.id, status: 'approved' as const, phase, assignment };
+    });
+    if (result.assignment) emitClaimAssigned(input.context, result.assignment);
+    return { id: result.id, status: result.status, phase: result.phase };
+  }
+
+  /** Le demandeur (ou un décideur) retire une réclamation qui n'a pas encore rouvert la matière. */
+  async cancelClaim(input: { claimId: string; userId: string; canPublish: boolean }) {
+    return this.repository.transaction(async (repository) => {
+      const claim = await repository.findClaim(input.claimId, true);
+      if (!claim) throw new ReportCardsModuleError('Réclamation introuvable', 404, 'CLAIM_NOT_FOUND');
+      if (claim.status !== 'open' && claim.status !== 'pending_exceptional_authorization') {
+        throw new ReportCardsModuleError('Cette réclamation est déjà chez le professeur ou terminée : elle ne peut plus être annulée', 409, 'CLAIM_NOT_CANCELLABLE');
+      }
+      if (!input.canPublish && claim.requested_by_user_id !== input.userId) {
+        throw new ReportCardsModuleError('Seul l’auteur de la réclamation ou la direction peut l’annuler', 403, 'FORBIDDEN');
+      }
+      await repository.cancelClaim(claim.id, input.userId, claim.status);
+      return { id: claim.id, status: 'cancelled' as const };
     });
   }
 
@@ -157,6 +258,13 @@ export class ReportCardsService {
       await this.assertClassPeriodScope(filters.classId, filters.gradingPeriodId);
     }
     return this.repository.listClaims(filters);
+  }
+
+  /** Détail d'une réclamation et son historique lisible (uniquement les événements de cette réclamation). */
+  async getClaimDetail(claimId: string) {
+    const [claim] = await this.repository.listClaims({ id: claimId });
+    if (!claim) throw new ReportCardsModuleError('Réclamation introuvable', 404, 'CLAIM_NOT_FOUND');
+    return { claim, timeline: await this.repository.listClaimTimeline(claimId) };
   }
 
   async listClaimStudents(classId: string) {

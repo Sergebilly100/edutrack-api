@@ -1204,7 +1204,7 @@ export class ValidationsRepository {
       FROM notifications_log
       WHERE recipient_id = ${userId}::uuid
         AND (type IN ('attendance_rejected', 'attendance_approved', 'scan_end_warning', 'scan_end_sanction', 'scan_end_sanction_cancelled')
-          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' = 'evaluation_reminder'))
+          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' IN ('evaluation_reminder', 'report_card_claim')))
       ORDER BY created_at DESC
       LIMIT 50
     `);
@@ -1226,7 +1226,7 @@ export class ValidationsRepository {
       WHERE id = ${notificationId}::uuid
         AND recipient_id = ${userId}::uuid
         AND (type IN ('attendance_rejected', 'attendance_approved', 'scan_end_warning', 'scan_end_sanction', 'scan_end_sanction_cancelled')
-          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' = 'evaluation_reminder'))
+          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' IN ('evaluation_reminder', 'report_card_claim')))
       LIMIT 1
     `);
     return getRows(result)[0] ?? null;
@@ -1246,7 +1246,7 @@ export class ValidationsRepository {
       SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('read_at', NOW()::text)
       WHERE recipient_id = ${userId}::uuid
         AND (type IN ('attendance_rejected', 'attendance_approved', 'scan_end_warning', 'scan_end_sanction', 'scan_end_sanction_cancelled')
-          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' = 'evaluation_reminder'))
+          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' IN ('evaluation_reminder', 'report_card_claim')))
         AND (metadata->>'read_at' IS NULL)
     `);
   }

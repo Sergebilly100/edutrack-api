@@ -13,9 +13,15 @@ const getRows = <T>(result: unknown): T[] => {
   return Array.isArray(rows) ? rows : [];
 };
 
+export type ClaimAwaitingDirection = {
+  claimId: string; status: string; phase: string | null; teacherOutcome: string | null;
+  subjectName: string; className: string; periodLabel: string;
+};
+
 export type ActionItemType =
   | 'payment_reminder_needed'
   | 'report_cards_blocked'
+  | 'report_card_claim_action'
   | 'student_at_risk'
   | 'teacher_at_risk'
   | 'dossier_incomplete'
@@ -283,6 +289,37 @@ export class DashboardActionsRepository {
       className: row.class_name,
       periodLabel: row.period_label,
       incomplete: Number(row.incomplete),
+    }));
+  }
+
+  /**
+   * Réclamations de bulletin qui attendent la direction : décision à prendre, bulletins à régénérer
+   * ou à republier après correction, et réponses récentes du professeur (14 jours) avant génération.
+   */
+  async listClaimsAwaitingDirection(limit = 20): Promise<ClaimAwaitingDirection[]> {
+    const result = await this.db.execute<{
+      id: string; status: string; phase: string | null; teacher_outcome: string | null;
+      subject_name: string; class_name: string; period_label: string;
+    }>(sql`
+      SELECT r.id::text, r.status, r.phase, r.teacher_outcome, s.name AS subject_name,
+        c.name AS class_name, gp.label AS period_label
+      FROM report_card_claims r
+      JOIN classes c ON c.id = r.class_id
+      JOIN subjects s ON s.id = r.subject_id
+      JOIN grading_periods gp ON gp.id = r.grading_period_id
+      JOIN school_years sy ON sy.id = gp.school_year_id AND sy.status = 'active'
+      WHERE r.status IN ('open', 'pending_exceptional_authorization', 'regenerated')
+        OR (r.status = 'corrected' AND r.phase <> 'before')
+        OR (r.status = 'corrected' AND r.phase = 'before' AND r.revalidated_at > now() - interval '14 days')
+      ORDER BY r.created_at ASC
+      LIMIT ${limit}
+    `);
+    return getRows<{
+      id: string; status: string; phase: string | null; teacher_outcome: string | null;
+      subject_name: string; class_name: string; period_label: string;
+    }>(result).map((row) => ({
+      claimId: row.id, status: row.status, phase: row.phase, teacherOutcome: row.teacher_outcome,
+      subjectName: row.subject_name, className: row.class_name, periodLabel: row.period_label,
     }));
   }
 }

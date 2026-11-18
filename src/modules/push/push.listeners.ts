@@ -12,7 +12,7 @@ import { sendPushToSubscriber } from './push.service.js';
  * VAPID ne sont pas configurées, les listeners sont des no-op.
  *
  * Destinataires (zones prioritaires) :
- *  - prof   : validation de présence approuvée / refusée
+ *  - prof   : validation de présence approuvée / refusée, réclamation de bulletin à traiter
  *  - parent : élève absent
  */
 export const registerPushEventListeners = (): void => {
@@ -47,6 +47,22 @@ export const registerPushEventListeners = (): void => {
         tag: `validation-${payload.attendanceId}`,
       },
     });
+  });
+
+  on('report_card.claim_assigned', (payload) => {
+    for (const teacherUserId of payload.teacherUserIds) {
+      void sendPushToSubscriber({
+        schemaName: payload.schemaName,
+        subscriberType: 'user',
+        subscriberId: teacherUserId,
+        payload: {
+          title: 'Correction de note demandée',
+          body: `La direction vous demande de vérifier les notes de ${payload.subjectName} en ${payload.className}.`,
+          url: payload.url,
+          tag: `report-card-claim-${payload.claimId}`,
+        },
+      });
+    }
   });
 
   on('student.absent', (payload) => {

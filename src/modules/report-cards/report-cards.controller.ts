@@ -125,7 +125,12 @@ export default async function reportCardsController(
   app.post('/api/v1/report-cards/claims', { preHandler: requireReportClaimAccess }, async (request, reply) => {
     try {
       const body = createReportCardClaimBodySchema.parse(request.body ?? {});
-      const claim = await withTenantSchema(request.claims!.schemaName, db => buildReportCardsService(db).createClaim({ ...body, userId: request.user!.userId }));
+      const claim = await withTenantSchema(request.claims!.schemaName, db => buildReportCardsService(db).createClaim({
+        ...body, userId: request.user!.userId,
+        canPublish: request.permissions?.has('report_cards.publish') ?? false,
+        canCorrectPublished: request.permissions?.has('report_cards.published_correction') ?? false,
+        context: { tenantId: request.claims!.tenantId, schemaName: request.claims!.schemaName },
+      }));
       return reply.code(201).send({ claim });
     } catch (error) { return handleError(request, reply, error); }
   });
@@ -138,8 +143,28 @@ export default async function reportCardsController(
         claimId: id, ...body, userId: request.user!.userId,
         canPublish: request.permissions?.has('report_cards.publish') ?? false,
         canCorrectPublished: request.permissions?.has('report_cards.published_correction') ?? false,
+        context: { tenantId: request.claims!.tenantId, schemaName: request.claims!.schemaName },
       }));
       return reply.send({ claim });
+    } catch (error) { return handleError(request, reply, error); }
+  });
+
+  app.post('/api/v1/report-cards/claims/:id/cancel', { preHandler: requireReportClaimAccess }, async (request, reply) => {
+    try {
+      const { id } = claimIdParamsSchema.parse(request.params ?? {});
+      const claim = await withTenantSchema(request.claims!.schemaName, db => buildReportCardsService(db).cancelClaim({
+        claimId: id, userId: request.user!.userId,
+        canPublish: request.permissions?.has('report_cards.publish') ?? false,
+      }));
+      return reply.send({ claim });
+    } catch (error) { return handleError(request, reply, error); }
+  });
+
+  app.get('/api/v1/report-cards/claims/:id', { preHandler: requireReportClaimAccess }, async (request, reply) => {
+    try {
+      const { id } = claimIdParamsSchema.parse(request.params ?? {});
+      const detail = await withTenantSchema(request.claims!.schemaName, db => buildReportCardsService(db).getClaimDetail(id));
+      return reply.send(detail);
     } catch (error) { return handleError(request, reply, error); }
   });
 

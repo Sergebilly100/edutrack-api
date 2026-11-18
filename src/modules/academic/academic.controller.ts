@@ -7,6 +7,8 @@ import { authenticateRequest, requirePermission, requireTeacher } from '../../sh
 import { AcademicGradingError, buildAcademicGradingService } from './academic-grading.service.js';
 import {
   academicIdParamsSchema,
+  claimResponseBodySchema,
+  claimResponseParamsSchema,
   completionBodySchema,
   completionQuerySchema,
   createEvaluationBodySchema,
@@ -625,6 +627,30 @@ export default async function academicController(app: FastifyInstance): Promise<
       }
     }
   );
+
+  app.get('/api/v1/academic/teacher/claims', { preHandler: requireTeacher }, async (request, reply) => {
+    try {
+      const claims = await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
+        buildAcademicGradingService(tenantDb).listTeacherClaims(request.user!.userId)
+      );
+      return reply.send({ claims });
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
+
+  app.post('/api/v1/academic/teacher/claims/:id/response', { preHandler: requireTeacher }, async (request, reply) => {
+    try {
+      const { id } = claimResponseParamsSchema.parse(request.params ?? {});
+      const body = claimResponseBodySchema.parse(request.body ?? {});
+      const claim = await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
+        buildAcademicGradingService(tenantDb).respondToClaim(id, body, request.user!.userId)
+      );
+      return reply.send({ claim });
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
 
   app.put(
     '/api/v1/class-subject-completion',

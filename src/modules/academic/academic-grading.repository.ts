@@ -5,7 +5,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { getPeriodCapabilities } from './grading-period-capabilities.js';
 
-import type {
+import type { TeacherClaimItem,
   CompletionInput,
   CreateEvaluationInput,
   CreateGradingPeriodInput,
@@ -890,6 +890,59 @@ export class AcademicGradingRepository {
       ORDER BY subject_id, created_at DESC, id DESC
     `);
     return rows(result).map((row) => ({ subjectId: row.subject_id, status: row.status }));
+  }
+
+  /** Réclamations confiées au professeur (matière rouverte, en attente de sa réponse). */
+  async listTeacherClaims(teacherId: string): Promise<TeacherClaimItem[]> {
+    const result = await this.db.execute<{
+      id: string; class_id: string; class_name: string; subject_id: string; subject_name: string;
+      grading_period_id: string; period_label: string; student_id: string | null; student_name: string | null;
+      reason: string; decided_at: string | null; phase: string | null;
+    }>(sql`
+      SELECT r.id::text, r.class_id::text, c.name AS class_name, r.subject_id::text, s.name AS subject_name,
+        r.grading_period_id::text, gp.label AS period_label, r.student_id::text,
+        CASE WHEN st.id IS NULL THEN NULL ELSE format_person_name(st.first_name, st.last_name) END AS student_name,
+        r.reason, r.decided_at::text, r.phase
+      FROM report_card_claims r
+      JOIN teacher_subject_assignments tsa ON tsa.class_id = r.class_id AND tsa.subject_id = r.subject_id
+        AND tsa.teacher_id = ${teacherId}::uuid
+      JOIN classes c ON c.id = r.class_id
+      JOIN subjects s ON s.id = r.subject_id
+      JOIN grading_periods gp ON gp.id = r.grading_period_id
+      LEFT JOIN students st ON st.id = r.student_id
+      WHERE r.status = 'approved'
+      ORDER BY r.decided_at ASC NULLS LAST, r.created_at ASC
+    `);
+    return rows(result).map((row) => ({
+      id: row.id, classId: row.class_id, className: row.class_name, subjectId: row.subject_id,
+      subjectName: row.subject_name, gradingPeriodId: row.grading_period_id, periodLabel: row.period_label,
+      studentId: row.student_id, studentName: row.student_name, reason: row.reason,
+      decidedAt: row.decided_at, phase: row.phase,
+    }));
+  }
+
+  async findClaimForResponse(claimId: string): Promise<{ id: string; classId: string; subjectId: string; gradingPeriodId: string; status: string } | null> {
+    const result = await this.db.execute<{ id: string; class_id: string; subject_id: string; grading_period_id: string; status: string }>(sql`
+      SELECT id::text, class_id::text, subject_id::text, grading_period_id::text, status
+      FROM report_card_claims WHERE id = ${claimId}::uuid FOR UPDATE
+    `);
+    const row = rows(result)[0];
+    return row ? { id: row.id, classId: row.class_id, subjectId: row.subject_id, gradingPeriodId: row.grading_period_id, status: row.status } : null;
+  }
+
+  async recordClaimResponse(input: { claimId: string; userId: string; outcome: 'corrected' | 'grade_maintained'; comment: string | null }): Promise<void> {
+    await this.db.execute(sql`
+      WITH changed AS (
+        UPDATE report_card_claims SET teacher_outcome = ${input.outcome}, teacher_response = ${input.comment},
+          teacher_responded_at = now()
+        WHERE id = ${input.claimId}::uuid AND status = 'approved'
+        RETURNING id, class_id, subject_id, grading_period_id
+      )
+      INSERT INTO academic_change_audit (actor_user_id, class_id, subject_id, grading_period_id,
+        claim_id, operation, old_value, new_value)
+      SELECT ${input.userId}::uuid, class_id, subject_id, grading_period_id, id, 'teacher_responded', NULL,
+        jsonb_build_object('outcome', ${input.outcome}::text, 'comment', ${input.comment}::text) FROM changed
+    `);
   }
 
   async markClaimCorrected(claimId: string, userId: string): Promise<void> {

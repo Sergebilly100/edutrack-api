@@ -227,6 +227,18 @@ export type SalaryPaymentRecordedPayload = {
   fromOfflineSync: boolean;
 };
 
+/** Réclamation de bulletin confiée au(x) professeur(s) de la matière (création directe ou décision). */
+export type ReportCardClaimAssignedPayload = {
+  tenantId: string;
+  schemaName: string;
+  claimId: string;
+  teacherUserIds: string[];
+  subjectName: string;
+  className: string;
+  /** Écran du professeur où traiter la réclamation. */
+  url: string;
+};
+
 export type EventMap = {
   'teacher.checkout_completed': TeacherCheckoutCompletedPayload;
   'teacher.checked_in': TeacherCheckedInPayload;
@@ -266,6 +278,7 @@ export type EventMap = {
     | RoomQrRegeneratedPayload;
   'import.completed': ImportCompletedPayload;
   'salary.payment_recorded': SalaryPaymentRecordedPayload;
+  'report_card.claim_assigned': ReportCardClaimAssignedPayload;
 };
 
 /**
