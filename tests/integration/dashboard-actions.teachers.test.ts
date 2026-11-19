@@ -4,7 +4,7 @@ import { runDashboardActionsForSchema } from '../../src/modules/dashboard-action
 import { buildRiskService } from '../../src/modules/risk/risk.service.js';
 import { withTenantSchema } from '../../src/shared/database/db.js';
 import {
-  getAuthHeaders, getSeedContext, queryTenant, request, tenantTable, TEST_SCHEMA_NAME,
+  getAuthHeaders, getSeedContext, queryPublic, queryTenant, request, tenantTable, TEST_SCHEMA_NAME,
 } from './setup.js';
 
 describe('C13 — suivi enseignant et régénération du job dashboard', () => {
@@ -14,17 +14,26 @@ describe('C13 — suivi enseignant et régénération du job dashboard', () => {
     const { teacherId, scheduleId } = getSeedContext();
     const route = '/api/v1/risk/rules/teacher/lateness';
     for (const body of [
-      { thresholdValue: 2, periodDays: 30, isActive: true },
-      { thresholdValue: 0, periodDays: 30, lateMinutes: 5, isActive: true },
-      { thresholdValue: 2, periodDays: 21, lateMinutes: 5, isActive: true },
+      { thresholdValue: 0, periodDays: 30, isActive: true },
+      { thresholdValue: 2, periodDays: 21, isActive: true },
     ]) {
       expect((await request().put(route).set(headers).send(body)).status).toBe(400);
     }
-    expect((await request().put(route).set(headers).send({ thresholdValue: 2, periodDays: 30, lateMinutes: 5, isActive: true })).status).toBe(200);
+    expect((await request().put(route).set(headers).send({ thresholdValue: 2, periodDays: 30, isActive: true })).status).toBe(200);
     const rules = await request().get('/api/v1/risk/rules').set(headers);
     expect(rules.body.rules).toEqual(expect.arrayContaining([
-      expect.objectContaining({ subjectType: 'teacher', signalType: 'lateness', thresholdValue: 2, periodDays: 30, lateMinutes: 5 }),
+      expect.objectContaining({ subjectType: 'teacher', signalType: 'lateness', thresholdValue: 2, periodDays: 30 }),
     ]));
+    // La tolérance de retard est un réglage de l'école (paramètres, pointage), plus de la règle de risque.
+    // Elle vit sur public.tenants : l'école de test doit y figurer.
+    await queryPublic(
+      `INSERT INTO public.tenants (name, subdomain, schema_name) VALUES ($1, $2, $2)
+       ON CONFLICT (schema_name) DO NOTHING`,
+      [`Integration ${TEST_SCHEMA_NAME}`, TEST_SCHEMA_NAME]
+    );
+    const tolerance = await request().patch('/api/v1/permissions/config/school').set(headers).send({ teacherLateToleranceMinutes: 5 });
+    expect(tolerance.status).toBe(200);
+    expect(tolerance.body.school).toMatchObject({ teacherLateToleranceMinutes: 5 });
     await queryTenant(
       `UPDATE ${tenantTable('time_slots')} SET start_time = '06:00', end_time = '23:59'
        WHERE id = (SELECT time_slot_id FROM ${tenantTable('schedules')} WHERE id = $1::uuid)`, [scheduleId]
@@ -77,9 +86,10 @@ describe('C13 — suivi enseignant et régénération du job dashboard', () => {
     expect(actions.body.items.filter((item: { type: string }) => item.type === 'teacher_at_risk')).toEqual([
       expect.objectContaining({ message: '1 professeur à suivre pour leur assiduité' }), // Audit T12 (C5) : libellé accordé
     ]);
-    await request().put(route).set(headers).send({ thresholdValue: 2, periodDays: 30, lateMinutes: 5, isActive: false });
+    await request().put(route).set(headers).send({ thresholdValue: 2, periodDays: 30, isActive: false });
     await recalculate();
     expect(await readRisk()).toMatchObject({ absences_signal: true, lateness_signal: false, risk_score: 1 });
+    await request().patch('/api/v1/permissions/config/school').set(headers).send({ teacherLateToleranceMinutes: 15 });
   });
 
   it('sépare les élèves, conserve une seule action enseignant et exclut les comptes bloqués/inactifs', async () => {

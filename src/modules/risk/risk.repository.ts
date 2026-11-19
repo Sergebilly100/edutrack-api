@@ -30,7 +30,6 @@ export type RiskRule = {
   thresholdValue: number;
   periodDays: number;
   isActive: boolean;
-  lateMinutes?: number | null;
 };
 
 export type StudentRiskListInput = {
@@ -90,14 +89,14 @@ export class RiskRepository {
   async listRules(): Promise<RiskRule[]> {
     const result = await this.db.execute<{
       id: string; subject_type: string; signal_type: string;
-      threshold_value: string; period_days: number; is_active: boolean; late_minutes: number | null;
+      threshold_value: string; period_days: number; is_active: boolean;
     }>(sql`
-      SELECT id::text, subject_type, signal_type, threshold_value::text, period_days, is_active, late_minutes
+      SELECT id::text, subject_type, signal_type, threshold_value::text, period_days, is_active
       FROM risk_alert_rules ORDER BY subject_type, signal_type
     `);
     return getRows<{
       id: string; subject_type: string; signal_type: string;
-      threshold_value: string; period_days: number; is_active: boolean; late_minutes: number | null;
+      threshold_value: string; period_days: number; is_active: boolean;
     }>(result).map((row) => ({
       id: row.id,
       subjectType: row.subject_type as RiskRule['subjectType'],
@@ -105,7 +104,6 @@ export class RiskRepository {
       thresholdValue: Number(row.threshold_value),
       periodDays: row.period_days,
       isActive: row.is_active,
-      lateMinutes: row.late_minutes,
     }));
   }
 
@@ -115,16 +113,16 @@ export class RiskRepository {
     thresholdValue: number;
     periodDays: number;
     isActive: boolean;
-    lateMinutes?: number | null;
   }): Promise<void> {
+    // La tolérance de retard n'est plus portée par la règle (late_minutes, plus lue) :
+    // c'est un réglage de l'école (public.tenants.teacher_late_tolerance_minutes).
     await this.db.execute(sql`
-      INSERT INTO risk_alert_rules (subject_type, signal_type, threshold_value, period_days, is_active, late_minutes)
-      VALUES (${input.subjectType}, ${input.signalType}, ${input.thresholdValue}, ${input.periodDays}, ${input.isActive}, ${input.lateMinutes ?? null})
+      INSERT INTO risk_alert_rules (subject_type, signal_type, threshold_value, period_days, is_active)
+      VALUES (${input.subjectType}, ${input.signalType}, ${input.thresholdValue}, ${input.periodDays}, ${input.isActive})
       ON CONFLICT ("subject_type", "signal_type") DO UPDATE SET
         threshold_value = EXCLUDED.threshold_value,
         period_days = EXCLUDED.period_days,
         is_active = EXCLUDED.is_active,
-        late_minutes = EXCLUDED.late_minutes,
         updated_at = NOW()
     `);
   }

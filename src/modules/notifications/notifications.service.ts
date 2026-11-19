@@ -22,7 +22,6 @@ import type {
   TeacherAttendanceRejectedPayload,
   TeacherEndScanActionPayload,
   TeacherEndScanWarningPayload,
-  TeacherLatePayload,
   TeacherQrAlertPayload,
   TeacherQrInvalidPayload,
   TeacherSanctionCancelledPayload,
@@ -39,7 +38,6 @@ import type {
 } from './notifications.queue.js';
 import {
   buildPaymentReminderEmailText,
-  buildTeacherLateSms,
   buildTeacherQrAlertSms,
   renderSmsTemplate,
 } from './notifications.sms.js';
@@ -682,17 +680,6 @@ export class NotificationsService {
     };
   }
 
-  // teacherLateListener écoute les événements de type 'teacher.late' émis sur le bus d'événements.
-  // Si une erreur survient lors du traitement, elle est capturée et journalisée via le logger applicatif.
-  private readonly teacherLateListener = (payload: EventMap['teacher.late']): void => {
-    void this.handleTeacherLate(payload).catch((error) => {
-      logger.error(
-        { err: error instanceof Error ? error.message : String(error) },
-        '[notifications] failed to process teacher.late'
-      );
-    });
-  };
-
   private readonly teacherQrAlertListener = (payload: EventMap['teacher.qr_alert']): void => {
     void this.handleTeacherQrAlert(payload).catch((error) => {
       logger.error(
@@ -822,7 +809,6 @@ export class NotificationsService {
   start(): void {
     if (this._started) return;
     this._started = true;
-    this.deps.eventBus.on('teacher.late', this.teacherLateListener);
     this.deps.eventBus.on('teacher.qr_alert', this.teacherQrAlertListener);
     this.deps.eventBus.on('teacher.qr_invalid', this.teacherQrInvalidListener);
     this.deps.eventBus.on(
@@ -845,7 +831,6 @@ export class NotificationsService {
 
   stop(): void {
     this._started = false;
-    this.deps.eventBus.off('teacher.late', this.teacherLateListener);
     this.deps.eventBus.off('teacher.qr_alert', this.teacherQrAlertListener);
     this.deps.eventBus.off('teacher.qr_invalid', this.teacherQrInvalidListener);
     this.deps.eventBus.off(
@@ -864,56 +849,6 @@ export class NotificationsService {
     this.deps.eventBus.off('subscription.expired', this.subscriptionExpiredListener);
     this.deps.eventBus.off('conduct.educator_assigned', this.conductEducatorAssignedListener);
     this.deps.eventBus.off('subscription.revenue_payout', this.subscriptionRevenuePayoutListener);
-  }
-
-  // La méthode handleTeacherLate est une fonction asynchrone qui traite les événements de type 'teacher.late'. 
-  // elle envoie une notification SMS au directeur de l'école lorsque le professeur arrive en retard à une classe prévue.
-  async handleTeacherLate(payload: TeacherLatePayload): Promise<void> {
-    await this.deps.withTenantSchema(payload.schemaName, async (tenantDb) => {
-      const context = await this.deps.repository.getLateAlertContext(tenantDb, payload);
-      if (!context?.directorPhone) {
-        return;
-      }
-
-      const message = buildTeacherLateSms({
-        teacherName: context.teacherName,
-        lateMinutes: payload.lateMinutes,
-        subject: context.subject,
-        className: context.className,
-        slotLabel: context.slotLabel,
-        date: payload.date,
-      });
-
-      const queueRef = buildQueueRef(payload.schemaName, 'teacher_late_director');
-
-      await this.deps.repository.insertNotificationLog(tenantDb, {
-        type: 'teacher_late_director',
-        recipientPhone: context.directorPhone,
-        message,
-        status: 'queued',
-        providerRef: queueRef,
-        relatedId: payload.scheduleId,
-      });
-
-      await this.deps.smsQueue.add(
-        'send-sms',
-        toSmsJobData({
-          queueRef,
-          to: context.directorPhone,
-          message,
-          notificationType: 'teacher_late_director',
-          schemaName: payload.schemaName,
-          relatedId: payload.scheduleId,
-        }),
-        {
-          jobId: queueRef,
-          attempts: 3,
-          backoff: { type: 'exponential', delay: 5_000 },
-          removeOnComplete: true,
-          removeOnFail: { count: 1000 },
-        }
-      );
-    });
   }
 
   // QR alerts (mismatch, missing, out-of-time) sont tracées en base pour le dashboard

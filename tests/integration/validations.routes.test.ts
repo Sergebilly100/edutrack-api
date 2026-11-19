@@ -184,23 +184,20 @@ describe('validations routes integration (real db)', () => {
     });
   });
 
-  describe('tolérance de retard paramétrable (heures réelles)', () => {
-    it('enregistre la tolérance de retard et ne signale pas un retard qui reste dans cette tolérance', async () => {
+  describe('tolérance de retard de l’école (heures réelles)', () => {
+    it('ne signale pas en heures courtes un retard qui reste dans la tolérance de retard de l’école', async () => {
       await setUseRealHours(true);
       const context = getSeedContext();
       const director = await getAuthHeaders('director');
       const date = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
+      // Réglage unique de l'école (paramètres, pointage) : il vaut aussi pour les heures courtes.
       const saved = await request()
-        .patch('/api/v1/school/settings/real-hours-config')
+        .patch('/api/v1/permissions/config/school')
         .set(director)
-        .send({ checkoutToleranceMinutes: 5, lateArrivalToleranceMinutes: 15 });
+        .send({ teacherLateToleranceMinutes: 15 });
       expect(saved.status).toBe(200);
-      expect(saved.body).toMatchObject({ checkoutToleranceMinutes: 5, lateArrivalToleranceMinutes: 15 });
-
-      const settings = await request().get('/api/v1/settings/sms-price').set(director);
-      expect(settings.status).toBe(200);
-      expect(settings.body).toMatchObject({ checkout_tolerance_minutes: 5, late_arrival_tolerance_minutes: 15 });
+      expect(saved.body.school).toMatchObject({ teacherLateToleranceMinutes: 15 });
 
       // Arrivée 10 min après le début (≤ 15), fin à l'heure : pas d'heures courtes.
       const [slot] = await queryTenant<{ checked_in_at: string; slot_end_at: string }>(
@@ -241,25 +238,16 @@ describe('validations routes integration (real db)', () => {
         expect(pending.body.short_hours.some((entry: { attendanceId: string }) => entry.attendanceId === id)).toBe(false);
       } finally {
         await queryTenant(`DELETE FROM ${tenantTable('attendances_teacher')} WHERE id = $1`, [id]);
-        await request()
-          .patch('/api/v1/school/settings/real-hours-config')
-          .set(director)
-          .send({ checkoutToleranceMinutes: 5, lateArrivalToleranceMinutes: 5 });
         await setUseRealHours(false);
       }
     });
 
-    it('refuse une tolérance de retard hors bornes (0 à 30)', async () => {
-      await setUseRealHours(true);
-      try {
-        const response = await request()
-          .patch('/api/v1/school/settings/real-hours-config')
-          .set(await getAuthHeaders('director'))
-          .send({ checkoutToleranceMinutes: 5, lateArrivalToleranceMinutes: 31 });
-        expect(response.status).toBe(400);
-      } finally {
-        await setUseRealHours(false);
-      }
+    it('refuse une tolérance de retard hors bornes (0 à 60)', async () => {
+      const response = await request()
+        .patch('/api/v1/permissions/config/school')
+        .set(await getAuthHeaders('director'))
+        .send({ teacherLateToleranceMinutes: 61 });
+      expect(response.status).toBe(400);
     });
   });
 

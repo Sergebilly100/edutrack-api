@@ -119,7 +119,7 @@ export class ValidationsRepository {
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
           COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
-          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
+          COALESCE(t.teacher_late_tolerance_minutes, 15)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()
@@ -282,7 +282,7 @@ export class ValidationsRepository {
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
           COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
-          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
+          COALESCE(t.teacher_late_tolerance_minutes, 15)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()
@@ -384,7 +384,7 @@ export class ValidationsRepository {
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
           COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
-          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
+          COALESCE(t.teacher_late_tolerance_minutes, 15)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()
@@ -712,7 +712,7 @@ export class ValidationsRepository {
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
           COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
-          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
+          COALESCE(t.teacher_late_tolerance_minutes, 15)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()
@@ -964,9 +964,8 @@ export class ValidationsRepository {
         status = CASE
           WHEN checked_in_at IS NULL THEN 'absent'::attendance_teacher_status
           WHEN COALESCE(late_minutes, 0) > COALESCE((
-            SELECT late_minutes FROM risk_alert_rules
-            WHERE subject_type = 'teacher' AND signal_type = 'lateness'
-            LIMIT 1
+            SELECT teacher_late_tolerance_minutes FROM public.tenants
+            WHERE schema_name = current_schema()
           ), 15) THEN 'late'::attendance_teacher_status
           ELSE 'present'::attendance_teacher_status
         END
@@ -1241,7 +1240,7 @@ export class ValidationsRepository {
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
           COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
-          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
+          COALESCE(t.teacher_late_tolerance_minutes, 15)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()

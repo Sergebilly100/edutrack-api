@@ -39,7 +39,6 @@ type PublicFeatureRow = {
   use_real_hours: boolean;
   geo_check_enabled: boolean;
   checkout_tolerance_minutes: number;
-  late_arrival_tolerance_minutes: number;
 };
 
 type ParentListRow = {
@@ -295,8 +294,7 @@ export class SubscriptionsRepository {
           COALESCE(show_on_school_receipt, false) AS show_on_school_receipt,
           COALESCE(use_real_hours, false) AS use_real_hours,
           COALESCE(geo_check_enabled, false) AS geo_check_enabled,
-          COALESCE(checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
-          COALESCE(late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
+          COALESCE(checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes
         FROM public.school_sms_features
         WHERE tenant_id = ${tenantId}::uuid
         LIMIT 1
@@ -306,7 +304,7 @@ export class SubscriptionsRepository {
       if ((error as { cause?: { code?: string }; code?: string }).cause?.code !== '42703') {
         throw error;
       }
-      const fallback = await publicDb.execute<Omit<PublicFeatureRow, 'monetize_parent_alerts' | 'use_real_hours' | 'geo_check_enabled' | 'checkout_tolerance_minutes' | 'late_arrival_tolerance_minutes' | 'mandatory_at_enrollment' | 'imposed_duration_months' | 'show_on_school_receipt'>>(sql`
+      const fallback = await publicDb.execute<Omit<PublicFeatureRow, 'monetize_parent_alerts' | 'use_real_hours' | 'geo_check_enabled' | 'checkout_tolerance_minutes' | 'mandatory_at_enrollment' | 'imposed_duration_months' | 'show_on_school_receipt'>>(sql`
         SELECT
           tenant_id::text,
           is_enabled,
@@ -328,7 +326,6 @@ export class SubscriptionsRepository {
             use_real_hours: false,
             geo_check_enabled: false,
             checkout_tolerance_minutes: 5,
-            late_arrival_tolerance_minutes: 5,
           }
         : null;
     }
@@ -387,8 +384,7 @@ export class SubscriptionsRepository {
         show_on_school_receipt,
         COALESCE(use_real_hours, false) AS use_real_hours,
         COALESCE(geo_check_enabled, false) AS geo_check_enabled,
-        COALESCE(checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
-          COALESCE(late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
+        COALESCE(checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes
     `);
     const row = result.rows[0];
     if (!row) {
@@ -430,8 +426,7 @@ export class SubscriptionsRepository {
         sms_unit_price_fcfa,
         COALESCE(use_real_hours, false) AS use_real_hours,
         COALESCE(geo_check_enabled, false) AS geo_check_enabled,
-        COALESCE(checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
-          COALESCE(late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
+        COALESCE(checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes
     `);
 
     const row = result.rows[0];

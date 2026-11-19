@@ -126,6 +126,9 @@ export default async function permissionsController(app: FastifyInstance): Promi
             ...(body.allowTeacherQrSkip !== undefined
               ? { allowTeacherQrSkip: body.allowTeacherQrSkip }
               : {}),
+            ...(body.teacherLateToleranceMinutes !== undefined
+              ? { teacherLateToleranceMinutes: body.teacherLateToleranceMinutes }
+              : {}),
             ...(body.evaluationGraceDays !== undefined ? { evaluationGraceDays: body.evaluationGraceDays } : {}),
             ...(body.evaluationLateDays !== undefined ? { evaluationLateDays: body.evaluationLateDays } : {}),
             ...(body.studentAssignmentEnabled !== undefined

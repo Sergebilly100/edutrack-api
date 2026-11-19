@@ -86,6 +86,8 @@ export const tenants = pgTable('tenants', {
   canExportData: boolean('can_export_data').default(true),
   midYearOnboarding: boolean('mid_year_onboarding').default(false),
   allowTeacherQrSkip: boolean('allow_teacher_qr_skip').notNull().default(false),
+  // Tolérance de retard du professeur (statut « en retard » et heures courtes), migration 0117.
+  teacherLateToleranceMinutes: integer('teacher_late_tolerance_minutes').notNull().default(15),
   evaluationGraceDays: integer('evaluation_grace_days').notNull().default(7),
   evaluationLateDays: integer('evaluation_late_days').notNull().default(14),
   logoUrl: text('logo_url'),
@@ -190,6 +192,7 @@ export const schoolSmsFeatures = pgTable(
     useRealHours: boolean('use_real_hours').notNull().default(false),
     geoCheckEnabled: boolean('geo_check_enabled').notNull().default(false),
     checkoutToleranceMinutes: integer('checkout_tolerance_minutes').notNull().default(5),
+    // Plus lue depuis 0117 : remplacée par tenants.teacher_late_tolerance_minutes.
     lateArrivalToleranceMinutes: integer('late_arrival_tolerance_minutes').notNull().default(5),
     requireEndScan: boolean("require_end_scan").default(false).notNull(),
     studentAssignmentEnabled: boolean('student_assignment_enabled').notNull().default(false),

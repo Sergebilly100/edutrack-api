@@ -5,7 +5,6 @@ import { SubscriptionsRepository } from '../../src/modules/subscriptions/subscri
 import { emit, off, on } from '../../src/shared/events/event-bus.js';
 
 const repository = {
-  getLateAlertContext: vi.fn(),
   getQrAlertContext: vi.fn(),
   insertNotificationLog: vi.fn(),
   // Fix-Lot 7 (F-T2-06) : aucune absence déjà notifiée par défaut.
@@ -55,14 +54,6 @@ beforeEach(() => {
   vi.spyOn(SubscriptionsRepository.prototype, 'getUsageByStudentMonth').mockResolvedValue({ sms: 0, email: 0 });
   vi.spyOn(SubscriptionsRepository.prototype, 'incrementUsage').mockResolvedValue(undefined);
 
-  repository.getLateAlertContext.mockResolvedValue({
-    teacherName: 'Kouassi Awa',
-    subject: 'Mathématiques',
-    className: '3ème A',
-    slotLabel: '07h30-09h00',
-    directorPhone: '2250700000001',
-  });
-
   repository.getQrAlertContext.mockResolvedValue({
     teacherName: 'Kouassi Awa',
     subject: 'Mathématiques',
@@ -88,7 +79,7 @@ afterEach(() => {
 });
 
 describe('notifications event-bus integration', () => {
-  it('emit(teacher.late) déclenche la mise en queue + log queued', async () => {
+  it("emit(teacher.late) n'alerte pas la direction : aucun SMS, aucun journal", async () => {
     emit('teacher.late', {
       tenantId: 'tenant-1',
       schemaName: 'school_sainte_marie',
@@ -99,26 +90,10 @@ describe('notifications event-bus integration', () => {
       checkedInVia: 'app',
       lateMinutes: 12,
     });
+    await new Promise((resolve) => setTimeout(resolve, 20));
 
-    await vi.waitFor(() => {
-      expect(smsQueue.add).toHaveBeenCalledTimes(1);
-    });
-
-    expect(smsQueue.add).toHaveBeenCalledWith(
-      'send-sms',
-      expect.objectContaining({
-        notificationType: 'teacher_late_director',
-      }),
-      expect.any(Object)
-    );
-
-    expect(repository.insertNotificationLog).toHaveBeenCalledWith(
-      tenantDb,
-      expect.objectContaining({
-        type: 'teacher_late_director',
-        status: 'queued',
-      })
-    );
+    expect(smsQueue.add).not.toHaveBeenCalled();
+    expect(repository.insertNotificationLog).not.toHaveBeenCalled();
   });
 
   it('emit(teacher.qr_alert) loggue en base sans SMS (dashboard only)', async () => {

@@ -2,15 +2,6 @@ import type { TeacherQrAlertPayload } from '../../shared/events/events.types.js'
 
 export const SMS_MAX_LENGTH = 159;
 
-type TeacherLateSmsParams = {
-  teacherName: string;
-  lateMinutes: number;
-  subject: string;
-  className: string;
-  slotLabel: string;
-  date: string;
-};
-
 type TeacherQrMismatchSmsParams = {
   teacherName: string;
   scannedRoom: string;
@@ -102,12 +93,6 @@ export const renderSmsTemplate = (
   });
 
   return limitSmsLength(rendered);
-};
-
-export const buildTeacherLateSms = (params: TeacherLateSmsParams): string => {
-  return limitSmsLength(
-    `IvoirEdu: ${safeText(params.teacherName)} en retard de ${params.lateMinutes}min - ${safeText(params.subject)} (${safeText(params.className)}, ${safeText(params.slotLabel)}). ${safeText(params.date)}`
-  );
 };
 
 // buildTeacherQrAlertSms trace les alert en BD mais n'envoie pas de sms car trop bruillant pour le Directeur

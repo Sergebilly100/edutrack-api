@@ -181,6 +181,7 @@ export class PermissionsService {
         ...(includeAdministration ? { currentUsers: adminUsersCount, totalUsers: currentUsers, adminUsersCount } : {}),
         canEditSmsTemplate: schoolConfig.can_edit_sms_template,
         allowTeacherQrSkip: schoolConfig.allow_teacher_qr_skip,
+        teacherLateToleranceMinutes: schoolConfig.teacher_late_tolerance_minutes,
         evaluationGraceDays: schoolConfig.evaluation_grace_days,
         evaluationLateDays: schoolConfig.evaluation_late_days,
         logoUrl: schoolConfig.logo_url?.startsWith('r2://') ? null : schoolConfig.logo_url,
@@ -209,6 +210,7 @@ export class PermissionsService {
       signatureImageUrl?: string | null;
       activeSchoolYear?: string | null;
       allowTeacherQrSkip?: boolean;
+      teacherLateToleranceMinutes?: number;
       evaluationGraceDays?: number;
       evaluationLateDays?: number;
       studentAssignmentEnabled?: boolean;

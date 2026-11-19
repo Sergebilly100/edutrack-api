@@ -259,11 +259,12 @@ const normalizeSubjectSql = (value: ReturnType<typeof sql>): ReturnType<typeof s
 export class AttendanceRepository {
   constructor(private readonly db: QueryExecutor) {}
 
-  /** La désactivation du signal de risque ne change pas la qualification du pointage. */
+  /** Tolérance de retard du professeur, réglage unique de l'école (paramètres, pointage). */
   async getTeacherLateToleranceMinutes(): Promise<number> {
     const result = await this.db.execute<{ late_minutes: number | null }>(sql`
-      SELECT late_minutes FROM risk_alert_rules
-      WHERE subject_type = 'teacher' AND signal_type = 'lateness'
+      SELECT teacher_late_tolerance_minutes AS late_minutes
+      FROM public.tenants
+      WHERE schema_name = current_schema()
     `);
     return result.rows[0]?.late_minutes ?? 15;
   }
@@ -692,7 +693,7 @@ export class AttendanceRepository {
         COALESCE(f.use_real_hours, false) AS use_real_hours,
         COALESCE(f.geo_check_enabled, false) AS geo_check_enabled,
         COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
-        COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes,
+        COALESCE(t.teacher_late_tolerance_minutes, 15)::int AS late_arrival_tolerance_minutes,
         COALESCE(f.require_end_scan, false) AS require_end_scan
       FROM public.tenants t
       LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
@@ -704,7 +705,7 @@ export class AttendanceRepository {
       use_real_hours: false,
       geo_check_enabled: false,
       checkout_tolerance_minutes: 5,
-      late_arrival_tolerance_minutes: 5,
+      late_arrival_tolerance_minutes: 15,
       require_end_scan: false,
     };
   }

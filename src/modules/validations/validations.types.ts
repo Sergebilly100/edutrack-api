@@ -15,7 +15,6 @@ export const rejectValidationBodySchema = z.object({
 
 export const realHoursConfigBodySchema = z.object({
   checkoutToleranceMinutes: z.number().int().min(0).max(30),
-  lateArrivalToleranceMinutes: z.number().int().min(0).max(30),
 });
 
 export type ValidationKind = 'gps_suspicious' | 'short_hours';

@@ -122,7 +122,6 @@ export default async function riskController(app: FastifyInstance): Promise<void
             thresholdValue: body.thresholdValue,
             periodDays: body.periodDays,
             isActive: body.isActive,
-            lateMinutes: body.lateMinutes,
           })
         );
         return reply.send({ success: true });

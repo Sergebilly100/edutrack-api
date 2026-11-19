@@ -20,7 +20,6 @@ import {
 const tenantDb = { execute: vi.fn(), transaction: vi.fn() };
 
 const repository = {
-  getLateAlertContext: vi.fn(),
   getQrAlertContext: vi.fn(),
   insertNotificationLog: vi.fn(),
   // Fix-Lot 7 (F-T2-06) : aucune absence déjà notifiée par défaut.

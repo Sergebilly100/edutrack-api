@@ -23,7 +23,9 @@ export const isOffScheduleSql = sql`(EXTRACT(ISODOW FROM at.date)::int <> s.day_
 /**
  * Heures courtes : temps de cours effectué inférieur au temps prévu, au-delà
  * des tolérances de l'école (même règle que le check-out, attendance.service) :
- * - retard à l'arrivée supérieur à `late_arrival_tolerance_minutes` ;
+ * - retard à l'arrivée supérieur à la tolérance de retard de l'école
+ *   (`public.tenants.teacher_late_tolerance_minutes`, exposée en
+ *   `late_arrival_tolerance_minutes` par la CTE) ;
  * - ou fin de cours plus tôt que la fin du créneau de plus de
  *   `checkout_tolerance_minutes`. Sans heure de fin enregistrée, on compare
  *   la durée mesurée (`actual_minutes`) à la durée prévue.

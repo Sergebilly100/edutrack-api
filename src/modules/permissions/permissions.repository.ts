@@ -40,6 +40,7 @@ type SchoolConfigRow = {
   sms_enabled: boolean;
   monetize_parent_alerts: boolean;
   allow_teacher_qr_skip: boolean;
+  teacher_late_tolerance_minutes: number;
   evaluation_grace_days: number;
   evaluation_late_days: number;
   logo_url: string | null;
@@ -176,6 +177,7 @@ export class PermissionsRepository {
         COALESCE(features.is_enabled, false) AS sms_enabled,
         COALESCE(features.monetize_parent_alerts, false) AS monetize_parent_alerts,
         COALESCE(tenants.allow_teacher_qr_skip, false) AS allow_teacher_qr_skip,
+        COALESCE(tenants.teacher_late_tolerance_minutes, 15)::int AS teacher_late_tolerance_minutes,
         tenants.evaluation_grace_days,
         tenants.evaluation_late_days,
         tenants.logo_url,
@@ -633,6 +635,7 @@ export class PermissionsRepository {
       signatureImageUrl?: string | null;
       activeSchoolYear?: string | null;
       allowTeacherQrSkip?: boolean;
+      teacherLateToleranceMinutes?: number;
       evaluationGraceDays?: number;
       evaluationLateDays?: number;
       studentAssignmentEnabled?: boolean;
@@ -670,6 +673,7 @@ export class PermissionsRepository {
             THEN ${input.allowTeacherQrSkip ?? false}
           ELSE allow_teacher_qr_skip
         END,
+        teacher_late_tolerance_minutes = COALESCE(${input.teacherLateToleranceMinutes ?? null}, teacher_late_tolerance_minutes),
         evaluation_grace_days = COALESCE(${input.evaluationGraceDays ?? null}, evaluation_grace_days),
         evaluation_late_days = COALESCE(${input.evaluationLateDays ?? null}, evaluation_late_days),
         updated_at = NOW()

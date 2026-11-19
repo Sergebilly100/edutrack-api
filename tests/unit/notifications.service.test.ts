@@ -26,7 +26,6 @@ import type {
 // ---------- helpers de mock ----------
 
 const makeRepository = () => ({
-  getLateAlertContext: vi.fn(),
   getQrAlertContext: vi.fn(),
   getQrInvalidAlertContext: vi.fn(),
   insertNotificationLog: vi.fn(),
@@ -98,7 +97,6 @@ const eventBus = {
 };
 
 const ALL_EVENTS = [
-  'teacher.late',
   'teacher.qr_alert',
   'teacher.qr_invalid',
   'teacher.attendance_rejected',
@@ -155,7 +153,6 @@ beforeEach(() => {
   dbMocks.dbExecute.mockResolvedValue({ rows: [] });
   withTenantSchema.mockImplementation(async (_schemaName, callback) => callback(tenantDb));
   smsQueue.add.mockResolvedValue({ id: 'job-1' });
-  repository.getLateAlertContext.mockResolvedValue(baseContext);
   repository.getQrAlertContext.mockResolvedValue({
     ...baseContext,
     expectedRoom: 'Salle A1',
@@ -215,71 +212,20 @@ describe('lifecycle start/stop', () => {
 });
 
 // =====================================================================
-//  handleTeacherLate
+//  Retard enseignant : aucune alerte (retour de Serge, nov. 2026)
 // =====================================================================
 
-describe('handleTeacherLate', () => {
-  it('queue le SMS directeur et loggue queued', async () => {
+describe('retard enseignant', () => {
+  it("n'envoie aucun SMS ni journal au directeur quand un professeur pointe en retard", async () => {
     const service = makeService();
-    await service.handleTeacherLate(baseLatePayload);
+    service.start();
+    eventBusHandlers['teacher.late']?.(baseLatePayload);
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
-    const smsData = smsQueue.add.mock.calls[0]?.[1];
-
-    expect(smsQueue.add).toHaveBeenCalledWith(
-      'send-sms',
-      expect.objectContaining({
-        type: 'send-sms',
-        to: '2250700000001',
-        notificationType: 'teacher_late_director',
-      }),
-      expect.objectContaining({
-        jobId: expect.stringContaining('notif-school_sainte_marie-teacher_late_director-'),
-      })
-    );
-    expect(smsData?.message).toContain('Kouassi Awa');
-    expect((smsData?.message as string).length).toBeLessThanOrEqual(SMS_MAX_LENGTH);
-    expect(repository.insertNotificationLog).toHaveBeenCalledWith(
-      tenantDb,
-      expect.objectContaining({
-        type: 'teacher_late_director',
-        status: 'queued',
-        recipientPhone: '2250700000001',
-      })
-    );
-  });
-
-  it('garde le message <= SMS_MAX_LENGTH avec un nom très long', async () => {
-    repository.getLateAlertContext.mockResolvedValueOnce({
-      teacherName: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234',
-      subject: 'Mathématiques avancées',
-      className: 'Terminale D1',
-      slotLabel: '07h30-09h00',
-      directorPhone: '2250700000001',
-    });
-
-    const service = makeService();
-    await service.handleTeacherLate(baseLatePayload);
-
-    const smsData = smsQueue.add.mock.calls[0]?.[1];
-    expect((smsData?.message as string).length).toBeLessThanOrEqual(SMS_MAX_LENGTH);
-  });
-
-  it('ne déclenche pas de SMS si directorPhone est null', async () => {
-    repository.getLateAlertContext.mockResolvedValueOnce({ ...baseContext, directorPhone: null });
-
-    const service = makeService();
-    await service.handleTeacherLate(baseLatePayload);
-
+    expect(eventBusHandlers['teacher.late']).toBeUndefined();
     expect(smsQueue.add).not.toHaveBeenCalled();
-  });
-
-  it('ne déclenche pas de SMS si le contexte est null', async () => {
-    repository.getLateAlertContext.mockResolvedValueOnce(null);
-
-    const service = makeService();
-    await service.handleTeacherLate(baseLatePayload);
-
-    expect(smsQueue.add).not.toHaveBeenCalled();
+    expect(repository.insertNotificationLog).not.toHaveBeenCalled();
+    service.stop();
   });
 });
 

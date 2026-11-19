@@ -26,6 +26,9 @@ export function scopeDemoMigration(filename: string, content: string, schema: st
   if (filename === '0027_attendance_validations.sql') {
     source = source.replace(/ALTER TABLE public\.school_sms_features[^;]+;/g, '');
   }
+  // 0117 recopie dans public.tenants la tolérance réglée dans les règles de risque de l'école :
+  // une démo neuve n'en a pas (colonne public créée par le lanceur principal), rien à recopier.
+  if (filename === '0117_teacher_late_tolerance.sql') return [];
   return source.split('--> statement-breakpoint').flatMap((chunk) => {
     if (!globalLoop && !chunk.includes('"tenant"')) return [];
     if (/\bpublic\s*[".]|\bschool_%/.test(chunk)) throw new Error(`DEMO_UNSCOPED_SQL: ${filename}`);

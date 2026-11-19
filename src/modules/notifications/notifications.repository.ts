@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 
-import type { TeacherLatePayload, TeacherQrAlertPayload } from '../../shared/events/events.types.js';
+import type { TeacherQrAlertPayload } from '../../shared/events/events.types.js';
 import type { NotificationType } from '../../shared/types/index.js';
 
 export type TenantDbLike = object;
@@ -53,10 +53,6 @@ export type TeacherDailySummaryContext = {
 };
 
 export type NotificationsRepository = {
-  getLateAlertContext: (
-    tenantDb: TenantDbLike,
-    payload: Pick<TeacherLatePayload, 'teacherId' | 'scheduleId'>
-  ) => Promise<LateAlertContext | null>;
   getQrAlertContext: (
     tenantDb: TenantDbLike,
     payload: Pick<TeacherQrAlertPayload, 'teacherId' | 'scheduleId' | 'date'>
@@ -149,53 +145,6 @@ const asExecutor = (tenantDb: TenantDbLike): TenantQueryExecutor => {
 };
 
 export const defaultRepository: NotificationsRepository = {
-  async getLateAlertContext(tenantDb, payload) {
-    const result = await asExecutor(tenantDb).execute<{
-      teacher_name: string;
-      subject: string;
-      class_name: string;
-      slot_label: string;
-      director_phone: string | null;
-    }>(sql`
-      SELECT
-        tu.name AS teacher_name,
-        s.subject,
-        c.name AS class_name,
-        ts.label AS slot_label,
-        d.phone AS director_phone
-      FROM schedules s
-      INNER JOIN teachers t ON t.id = s.teacher_id
-      INNER JOIN users tu ON tu.id = t.user_id
-      INNER JOIN classes c ON c.id = s.class_id
-      INNER JOIN time_slots ts ON ts.id = s.time_slot_id
-      LEFT JOIN LATERAL (
-        SELECT u.phone
-        FROM users u
-        WHERE u.role = 'director'
-          AND u.is_active = true
-          AND u.phone IS NOT NULL
-        ORDER BY u.created_at ASC
-        LIMIT 1
-      ) d ON true
-      WHERE s.id = ${payload.scheduleId}
-        AND s.teacher_id = ${payload.teacherId}
-      LIMIT 1
-    `);
-
-    const row = getFirstRow(result);
-    if (!row) {
-      return null;
-    }
-
-    return {
-      teacherName: row.teacher_name,
-      subject: row.subject,
-      className: row.class_name,
-      slotLabel: row.slot_label,
-      directorPhone: row.director_phone,
-    };
-  },
-
   async getQrAlertContext(tenantDb, payload) {
     const result = await asExecutor(tenantDb).execute<{
       teacher_name: string;

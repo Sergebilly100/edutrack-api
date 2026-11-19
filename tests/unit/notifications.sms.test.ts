@@ -2,28 +2,11 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildStudentAbsentSms,
-  buildTeacherLateSms,
   buildTeacherQrAlertSms,
   SMS_MAX_LENGTH,
 } from '../../src/modules/notifications/notifications.sms.js';
 
 describe('notifications.sms', () => {
-  it('buildTeacherLateSms() produit le template attendu', () => {
-    const sms = buildTeacherLateSms({
-      teacherName: 'Yao Marie',
-      lateMinutes: 12,
-      subject: 'Mathématiques',
-      className: '3ème A',
-      slotLabel: '07h30-09h00',
-      date: '2026-04-14',
-    });
-
-    expect(sms).toBe(
-      'IvoirEdu: Yao Marie en retard de 12min - Mathématiques (3ème A, 07h30-09h00). 2026-04-14'
-    );
-    expect(sms.length).toBeLessThanOrEqual(SMS_MAX_LENGTH);
-  });
-
   it('buildTeacherQrAlertSms() produit les 3 templates QR attendus', () => {
     const mismatch = buildTeacherQrAlertSms('teacher_qr_mismatch', {
       teacherName: 'Yao Marie',
@@ -66,15 +49,6 @@ describe('notifications.sms', () => {
     const teacherName = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234';
     expect(teacherName).toHaveLength(30);
 
-    const late = buildTeacherLateSms({
-      teacherName,
-      lateMinutes: 12,
-      subject: 'Mathématiques avancées',
-      className: 'Terminale D1',
-      slotLabel: '07h30-09h00',
-      date: '2026-04-14',
-    });
-
     const mismatch = buildTeacherQrAlertSms('teacher_qr_mismatch', {
       teacherName,
       scannedRoom: 'Salle Très Longue Alpha',
@@ -97,25 +71,21 @@ describe('notifications.sms', () => {
       slotLabel: '07h30-09h00',
     });
 
-    expect(late.length).toBeLessThanOrEqual(SMS_MAX_LENGTH);
     expect(mismatch.length).toBeLessThanOrEqual(SMS_MAX_LENGTH);
     expect(missing.length).toBeLessThanOrEqual(SMS_MAX_LENGTH);
     expect(outOfTime.length).toBeLessThanOrEqual(SMS_MAX_LENGTH);
   });
 
   it('safeText fallback N/A si teacherName null', () => {
-    const sms = buildTeacherLateSms({
+    const sms = buildTeacherQrAlertSms('teacher_qr_missing_scan', {
       teacherName: null as unknown as string,
-      lateMinutes: 5,
       subject: 'Maths',
       className: '3ème A',
       slotLabel: '07h30-09h00',
-      date: '2026-04-14',
     });
 
     expect(sms).toContain('N/A');
   });
-
   it('buildStudentAbsentSms() produit le template attendu', () => {
     const sms = buildStudentAbsentSms({
       studentFirstName: 'Awa',
