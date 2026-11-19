@@ -37,14 +37,16 @@ export const drawChiefBox = async (doc: KitDocument, props: ChiefBoxProps): Prom
   doc.text(city ? `Fait à ${city}, le ${doc.issueDate}` : `Fait le ${doc.issueDate}`, MARGIN, top + 11, {
     font: doc.fonts.regular, size: 9.5, color: C.muted, align: 'right', width: CONTENT_W,
   });
-  const boxTop = top + DATE_LINE_H + 14;
-  const boxX = right - SEAL_BOX_W;
-  doc.text(CHIEF_LABEL, boxX, boxTop + 10, { font: doc.fonts.semibold, size: 9, color: C.muted, align: 'right', width: SEAL_BOX_W });
+  const boxTop = top + DATE_LINE_H + 14; // 14 = espace entre la ligne « Fait à… » et le libellé
+  const boxX = right - SEAL_BOX_W; // 46% de la largeur du contenu, aligné à droite
+  doc.text(CHIEF_LABEL, boxX, boxTop + 10, { font: doc.fonts.semibold, size: 9, color: C.muted, align: 'right', width: SEAL_BOX_W }); // 10 = espace entre le libellé et la zone d'image
 
   const areaX = boxX + 10;
   const areaTop = boxTop + 20;
   const areaW = SEAL_BOX_W - 20;
   const areaH = SEAL_BOX_H - 24;
+  
+  // Dessine l'image dans la zone, centrée et redimensionnée pour tenir dans la largeur max (hauteur max = areaH).
   const drawFit = (image: PDFImage, x: number, maxW: number): void => {
     const scaled = image.scaleToFit(maxW, areaH);
     doc.page.drawImage(image, {

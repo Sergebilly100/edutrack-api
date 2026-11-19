@@ -23,7 +23,7 @@ beforeEach(() => {
 describe('loadSchoolSealsForBulletin', () => {
   it('image unique présente : renvoie la version traitée (png) et ne lit pas les anciennes images', async () => {
     const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: '#fff' } }).png().toBuffer();
-    mocks.execute.mockResolvedValue({ rows: [{ seal_processed_key: 'school-seals/s/x-processed.png', stamp_image_url: 'https://cdn/stamp.png', signature_image_url: null }] });
+    mocks.execute.mockResolvedValue({ rows: [{ seal_processed_key: 's/cachet-signature/x-processed.png', stamp_image_url: 'https://cdn/stamp.png', signature_image_url: null }] });
     mocks.readR2Buffer.mockResolvedValue(png);
 
     const result = await loadSchoolSealsForBulletin('school_a', logger);
@@ -46,14 +46,14 @@ describe('loadSchoolSealsForBulletin', () => {
   });
 
   it('image unique illisible : pas d’exception, repli sur les anciennes images, journal sans contenu', async () => {
-    mocks.execute.mockResolvedValue({ rows: [{ seal_processed_key: 'school-seals/s/x-processed.png', stamp_image_url: 'https://cdn/stamp.png', signature_image_url: null }] });
+    mocks.execute.mockResolvedValue({ rows: [{ seal_processed_key: 's/cachet-signature/x-processed.png', stamp_image_url: 'https://cdn/stamp.png', signature_image_url: null }] });
     mocks.readR2Buffer.mockRejectedValue(new Error('NoSuchKey'));
     const result = await loadSchoolSealsForBulletin('school_a', logger);
     expect(result.unified).toBeNull();
     expect(result.legacy.stamp).toBe(legacyStamp);
     const logged = JSON.stringify(logger.warn.mock.calls);
     expect(logged).toContain('school_a');
-    expect(logged).not.toContain('school-seals/'); // pas de clé de stockage dans les logs
+    expect(logged).not.toContain('cachet-signature/'); // pas de clé de stockage dans les logs
   });
 
   it('erreur base de données : renvoie un résultat vide sans lever', async () => {

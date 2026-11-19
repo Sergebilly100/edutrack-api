@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { annualGeneralAverage, lastPeriodPendingSubjects, periodsWithoutGeneralAverage } from '../../shared/database/annual-average.js';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { QueryResult, QueryResultRow } from 'pg';
@@ -28,7 +29,9 @@ type DecisionRow = {
   class_name: string;
   current_level_id: string;
   current_level_name: string;
-  general_average: string | number | null;
+  annual_average: string | number | null;
+  missing_periods: string | null;
+  pending_subjects: number | null;
   suggested_decision: ClassDecisionValue | null;
   final_decision: ClassDecisionValue | null;
   next_level_id: string | null;
@@ -47,6 +50,16 @@ const mapSchoolYear = (row: SchoolYearRow): EndOfYearSchoolYear => ({
   endOfYearReviewStartDate: row.end_of_year_review_start_date,
 });
 
+/** Pourquoi la moyenne annuelle n'est pas disponible (affiché tel quel dans l'espace fin d'année). */
+const missingReason = (row: DecisionRow): string => {
+  const parts: string[] = [];
+  if (row.missing_periods) parts.push(`moyenne générale manquante : ${row.missing_periods}`);
+  if ((row.pending_subjects ?? 0) > 0) {
+    parts.push(`Moyenne(s) de ${row.pending_subjects} matière(s) de la dernière période non déclarée(s)`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'aucune moyenne disponible';
+};
+
 const mapDecision = (row: DecisionRow): ClassDecisionItem => ({
   studentId: row.student_id,
   studentFirstName: row.student_first_name,
@@ -55,7 +68,8 @@ const mapDecision = (row: DecisionRow): ClassDecisionItem => ({
   className: row.class_name,
   currentLevelId: row.current_level_id,
   currentLevelName: row.current_level_name,
-  generalAverage: row.general_average === null ? null : Number(row.general_average),
+  annualAverage: row.annual_average === null ? null : Number(row.annual_average),
+  annualAverageMissingReason: row.annual_average === null ? missingReason(row) : null,
   suggestedDecision: row.suggested_decision,
   finalDecision: row.final_decision,
   nextLevelId: row.next_level_id,
@@ -171,7 +185,9 @@ export class ClassDecisionsRepository {
         c.name AS class_name,
         current_level.id AS current_level_id,
         current_level.name AS current_level_name,
-        period_average.average::text AS general_average,
+        ${annualGeneralAverage(sql`s.id`, sql`c.id`, sql`c.school_year_id`)}::text AS annual_average,
+        ${periodsWithoutGeneralAverage(sql`s.id`, sql`c.id`, sql`c.school_year_id`)} AS missing_periods,
+        ${lastPeriodPendingSubjects(sql`c.id`, sql`c.school_year_id`)} AS pending_subjects,
         cd.suggested_decision,
         cd.final_decision,
         cd.next_level_id,
@@ -185,36 +201,6 @@ export class ClassDecisionsRepository {
         ON cd.student_id = s.id
        AND cd.school_year_id = c.school_year_id
       LEFT JOIN levels next_level ON next_level.id = cd.next_level_id
-      LEFT JOIN LATERAL (
-        SELECT spa.average
-        FROM (
-          SELECT id
-          FROM grading_periods
-          WHERE school_year_id = ${schoolYearId}::uuid
-          ORDER BY order_index DESC
-          LIMIT 1
-        ) latest_period
-        INNER JOIN student_period_averages spa
-          ON spa.student_id = s.id
-         AND spa.grading_period_id = latest_period.id
-         AND spa.subject_id IS NULL
-        WHERE EXISTS (
-          SELECT 1
-          FROM subjects subject
-          WHERE subject.level_id = c.level_id
-        )
-          AND NOT EXISTS (
-            SELECT 1
-            FROM subjects subject
-            LEFT JOIN class_subject_completion completion
-              ON completion.class_id = c.id
-             AND completion.subject_id = subject.id
-             AND completion.grading_period_id = latest_period.id
-            WHERE subject.level_id = c.level_id
-              AND COALESCE(completion.status, 'in_progress'::class_subject_completion_status)
-                <> 'completed'::class_subject_completion_status
-          )
-      ) period_average ON true
       WHERE s.is_active = true
         AND c.is_active = true
         AND c.school_year_id = ${schoolYearId}::uuid
@@ -256,6 +242,24 @@ export class ClassDecisionsRepository {
     return new Set(getRows(result).map((row) => row.student_id));
   }
 
+  /**
+   * Moyenne annuelle d'un élève confirmé de l'année. `undefined` : élève introuvable / non confirmé ;
+   * `null` : élève trouvé mais moyenne pas encore disponible.
+   */
+  async findAnnualAverage(studentId: string, schoolYearId: string): Promise<number | null | undefined> {
+    const result = await this.db.execute<{ annual_average: string | null }>(sql`
+      SELECT ${annualGeneralAverage(sql`s.id`, sql`c.id`, sql`c.school_year_id`)}::text AS annual_average
+      FROM students s
+      INNER JOIN classes c ON c.school_year_id = ${schoolYearId}::uuid
+        AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+      WHERE s.id = ${studentId}::uuid AND s.is_active = true AND c.is_active = true
+      LIMIT 1
+    `);
+    const row = getRows(result)[0];
+    if (!row) return undefined;
+    return row.annual_average === null ? null : Number(row.annual_average);
+  }
+
   async levelExists(levelId: string): Promise<boolean> {
     const result = await this.db.execute<{ exists: boolean }>(sql`
       SELECT EXISTS (SELECT 1 FROM levels WHERE id = ${levelId}::uuid) AS exists
@@ -280,7 +284,9 @@ export class ClassDecisionsRepository {
         c.name AS class_name,
         current_level.id AS current_level_id,
         current_level.name AS current_level_name,
-        period_average.average::text AS general_average,
+        ${annualGeneralAverage(sql`s.id`, sql`c.id`, sql`c.school_year_id`)}::text AS annual_average,
+        ${periodsWithoutGeneralAverage(sql`s.id`, sql`c.id`, sql`c.school_year_id`)} AS missing_periods,
+        ${lastPeriodPendingSubjects(sql`c.id`, sql`c.school_year_id`)} AS pending_subjects,
         cd.suggested_decision,
         cd.final_decision,
         cd.next_level_id,
@@ -292,36 +298,6 @@ export class ClassDecisionsRepository {
         AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
       INNER JOIN levels current_level ON current_level.id = c.level_id
       LEFT JOIN levels next_level ON next_level.id = cd.next_level_id
-      LEFT JOIN LATERAL (
-        SELECT spa.average
-        FROM (
-          SELECT id
-          FROM grading_periods
-          WHERE school_year_id = ${input.schoolYearId}::uuid
-          ORDER BY order_index DESC
-          LIMIT 1
-        ) latest_period
-        INNER JOIN student_period_averages spa
-          ON spa.student_id = s.id
-         AND spa.grading_period_id = latest_period.id
-         AND spa.subject_id IS NULL
-        WHERE EXISTS (
-          SELECT 1
-          FROM subjects subject
-          WHERE subject.level_id = c.level_id
-        )
-          AND NOT EXISTS (
-            SELECT 1
-            FROM subjects subject
-            LEFT JOIN class_subject_completion completion
-              ON completion.class_id = c.id
-             AND completion.subject_id = subject.id
-             AND completion.grading_period_id = latest_period.id
-            WHERE subject.level_id = c.level_id
-              AND COALESCE(completion.status, 'in_progress'::class_subject_completion_status)
-                <> 'completed'::class_subject_completion_status
-          )
-      ) period_average ON true
     `);
     const row = getRows(result)[0];
     return row ? mapDecision(row) : null;

@@ -145,6 +145,15 @@ export const readR2Buffer = async (key: string): Promise<Buffer> => {
 };
 
 /** Clé d'objet correspondant à une URL publique R2 de ce bucket, ou null si l'URL n'en vient pas. */
+/** Référence interne d'un objet privé stocké dans tenants.logo_url : `r2://<clé>` (aucune URL publique). */
+export const PRIVATE_REF_PREFIX = 'r2://';
+export const privateRef = (key: string): string => `${PRIVATE_REF_PREFIX}${key}`;
+export const keyFromPrivateRef = (ref: string | null | undefined): string | null => {
+  if (!ref || !ref.startsWith(PRIVATE_REF_PREFIX)) return null;
+  const key = ref.slice(PRIVATE_REF_PREFIX.length);
+  return key.length > 0 && !key.includes('..') ? key : null;
+};
+
 export const keyFromPublicUrl = (url: string | null | undefined): string | null => {
   if (!url || !PUBLIC_URL_BASE || !url.startsWith(`${PUBLIC_URL_BASE}/`)) return null;
   const key = url.slice(PUBLIC_URL_BASE.length + 1);

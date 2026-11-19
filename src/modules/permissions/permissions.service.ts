@@ -183,7 +183,7 @@ export class PermissionsService {
         allowTeacherQrSkip: schoolConfig.allow_teacher_qr_skip,
         evaluationGraceDays: schoolConfig.evaluation_grace_days,
         evaluationLateDays: schoolConfig.evaluation_late_days,
-        logoUrl: schoolConfig.logo_url,
+        logoUrl: schoolConfig.logo_url?.startsWith('r2://') ? null : schoolConfig.logo_url,
         activeSchoolYear: schoolConfig.active_school_year,
         studentAssignmentEnabled: schoolConfig.student_assignment_enabled,
       },

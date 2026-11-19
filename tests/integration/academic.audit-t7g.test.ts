@@ -50,8 +50,32 @@ const createReviewYearStudent = async (suffix: string) => {
      VALUES ($1, $2, $3, 'new_registration', 'confirmed')`,
     [student!.id, klass!.id, year!.id]
   );
-  return { yearId: year!.id, levelId: level!.id, nextLevelId: nextLevel!.id, studentId: student!.id };
+  return { yearId: year!.id, levelId: level!.id, nextLevelId: nextLevel!.id, studentId: student!.id, classId: klass!.id };
 };
+
+// Moyenne annuelle disponible : une période, une matière du niveau validée et une moyenne générale.
+const seedAnnualAverage = async (context: { yearId: string; levelId: string; studentId: string; classId: string }, average = 12) => {
+  const [period] = await queryTenant<{ id: string }>(
+    `INSERT INTO ${tenantTable('grading_periods')} (school_year_id, type, order_index, label, start_date, review_start_date, end_date)
+     VALUES ($1::uuid, 'trimester', 1, 'T1 annuelle', $2, $3, $3) RETURNING id::text`,
+    [context.yearId, isoDate(-240), isoDate(-20)]
+  );
+  const [subject] = await queryTenant<{ id: string }>(
+    `INSERT INTO ${tenantTable('subjects')} (level_id, name, coefficient) VALUES ($1::uuid, 'Maths annuelle', 4) RETURNING id::text`,
+    [context.levelId]
+  );
+  await queryTenant(
+    `INSERT INTO ${tenantTable('student_period_averages')} (student_id, subject_id, grading_period_id, average)
+     VALUES ($1::uuid, NULL, $2::uuid, $3)`,
+    [context.studentId, period!.id, average]
+  );
+  await queryTenant(
+    `INSERT INTO ${tenantTable('class_subject_completion')} (class_id, subject_id, grading_period_id, status, completed_at)
+     VALUES ($1::uuid, $2::uuid, $3::uuid, 'completed', now())`,
+    [context.classId, subject!.id, period!.id]
+  );
+};
+
 
 const reEnrollNextYear = async (context: Awaited<ReturnType<typeof createReviewYearStudent>>, suffix: string) => {
   const [nextYear] = await queryTenant<{ id: string }>(
@@ -77,6 +101,12 @@ describe('F-T7-31 - une décision ne change plus après la réinscription', () =
     const context = await createReviewYearStudent(suffix);
     const director = await getAuthHeaders('director');
     const decide = (body: object) => request().patch(`/api/v1/class-decisions/${context.studentId}`).set(director).send(body);
+
+    // Pas de décision sans moyenne annuelle.
+    const withoutAverage = await decide({ finalDecision: 'promoted', nextLevelId: context.nextLevelId });
+    expect(withoutAverage.status).toBe(409);
+    expect(withoutAverage.body.code).toBe('ANNUAL_AVERAGE_REQUIRED');
+    await seedAnnualAverage(context);
 
     expect((await decide({ finalDecision: 'promoted', nextLevelId: context.nextLevelId })).status).toBe(200);
     expect((await decide({ finalDecision: 'repeat', nextLevelId: context.levelId })).status).toBe(200);

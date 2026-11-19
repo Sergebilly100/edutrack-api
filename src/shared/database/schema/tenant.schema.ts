@@ -1876,6 +1876,10 @@ export const reportCards = tenant.table(
     classMinAverage: numeric('class_min_average', { precision: 8, scale: 3 }).notNull(),
     classMaxAverage: numeric('class_max_average', { precision: 8, scale: 3 }).notNull(),
     classHeadcount: integer('class_headcount').notNull(),
+    /** Moyenne annuelle figée (bulletin de dernière période uniquement). */
+    annualAverage: numeric('annual_average', { precision: 8, scale: 3 }),
+    /** Responsable des conduites de la classe, figé à la génération (dernière période). */
+    conductResponsibleName: varchar('conduct_responsible_name', { length: 255 }),
     classDecisionId: uuid('class_decision_id').references(() => classDecisions.id, {
       onDelete: 'set null',
     }),

@@ -137,8 +137,9 @@ describe('report-cards routes (5c)', () => {
     // Décision de fin d'année validée pour student-a (workflow 2ter)
     await queryTenant(
       `INSERT INTO ${tenantTable('class_decisions')} (student_id, school_year_id, suggested_decision, final_decision, validated_by_user_id, validated_at)
-       VALUES ($1::uuid, $2::uuid, 'promoted', 'promoted', $3::uuid, NOW())`,
-      [studentAId, yearId, context.directorUserId]
+       VALUES ($1::uuid, $2::uuid, 'promoted', 'promoted', $3::uuid, NOW()),
+              ($4::uuid, $2::uuid, 'repeat', 'repeat', $3::uuid, NOW())`,
+      [studentAId, yearId, context.directorUserId, studentBId]
     );
 
     // Audit T12 (C5) : depuis C46, l'accès parent est recalculé à chaque requête à partir d'un
@@ -347,6 +348,45 @@ describe('report-cards routes (5c)', () => {
     // T1 n'est pas la dernière période : pas de décision. T2 l'affiche.
     expect(t1Card?.class_decision_id).toBeNull();
     expect(t2Card?.class_decision_id).not.toBeNull();
+  });
+
+  it('fige la moyenne annuelle (moyenne des périodes) sur le bulletin de dernière période seulement', async () => {
+    const cards = await queryTenant<{ grading_period_id: string; id: string; annual_average: string | null }>(
+      `SELECT id::text, grading_period_id::text, annual_average::text FROM ${tenantTable('report_cards')}
+       WHERE student_id = $1::uuid`,
+      [studentAId]
+    );
+    expect(cards.find((row) => row.grading_period_id === periodT1)?.annual_average).toBeNull();
+    const t2Card = cards.find((row) => row.grading_period_id === periodT2)!;
+    // La moyenne annuelle est la moyenne des moyennes générales de T1 et T2 (arrondie à 2 décimales).
+    const periodAverages = await queryTenant<{ average: string }>(
+      `SELECT average::text FROM ${tenantTable('student_period_averages')}
+       WHERE student_id = $1::uuid AND subject_id IS NULL AND grading_period_id IN ($2::uuid, $3::uuid)`,
+      [studentAId, periodT1, periodT2]
+    );
+    expect(periodAverages).toHaveLength(2);
+    const mean = periodAverages.reduce((sum, row) => sum + Number(row.average), 0) / 2;
+    expect(Math.abs(Number(t2Card.annual_average) - mean)).toBeLessThan(1);
+    const detail = await request().get(`/api/v1/report-cards/${t2Card.id}`).set(directorHeaders);
+    expect(detail.status, JSON.stringify(detail.body)).toBe(200);
+    expect(detail.body.reportCard.annualAverage).toBe(Number(t2Card.annual_average));
+    expect(detail.body.reportCard).toHaveProperty('conductResponsibleName');
+  });
+
+  it("refuse la publication des bulletins de dernière période tant qu'une décision de la classe manque", async () => {
+    await queryTenant(`DELETE FROM ${tenantTable('class_decisions')} WHERE student_id = $1::uuid`, [studentBId]);
+    try {
+      const blocked = await request().post('/api/v1/report-cards/publish-bulk').set(directorHeaders)
+        .send({ class_id: classId, grading_period_id: periodT2 });
+      expect(blocked.status).toBe(409);
+      expect(blocked.body).toMatchObject({ code: 'YEAR_END_DECISIONS_PENDING' });
+    } finally {
+      await queryTenant(
+        `INSERT INTO ${tenantTable('class_decisions')} (student_id, school_year_id, suggested_decision, final_decision, validated_by_user_id, validated_at)
+         VALUES ($1::uuid, $2::uuid, 'repeat', 'repeat', $3::uuid, NOW())`,
+        [studentBId, yearId, getSeedContext().directorUserId]
+      );
+    }
   });
 
   it('parent sans accès à un élève : 403', async () => {

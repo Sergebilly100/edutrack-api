@@ -19,6 +19,7 @@ const repository = {
   listLevels: vi.fn(),
   listClasses: vi.fn(),
   levelExists: vi.fn(),
+  findAnnualAverage: vi.fn(async () => 12),
   listLaterYearEnrolledStudentIds: vi.fn(async () => new Set<string>()),
   validateDecision: vi.fn(),
   validateBulkDecisions: vi.fn(),
@@ -56,12 +57,12 @@ describe('end-of-year review visibility', () => {
     vi.mocked(repository.listForSchoolYear).mockResolvedValue([
       {
         studentId: 'student-1', studentFirstName: 'Awa', studentLastName: 'Koné', studentMatricule: null,
-        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', generalAverage: 12,
+        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', annualAverage: 12,
         suggestedDecision: null, finalDecision: null, nextLevelId: null, nextLevelName: null, validatedAt: null,
       },
       {
         studentId: 'student-2', studentFirstName: 'Jean', studentLastName: 'Assimi', studentMatricule: null,
-        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', generalAverage: null,
+        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', annualAverage: null,
         suggestedDecision: null, finalDecision: null, nextLevelId: null, nextLevelName: null, validatedAt: null,
       },
     ]);
@@ -81,10 +82,10 @@ describe('end-of-year review visibility', () => {
     const preview = await service.previewBulkDecisions(input, '2027-06-01');
     expect(preview).toMatchObject({ eligibleCount: 1, pendingCount: 1, canApply: false });
     expect(preview.items[0]).toMatchObject({ proposedDecision: 'promoted', proposedNextLevelName: '2nde' });
-    expect(preview.items[1]).toMatchObject({ blockingReason: 'GENERAL_AVERAGE_PENDING' });
+    expect(preview.items[1]).toMatchObject({ blockingReason: 'ANNUAL_AVERAGE_PENDING' });
 
     await expect(service.validateBulkDecisions(input, 'user-1', '2027-06-01')).rejects.toMatchObject({
-      code: 'GENERAL_AVERAGES_PENDING',
+      code: 'ANNUAL_AVERAGES_PENDING',
       statusCode: 409,
     });
     expect(repository.validateBulkDecisions).not.toHaveBeenCalled();
@@ -96,12 +97,12 @@ describe('end-of-year review visibility', () => {
     vi.mocked(repository.listForSchoolYear).mockResolvedValue([
       {
         studentId: 'student-1', studentFirstName: 'Awa', studentLastName: 'Koné', studentMatricule: null,
-        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', generalAverage: 12,
+        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', annualAverage: 12,
         suggestedDecision: null, finalDecision: null, nextLevelId: null, nextLevelName: null, validatedAt: null,
       },
       {
         studentId: 'student-2', studentFirstName: 'Jean', studentLastName: 'Assimi', studentMatricule: null,
-        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', generalAverage: 14,
+        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', annualAverage: 14,
         suggestedDecision: null, finalDecision: 'promoted', nextLevelId: 'level-4', nextLevelName: '2nde', validatedAt: null,
       },
     ]);
@@ -127,6 +128,15 @@ describe('end-of-year review visibility', () => {
     ]);
   });
 
+  it('refuse toute décision tant que la moyenne annuelle de l\'élève n\'est pas disponible', async () => {
+    vi.mocked(repository.getActiveSchoolYear).mockResolvedValue(activeSchoolYear);
+    vi.mocked(repository.findAnnualAverage).mockResolvedValueOnce(null);
+    const service = new ClassDecisionsService(repository);
+    await expect(service.validateDecision('student-1', { finalDecision: 'promoted', nextLevelId: null }, 'user-1', '2027-06-01'))
+      .rejects.toMatchObject({ code: 'ANNUAL_AVERAGE_REQUIRED', statusCode: 409 });
+    expect(repository.validateDecision).not.toHaveBeenCalled();
+  });
+
   it('refuse de modifier la décision d\'un élève déjà réinscrit', async () => {
     vi.mocked(repository.getActiveSchoolYear).mockResolvedValue(activeSchoolYear);
     vi.mocked(repository.listLaterYearEnrolledStudentIds).mockResolvedValue(new Set(['student-2']));
@@ -141,7 +151,7 @@ describe('end-of-year review visibility', () => {
     vi.mocked(repository.listForSchoolYear).mockResolvedValue([
       {
         studentId: 'student-1', studentFirstName: 'Awa', studentLastName: 'Koné', studentMatricule: null,
-        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', generalAverage: 8,
+        className: '3ème A', currentLevelId: 'level-3', currentLevelName: '3ème', annualAverage: 8,
         suggestedDecision: null, finalDecision: null, nextLevelId: null, nextLevelName: null, validatedAt: null,
       },
     ]);

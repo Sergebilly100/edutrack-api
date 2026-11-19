@@ -76,6 +76,18 @@ export class ClassDecisionsService {
     if (input.nextLevelId && !(await this.repository.levelExists(input.nextLevelId))) {
       throw new ClassDecisionsModuleError('Level not found', 400, 'NEXT_LEVEL_NOT_FOUND');
     }
+    // Pas de décision sans moyenne générale annuelle : c'est elle qui fonde le passage.
+    const annualAverage = await this.repository.findAnnualAverage(studentId, schoolYear.id);
+    if (annualAverage === undefined) {
+      throw new ClassDecisionsModuleError('Student not found in the active school year', 404, 'STUDENT_NOT_FOUND');
+    }
+    if (annualAverage === null) {
+      throw new ClassDecisionsModuleError(
+        'La moyenne générale annuelle de cet élève n’est pas encore disponible : aucune décision possible.',
+        409,
+        'ANNUAL_AVERAGE_REQUIRED'
+      );
+    }
     // Audit F-T7-31 : la décision d'un élève déjà réinscrit est figée.
     if ((await this.repository.listLaterYearEnrolledStudentIds(schoolYear.id, [studentId])).size > 0) {
       throw new ClassDecisionsModuleError(
@@ -119,17 +131,17 @@ export class ClassDecisionsService {
           blockingReason: 'ALREADY_RE_ENROLLED' as const,
         };
       }
-      if (decision.generalAverage === null) {
+      if (decision.annualAverage === null) {
         return {
           ...decision,
           proposedDecision: null,
           proposedNextLevelId: null,
           proposedNextLevelName: null,
           isEligible: false,
-          blockingReason: 'GENERAL_AVERAGE_PENDING' as const,
+          blockingReason: 'ANNUAL_AVERAGE_PENDING' as const,
         };
       }
-      const rule = decision.generalAverage >= input.threshold ? input.atOrAbove : input.below;
+      const rule = decision.annualAverage >= input.threshold ? input.atOrAbove : input.below;
       return {
         ...decision,
         proposedDecision: rule.finalDecision,
@@ -204,9 +216,9 @@ export class ClassDecisionsService {
     const preview = await this.getBulkPreview(schoolYear.id, input);
     if (!preview.canApply) {
       throw new ClassDecisionsModuleError(
-        'Toutes les moyennes générales doivent être finalisées avant la validation groupée',
+        'Toutes les moyennes générales annuelles doivent être disponibles avant la validation groupée',
         409,
-        'GENERAL_AVERAGES_PENDING'
+        'ANNUAL_AVERAGES_PENDING'
       );
     }
     const applicable = preview.items.filter((item) => item.isEligible);

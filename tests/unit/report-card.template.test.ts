@@ -226,6 +226,11 @@ describe('buildReportCardView', () => {
     expect(view.rows[2]!.cells.rank).toBe('—');
   });
 
+  it('remplace « Vie scolaire » par le responsable des conduites et son titre', () => {
+    const view = buildReportCardView(branding, payload(1, { conductResponsibleName: 'Mme Traoré Awa (prof principal)' }));
+    expect(view.rows.at(-1)!.cells.teacher).toBe('Mme Traoré Awa (prof principal)');
+  });
+
   it('omet « à {ville} » sans ville', () => {
     expect(buildReportCardView({ ...branding, schoolMeta: null }, payload(1)).city).toBeNull();
   });

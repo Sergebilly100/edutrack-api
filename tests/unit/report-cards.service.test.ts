@@ -28,6 +28,9 @@ const repository = {
   listLevelSubjects: vi.fn(),
   findConductGrade: vi.fn(),
   findValidatedDecision: vi.fn(),
+  listStudentsWithoutDecision: vi.fn(),
+  findAnnualAverage: vi.fn(),
+  findConductResponsibleName: vi.fn(),
   findExistingCard: vi.fn(),
   replaceGeneratedCard: vi.fn(),
   upsertGeneralAverage: vi.fn(),
@@ -113,6 +116,9 @@ describe('ReportCardsService.generateForClass', () => {
     repository.findConductGrade.mockResolvedValue(null);
     repository.findExistingCard.mockResolvedValue(null);
     repository.findValidatedDecision.mockResolvedValue(null);
+    repository.listStudentsWithoutDecision.mockResolvedValue([]);
+    repository.findAnnualAverage.mockResolvedValue(null);
+    repository.findConductResponsibleName.mockResolvedValue(null);
     repository.replaceGeneratedCard.mockImplementation(async () =>
       crypto.randomUUID()
     );
@@ -217,10 +223,43 @@ describe('ReportCardsService.generateForClass', () => {
     repository.findConductGrade.mockResolvedValue({ note: 15, coefficient: 1 });
     repository.findValidatedDecision.mockResolvedValue({ id: 'decision-1', decision: 'promoted' });
 
+    repository.findAnnualAverage.mockResolvedValue(13.5);
+    repository.findConductResponsibleName.mockResolvedValue('Mme Traoré');
+
     await service.generateForClass('class-1', 'period-1');
+    // La moyenne annuelle et le responsable des conduites sont figés sur le bulletin de dernière période.
     expect(repository.replaceGeneratedCard.mock.calls[0]![0]).toMatchObject({
       classDecisionId: 'decision-1',
+      annualAverage: 13.5,
+      conductResponsibleName: 'Mme Traoré',
     });
+  });
+
+  it("bloque la génération des bulletins de dernière période tant que des décisions de fin d'année manquent", async () => {
+    baseRepo();
+    repository.isLastPeriodOfYear.mockResolvedValue(true);
+    repository.listClassStudents.mockResolvedValue([{ id: 'student-a', fullName: 'Awa Koné' }]);
+    repository.listSubjectAverages.mockResolvedValue([{ studentId: 'student-a', subjectId: 'subject-1', average: 15 }]);
+    repository.findConductGrade.mockResolvedValue({ note: 15, coefficient: 1 });
+    repository.listStudentsWithoutDecision.mockResolvedValue(['Awa Koné']);
+    const service = new ReportCardsService(repository);
+    await expect(service.generateForClass('class-1', 'period-1')).rejects.toMatchObject({
+      code: 'YEAR_END_DECISIONS_PENDING', statusCode: 409,
+    });
+    expect(repository.replaceGeneratedCard).not.toHaveBeenCalled();
+  });
+
+  it("ne bloque pas les bulletins des périodes intermédiaires faute de décisions", async () => {
+    baseRepo();
+    repository.isLastPeriodOfYear.mockResolvedValue(false);
+    repository.listClassStudents.mockResolvedValue([{ id: 'student-a', fullName: 'Awa Koné' }]);
+    repository.listSubjectAverages.mockResolvedValue([{ studentId: 'student-a', subjectId: 'subject-1', average: 15 }]);
+    repository.findConductGrade.mockResolvedValue({ note: 15, coefficient: 1 });
+    repository.listStudentsWithoutDecision.mockResolvedValue(['Awa Koné']);
+    const service = new ReportCardsService(repository);
+    await service.generateForClass('class-1', 'period-1');
+    expect(repository.listStudentsWithoutDecision).not.toHaveBeenCalled();
+    expect(repository.replaceGeneratedCard.mock.calls[0]![0]).toMatchObject({ annualAverage: null, conductResponsibleName: null });
   });
 
   it("recalcule le bulletin non publié et préserve le bulletin publié", async () => {

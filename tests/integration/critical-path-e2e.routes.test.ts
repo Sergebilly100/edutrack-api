@@ -273,6 +273,19 @@ describe('critical path E2E integration', () => {
       .set(directorHeaders).send({ student_id: studentId, grading_period_id: gradingPeriodId, note: 16 });
     expect(conductDecision.status, JSON.stringify(conductDecision.body)).toBe(200);
 
+    // Les décisions de fin d'année précèdent les bulletins de dernière période : la période est ici la seule
+    // de l'année. Sans décision, la génération est refusée ; la décision exige la moyenne annuelle (celle de la période).
+    await queryTenant(`UPDATE ${tenantTable('school_years')} SET end_of_year_review_start_date = CURRENT_DATE WHERE id = $1::uuid`, [schoolYearId]);
+    const blockedGeneration = await request()
+      .post('/api/v1/report-cards/generate')
+      .set(directorHeaders)
+      .send({ class_id: classId, grading_period_id: gradingPeriodId });
+    expect(blockedGeneration.status).toBe(409);
+    expect(blockedGeneration.body.code).toBe('YEAR_END_DECISIONS_PENDING');
+    const yearEndDecision = await request().patch(`/api/v1/class-decisions/${studentId}`)
+      .set(directorHeaders).send({ finalDecision: 'repeat', nextLevelId: levelId });
+    expect(yearEndDecision.status, JSON.stringify(yearEndDecision.body)).toBe(200);
+
     const generated = await request()
       .post('/api/v1/report-cards/generate')
       .set(directorHeaders)

@@ -7,6 +7,7 @@ import { SafeFetchError, safeFetchBuffer } from '../image/safe-fetch.js';
 
 import type { DocumentBranding, LoadedLogo } from './builder.js';
 import { logSwallowed } from '../observability/logger.js';
+import { keyFromPrivateRef, readR2Buffer } from '../storage/r2.js';
 import { IMAGE_LOAD_TIMEOUT_MS, withFallback } from './kit/fallback.js';
 
 const LOGO_FETCH_MAX_BYTES = 5 * 1024 * 1024;
@@ -90,6 +91,19 @@ export const loadLogo = async (
       return null;
     }
     return loaded;
+  }
+
+  const privateKey = keyFromPrivateRef(logoUrl);
+  if (privateKey) {
+    try {
+      const loaded = await toPdfEmbeddable(new Uint8Array(await readR2Buffer(privateKey)));
+      if (!loaded) logger?.warn('[pdf] Invalid image format from storage', {});
+      return loaded;
+    } catch (error) {
+      logSwallowed('pdf.logo-private-read', error);
+      logger?.warn('[pdf] Failed to read private logo', {});
+      return null;
+    }
   }
 
   if (!/^https?:\/\//i.test(logoUrl)) {

@@ -1,3 +1,4 @@
+import { buildTenantStorageKey, STORAGE_FOLDERS } from '../../shared/storage/storage-keys.js';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -14,6 +15,7 @@ import {
   processToPng,
   sanitizeOriginal,
 } from '../../shared/image/image-processing.js';
+import { privateRef } from '../../shared/storage/r2.js';
 import { SafeFetchError, safeFetchBuffer } from '../../shared/image/safe-fetch.js';
 
 import { PermissionsModuleError } from './permissions.service.js';
@@ -22,7 +24,6 @@ import type { SchoolIdentityRepository, SchoolIdentityRow } from './school-ident
 export type IdentityStorage = {
   isConfigured: () => boolean;
   putPrivate: (key: string, body: Buffer, contentType: string) => Promise<void>;
-  putPublic: (key: string, body: Buffer, contentType: string) => Promise<string>;
   read: (key: string) => Promise<Buffer>;
   remove: (key: string) => Promise<void>;
   keyFromPublicUrl: (url: string | null | undefined) => string | null;
@@ -83,7 +84,6 @@ export class SchoolIdentityService {
     return {
       logo: row.logo_url
         ? {
-            url: row.logo_url,
             fileName: row.logo_file_name,
             mime: row.logo_mime,
             sizeBytes: row.logo_size_bytes,
@@ -142,8 +142,8 @@ export class SchoolIdentityService {
     }
 
     const id = randomUUID();
-    const originalKey = `school-seals/${schemaName}/${id}-original.${EXTENSION_BY_TYPE[type]}`;
-    const processedKey = `school-seals/${schemaName}/${id}-processed.png`;
+    const originalKey = buildTenantStorageKey(schemaName, STORAGE_FOLDERS.sealSignature, `${id}-original.${EXTENSION_BY_TYPE[type]}`);
+    const processedKey = buildTenantStorageKey(schemaName, STORAGE_FOLDERS.sealSignature, `${id}-processed.png`);
     await this.storage.putPrivate(originalKey, originalBytes, MIME_BY_TYPE[type]);
     await this.storage.putPrivate(processedKey, processed.bytes, 'image/png');
 
@@ -180,7 +180,7 @@ export class SchoolIdentityService {
     } catch (error) {
       throw SchoolIdentityService.toModuleError(error);
     }
-    const processedKey = `school-seals/${schemaName}/${randomUUID()}-processed.png`;
+    const processedKey = buildTenantStorageKey(schemaName, STORAGE_FOLDERS.sealSignature, `${randomUUID()}-processed.png`);
     await this.storage.putPrivate(processedKey, processed.bytes, 'image/png');
     try {
       const previousKey = await this.repository.replaceProcessedSeal(schemaName, {
@@ -243,8 +243,9 @@ export class SchoolIdentityService {
     } catch (error) {
       throw SchoolIdentityService.toModuleError(error);
     }
-    const key = `logos/${schemaName}/${randomUUID()}.${EXTENSION_BY_TYPE[type]}`;
-    const url = await this.storage.putPublic(key, stored, MIME_BY_TYPE[type]);
+    const key = buildTenantStorageKey(schemaName, STORAGE_FOLDERS.logo, `${randomUUID()}.${EXTENSION_BY_TYPE[type]}`);
+    await this.storage.putPrivate(key, stored, MIME_BY_TYPE[type]);
+    const url = privateRef(key);
     const scale = Math.min(1, LOGO_MAX_WIDTH / width);
     try {
       const previousUrl = await this.repository.replaceLogo(schemaName, {
@@ -281,6 +282,14 @@ export class SchoolIdentityService {
       /* nom par défaut */
     }
     return this.saveLogo(schemaName, { buffer, fileName });
+  }
+
+  /** Lecture authentifiée du logo (jamais d'URL publique renvoyée au navigateur). */
+  async readLogo(schemaName: string): Promise<{ bytes: Buffer; mime: string }> {
+    const row = await this.requireRow(schemaName);
+    const key = this.storage.keyFromPublicUrl(row.logo_url);
+    if (!key) throw new PermissionsModuleError('Aucun logo enregistré.', 404, 'LOGO_NOT_FOUND');
+    return { bytes: await this.storage.read(key), mime: row.logo_mime ?? 'image/png' };
   }
 
   async deleteLogo(schemaName: string) {

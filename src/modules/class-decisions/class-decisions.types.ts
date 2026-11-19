@@ -59,7 +59,10 @@ export type ClassDecisionItem = {
   className: string;
   currentLevelId: string;
   currentLevelName: string;
-  generalAverage: number | null;
+  /** Moyenne générale ANNUELLE (moyenne des périodes) : base de la décision de passage. */
+  annualAverage: number | null;
+  /** Motif lisible quand la moyenne annuelle n'est pas encore disponible (sinon null). */
+  annualAverageMissingReason?: string | null;
   suggestedDecision: ClassDecisionValue | null;
   finalDecision: ClassDecisionValue | null;
   nextLevelId: string | null;
@@ -73,7 +76,7 @@ export type BulkClassDecisionPreviewItem = ClassDecisionItem & {
   proposedNextLevelName: string | null;
   isEligible: boolean;
   /** ALREADY_RE_ENROLLED : élève déjà inscrit l'année suivante, décision figée (audit F-T7-31). */
-  blockingReason: 'GENERAL_AVERAGE_PENDING' | 'ALREADY_RE_ENROLLED' | null;
+  blockingReason: 'ANNUAL_AVERAGE_PENDING' | 'ALREADY_RE_ENROLLED' | null;
 };
 
 export type BulkClassDecisionsPreview = {

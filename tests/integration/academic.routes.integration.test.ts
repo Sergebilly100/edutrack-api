@@ -125,6 +125,33 @@ describe('academic structure integration', () => {
       }),
     ]);
 
+    // Pas de décision sans moyenne générale annuelle.
+    const refusedWithoutAverage = await request()
+      .patch(`/api/v1/class-decisions/${studentId}`)
+      .set(headers)
+      .send({ finalDecision: 'promoted', nextLevelId: levelId });
+    expect(refusedWithoutAverage.status).toBe(409);
+    expect(refusedWithoutAverage.body.code).toBe('ANNUAL_AVERAGE_REQUIRED');
+    const annualPeriod = await queryTenant<{ id: string }>(
+      `INSERT INTO ${tenantTable('grading_periods')} (school_year_id, type, order_index, label, start_date, review_start_date, end_date)
+       VALUES ($1::uuid, 'trimester', 1, 'T1 annuelle', '2026-09-01', '2026-09-02', '2026-09-03') RETURNING id::text`,
+      [schoolYearId]
+    );
+    const annualSubject = await queryTenant<{ id: string }>(
+      `INSERT INTO ${tenantTable('subjects')} (level_id, name, coefficient) VALUES ($1::uuid, 'Maths annuelle', 4) RETURNING id::text`,
+      [levelId]
+    );
+    await queryTenant(
+      `INSERT INTO ${tenantTable('student_period_averages')} (student_id, subject_id, grading_period_id, average)
+       VALUES ($1::uuid, NULL, $2::uuid, 12)`,
+      [studentId, annualPeriod[0]!.id]
+    );
+    await queryTenant(
+      `INSERT INTO ${tenantTable('class_subject_completion')} (class_id, subject_id, grading_period_id, status, completed_at)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, 'completed', now())`,
+      [classId, annualSubject[0]!.id, annualPeriod[0]!.id]
+    );
+
     const validationResponse = await request()
       .patch(`/api/v1/class-decisions/${studentId}`)
       .set(headers)

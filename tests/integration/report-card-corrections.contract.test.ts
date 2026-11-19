@@ -119,6 +119,9 @@ describe('C30 tenant migration', () => {
           `)).rows[0]!.id;
           await tx.execute(sql`INSERT INTO report_card_lines (report_card_id, subject_id, line_type, subject_average, subject_coefficient)
             VALUES (${card}::uuid, ${subject}::uuid, 'subject', 12, 4)`);
+          // Dernière (et seule) période : la régénération exige les décisions de fin d'année de la classe.
+          await tx.execute(sql`INSERT INTO class_decisions (student_id, school_year_id, final_decision, validated_by_user_id, validated_at)
+            VALUES (${student}::uuid, ${year}::uuid, 'repeat', ${director}::uuid, now())`);
         }
         const evaluation = (await tx.execute<{ id: string }>(sql`
           INSERT INTO evaluations (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label)

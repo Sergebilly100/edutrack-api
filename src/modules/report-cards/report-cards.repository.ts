@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
+import { annualGeneralAverage, conductResponsibleName, effectiveAnnualAverage, effectiveConductResponsible, effectiveDecision, liveYearEndDecision } from '../../shared/database/annual-average.js';
 import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import {
   visibleReportCardRank,
@@ -43,6 +44,7 @@ const getRows = <T>(result: unknown): T[] => {
   const rows = (result as Rows<T>).rows;
   return Array.isArray(rows) ? rows : [];
 };
+
 
 export class ReportCardsRepository {
   constructor(readonly db: TenantDb) {}
@@ -654,6 +656,40 @@ export class ReportCardsRepository {
     return { note: Number(row.note), coefficient: Number(row.coefficient) };
   }
 
+  /** Moyenne annuelle d'un élève de la classe (NULL tant qu'elle n'est pas disponible). */
+  async findAnnualAverage(studentId: string, classId: string, schoolYearId: string): Promise<number | null> {
+    const result = await this.db.execute<{ annual_average: string | null }>(sql`
+      SELECT ${annualGeneralAverage(sql`${studentId}::uuid`, sql`${classId}::uuid`, sql`${schoolYearId}::uuid`)}::text AS annual_average
+    `);
+    const value = getRows<{ annual_average: string | null }>(result)[0]?.annual_average;
+    return value === null || value === undefined ? null : Number(value);
+  }
+
+  async findConductResponsibleName(classId: string): Promise<string | null> {
+    const result = await this.db.execute<{ name: string | null }>(sql`
+      SELECT ${conductResponsibleName(sql`${classId}::uuid`)} AS name
+    `);
+    return getRows<{ name: string | null }>(result)[0]?.name ?? null;
+  }
+
+  /** Élèves de la période sans décision de fin d'année validée (bloque les bulletins de dernière période). */
+  async listStudentsWithoutDecision(classId: string, gradingPeriodId: string, schoolYearId: string): Promise<string[]> {
+    const result = await this.db.execute<{ full_name: string }>(sql`
+      SELECT format_person_name(s.first_name, s.last_name) AS full_name
+      FROM classes c
+      INNER JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`${gradingPeriodId}::uuid`)}
+      WHERE c.id = ${classId}::uuid AND s.is_active = true
+        AND NOT EXISTS (
+          SELECT 1 FROM class_decisions cd
+          WHERE cd.student_id = s.id AND cd.school_year_id = ${schoolYearId}::uuid
+            AND cd.final_decision IS NOT NULL AND cd.validated_at IS NOT NULL
+        )
+      ORDER BY s.last_name, s.first_name
+    `);
+    return getRows<{ full_name: string }>(result).map((row) => row.full_name);
+  }
+
   async findValidatedDecision(studentId: string, schoolYearId: string): Promise<{ id: string; decision: string } | null> {
     const result = await this.db.execute<{ id: string; decision: string }>(sql`
       SELECT id::text, final_decision::text AS decision
@@ -694,6 +730,8 @@ export class ReportCardsRepository {
     classMaxAverage: number;
     classHeadcount: number;
     classDecisionId: string | null;
+    annualAverage?: number | null;
+    conductResponsibleName?: string | null;
     lines: Array<{
       subjectId: string | null;
       lineType: 'subject' | 'conduct';
@@ -735,11 +773,13 @@ export class ReportCardsRepository {
         INSERT INTO report_cards (
           id, student_id, class_id, grading_period_id,
           general_average, rank, class_average, class_min_average, class_max_average,
-          class_headcount, class_decision_id, status, generated_at, created_at, updated_at
+          class_headcount, class_decision_id, annual_average, conduct_responsible_name,
+          status, generated_at, created_at, updated_at
         ) SELECT
           ${cardId}::uuid, ${input.studentId}::uuid, ${input.classId}::uuid, ${input.gradingPeriodId}::uuid,
           ${input.generalAverage}, ${input.rank}, ${input.classAverage}, ${input.classMinAverage},
           ${input.classMaxAverage}, ${input.classHeadcount}, ${input.classDecisionId ?? null}::uuid,
+          ${input.annualAverage ?? null}::numeric, ${input.conductResponsibleName ?? null},
           'generated', NOW(), NOW(), NOW()
         FROM classes c JOIN grading_periods gp ON gp.id = ${input.gradingPeriodId}::uuid
         WHERE c.id = ${input.classId}::uuid AND c.school_year_id = gp.school_year_id
@@ -818,20 +858,22 @@ export class ReportCardsRepository {
   }
 
   async listCardsOfClass(classId: string, gradingPeriodId: string): Promise<
-    Array<{ id: string; studentName: string; studentMatricule: string | null; generalAverage: number; rank: number; rankTied: boolean; status: 'generated' | 'published' }>
+    Array<{ id: string; studentName: string; studentMatricule: string | null; generalAverage: number; annualAverage: number | null; yearEndDecision: string | null; rank: number; rankTied: boolean; status: 'generated' | 'published' }>
   > {
     const result = await this.db.execute<{
       id: string;
       student_name: string;
       student_matricule: string | null;
       general_average: string;
+      annual_average: string | null;
+      year_end_decision: string | null;
       rank: number;
       rank_tied: boolean;
       status: string;
     }>(sql`
       SELECT rc.id::text,
              format_person_name(s.first_name, s.last_name) AS student_name, s.matricule AS student_matricule,
-             rc.general_average::text, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied, rc.status::text
+             rc.general_average::text, ${effectiveAnnualAverage}::text AS annual_average, ${liveYearEndDecision} AS year_end_decision, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied, rc.status::text
       FROM report_cards rc
       INNER JOIN students s ON s.id = rc.student_id
       INNER JOIN classes c ON c.id = rc.class_id
@@ -847,6 +889,8 @@ export class ReportCardsRepository {
       student_name: string;
       student_matricule: string | null;
       general_average: string;
+      annual_average: string | null;
+      year_end_decision: string | null;
       rank: number;
       rank_tied: boolean;
       status: string;
@@ -855,6 +899,8 @@ export class ReportCardsRepository {
       studentName: row.student_name,
       studentMatricule: row.student_matricule,
       generalAverage: Number(row.general_average),
+      annualAverage: row.annual_average === null ? null : Number(row.annual_average),
+      yearEndDecision: row.year_end_decision,
       rank: row.rank,
       rankTied: row.rank_tied === true,
       status: row.status as 'generated' | 'published',
@@ -974,6 +1020,7 @@ export class ReportCardsRepository {
       schoolYearLabel: string;
       className: string;
       generalAverage: number;
+      annualAverage: number | null; yearEndDecision: string | null;
       rank: number;
       classHeadcount: number;
       publishedAt: string;
@@ -986,6 +1033,8 @@ export class ReportCardsRepository {
       school_year_label: string;
       class_name: string;
       general_average: string;
+      annual_average: string | null;
+      year_end_decision: string | null;
       rank: number;
       rank_tied: boolean;
       class_headcount: number;
@@ -993,7 +1042,7 @@ export class ReportCardsRepository {
     }>(sql`
       SELECT rc.id::text, gp.label AS period_label, sy.id::text AS school_year_id,
              sy.label AS school_year_label, c.name AS class_name,
-             rc.general_average::text, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied,
+             rc.general_average::text, ${effectiveAnnualAverage}::text AS annual_average, ${liveYearEndDecision} AS year_end_decision, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied,
              rc.class_headcount, rc.published_at::text
       FROM report_cards rc
       INNER JOIN grading_periods gp ON gp.id = rc.grading_period_id
@@ -1015,6 +1064,8 @@ export class ReportCardsRepository {
       school_year_label: string;
       class_name: string;
       general_average: string;
+      annual_average: string | null;
+      year_end_decision: string | null;
       rank: number;
       rank_tied: boolean;
       class_headcount: number;
@@ -1026,6 +1077,8 @@ export class ReportCardsRepository {
       schoolYearLabel: row.school_year_label,
       className: row.class_name,
       generalAverage: Number(row.general_average),
+      annualAverage: row.annual_average === null ? null : Number(row.annual_average),
+      yearEndDecision: row.year_end_decision,
       rank: row.rank,
       rankTied: row.rank_tied === true,
       classHeadcount: row.class_headcount,
@@ -1054,6 +1107,8 @@ export class ReportCardsRepository {
       generated_at: string;
       published_at: string | null;
       decision: string | null;
+      annual_average: string | null;
+      conduct_responsible_name: string | null;
     }>(sql`
       SELECT rc.id::text, rc.student_id::text,
              format_person_name(s.first_name, s.last_name) AS student_name,
@@ -1062,7 +1117,8 @@ export class ReportCardsRepository {
              rc.general_average::text, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied,
              rc.class_average::text, rc.class_min_average::text, rc.class_max_average::text,
              rc.class_headcount, rc.status::text, rc.generated_at::text, rc.published_at::text,
-             cd.final_decision::text AS decision
+             ${effectiveDecision} AS decision,
+             ${effectiveAnnualAverage}::text AS annual_average, ${effectiveConductResponsible} AS conduct_responsible_name
       FROM report_cards rc
       INNER JOIN students s ON s.id = rc.student_id
       INNER JOIN classes c ON c.id = rc.class_id
@@ -1098,6 +1154,8 @@ export class ReportCardsRepository {
       generated_at: string;
       published_at: string | null;
       decision: string | null;
+      annual_average: string | null;
+      conduct_responsible_name: string | null;
     }>(result);
     return rows[0] ?? null;
   }

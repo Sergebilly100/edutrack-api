@@ -102,7 +102,7 @@ describe('class decisions integration', () => {
     expect(pendingList.body.decisions).toEqual([
       expect.objectContaining({
         studentId,
-        generalAverage: null,
+        annualAverage: null,
         suggestedDecision: null,
         finalDecision: null,
       }),
@@ -115,7 +115,7 @@ describe('class decisions integration', () => {
     const list = await request().get('/api/v1/class-decisions').set(headers);
     expect(list.status).toBe(200);
     expect(list.body.decisions).toEqual([
-      expect.objectContaining({ studentId, generalAverage: 14.5 }),
+      expect.objectContaining({ studentId, annualAverage: 14.5 }),
     ]);
     expect(list.body.classes).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: classes[0]!.id, levelId }),

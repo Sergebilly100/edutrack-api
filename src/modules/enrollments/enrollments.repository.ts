@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
+import { annualGeneralAverage } from '../../shared/database/annual-average.js';
 import { currentGeneralRank, periodAverageTied } from '../../shared/database/report-card-visible-rank.js';
 import type { EnrollmentStatus, EnrollmentType, StudentDocumentStatus } from './enrollments.types.js';
 
@@ -58,6 +59,8 @@ export type StudentAcademicSummaryRow = {
   class_name: string;
   final_decision: 'promoted' | 'repeat' | 'expelled' | null;
   enrollment_status: EnrollmentStatus | null;
+  /** Moyenne générale annuelle (NULL si non disponible ou inscription non confirmée). */
+  annual_average: string | null;
 };
 
 export type StudentSummaryProfile = {
@@ -68,7 +71,7 @@ export type StudentSummaryProfile = {
 };
 
 type StudentYearPeriodRow = {
-  id: string; label: string; start_date: string; end_date: string; is_current: boolean; is_future: boolean;
+  id: string; label: string; start_date: string; end_date: string; is_current: boolean; is_future: boolean; is_validated: boolean;
 };
 type StudentYearEvaluationRow = {
   id: string; grading_period_id: string; period_label: string; subject_name: string | null; label: string;
@@ -315,7 +318,10 @@ export class EnrollmentsRepository {
           school_year.status::text AS school_year_status,
           class.name AS class_name,
           decision.final_decision::text AS final_decision,
-          enrollment.status::text AS enrollment_status
+          enrollment.status::text AS enrollment_status,
+          CASE WHEN enrollment.status = 'confirmed'
+            THEN ${annualGeneralAverage(sql`enrollment.student_id`, sql`enrollment.class_id`, sql`school_year.id`)}
+          END::text AS annual_average
         FROM enrollments enrollment
         INNER JOIN classes class ON class.id = enrollment.class_id
         INNER JOIN school_years school_year ON school_year.id = enrollment.school_year_id
@@ -334,7 +340,8 @@ export class EnrollmentsRepository {
           school_year.status::text AS school_year_status,
           class.name AS class_name,
           decision.final_decision::text AS final_decision,
-          NULL::text AS enrollment_status
+          NULL::text AS enrollment_status,
+          ${annualGeneralAverage(sql`student.id`, sql`student.class_id`, sql`school_year.id`)}::text AS annual_average
         FROM students student
         INNER JOIN classes class ON class.id = student.class_id
         INNER JOIN school_years school_year ON school_year.id = class.school_year_id
@@ -349,7 +356,7 @@ export class EnrollmentsRepository {
               AND enrollment.school_year_id = school_year.id
           )
       )
-      SELECT school_year_id, school_year_label, school_year_start_date, school_year_end_date, school_year_status, class_name, final_decision, enrollment_status
+      SELECT school_year_id, school_year_label, school_year_start_date, school_year_end_date, school_year_status, class_name, final_decision, enrollment_status, annual_average
       FROM academic_history
       ORDER BY school_year_start_date DESC
     `);
@@ -361,7 +368,17 @@ export class EnrollmentsRepository {
       this.db.execute<StudentYearPeriodRow>(sql`
         SELECT gp.id::text, gp.label, gp.start_date::text, gp.end_date::text,
                CURRENT_DATE BETWEEN gp.start_date AND gp.end_date AS is_current,
-               gp.start_date > CURRENT_DATE AS is_future
+               gp.start_date > CURRENT_DATE AS is_future,
+               -- Moyennes définitives : toutes les matières du niveau de la classe sont validées sur la période.
+               COALESCE((
+                 SELECT bool_and(COALESCE(csc.status::text, 'in_progress') = 'completed')
+                 FROM enrollments e
+                 INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = e.school_year_id
+                 INNER JOIN subjects sub ON sub.level_id = c.level_id
+                 LEFT JOIN class_subject_completion csc
+                   ON csc.class_id = c.id AND csc.subject_id = sub.id AND csc.grading_period_id = gp.id
+                 WHERE e.student_id = ${studentId}::uuid AND e.school_year_id = gp.school_year_id AND e.status = 'confirmed'
+               ), false) AS is_validated
         FROM grading_periods gp
         WHERE gp.school_year_id = ${schoolYearId}::uuid
         ORDER BY gp.order_index, gp.start_date, gp.id

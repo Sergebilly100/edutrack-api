@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { effectiveAnnualAverage, liveYearEndDecision } from '../../shared/database/annual-average.js';
 import { visibleReportCardRank, visibleReportCardRankTied } from '../../shared/database/report-card-visible-rank.js';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -766,6 +767,8 @@ export class ParentPortalRepository {
       periodLabel: string;
       schoolYearLabel: string;
       generalAverage: number;
+      annualAverage: number | null;
+      yearEndDecision: string | null;
       rank: number;
       rankTied: boolean;
       classHeadcount: number;
@@ -799,13 +802,15 @@ export class ParentPortalRepository {
       period_label: string;
       school_year_label: string;
       general_average: string;
+      annual_average: string | null;
+      year_end_decision: string | null;
       rank: number;
       rank_tied: boolean;
       class_headcount: number;
       published_at: string;
     }>(sql`
       SELECT rc.id::text, gp.label AS period_label, sy.label AS school_year_label,
-             rc.general_average::text, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied,
+             rc.general_average::text, ${effectiveAnnualAverage}::text AS annual_average, ${liveYearEndDecision} AS year_end_decision, ${visibleReportCardRank} AS rank, ${visibleReportCardRankTied} AS rank_tied,
              rc.class_headcount, rc.published_at::text
       FROM report_cards rc
       INNER JOIN grading_periods gp ON gp.id = rc.grading_period_id
@@ -834,6 +839,8 @@ export class ParentPortalRepository {
             periodLabel: cardRow.period_label,
             schoolYearLabel: cardRow.school_year_label,
             generalAverage: Number(cardRow.general_average),
+            annualAverage: cardRow.annual_average === null ? null : Number(cardRow.annual_average),
+            yearEndDecision: cardRow.year_end_decision,
             rank: cardRow.rank,
             rankTied: cardRow.rank_tied === true,
             classHeadcount: cardRow.class_headcount,

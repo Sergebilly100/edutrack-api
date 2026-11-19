@@ -58,7 +58,7 @@ describe('writeZipArchive (archiver 8)', () => {
 
   it('écrit un ZIP lisible sur disque', async () => {
     const { writeZipArchive } = await import('../../src/modules/billing/billing.queue.js');
-    const artifact = await writeZipArchive({ fileName: 'lot.zip', entries });
+    const artifact = await writeZipArchive({ schemaName: 'school_a', fileName: 'lot.zip', entries });
     const files = readZip(await readFile(artifact.filePath));
     expect([...files.keys()].sort()).toEqual(['recu-1.pdf', 'recu-2.pdf']);
     expect(files.get('recu-2.pdf')).toBe('contenu deux');
@@ -67,7 +67,7 @@ describe('writeZipArchive (archiver 8)', () => {
   it('envoie un ZIP lisible vers R2 (en mémoire)', async () => {
     r2.configured = true;
     const { writeZipArchive } = await import('../../src/modules/billing/billing.queue.js');
-    const artifact = await writeZipArchive({ fileName: 'lot-r2.zip', entries });
+    const artifact = await writeZipArchive({ schemaName: 'school_a', fileName: 'lot-r2.zip', entries });
     expect(artifact.r2Key).toMatch(/lot-r2\.zip$/);
     expect(r2.uploads).toHaveLength(1);
     expect(r2.uploads[0]?.type).toBe('application/zip');

@@ -181,7 +181,16 @@ export default async function schoolIdentityController(
       const { schemaName } = request.claims!;
       const upload = await readUpload(request);
       const identity = await withService(schemaName, (s) => s.saveLogo(schemaName, upload));
-      return reply.send({ ...identity, logoUrl: identity.logo?.url ?? null });
+      return reply.send(identity);
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
+
+  app.get(`${BASE}/logo/image`, guard, async (request, reply) => {
+    try {
+      const { schemaName } = request.claims!;
+      return sendImage(reply, await withService(schemaName, (s) => s.readLogo(schemaName)));
     } catch (error) {
       return handleError(request, reply, error);
     }
@@ -192,7 +201,7 @@ export default async function schoolIdentityController(
       const { schemaName } = request.claims!;
       const body = logoFromUrlBodySchema.parse(request.body ?? {});
       const identity = await withService(schemaName, (s) => s.saveLogoFromUrl(schemaName, body.url));
-      return reply.send({ ...identity, logoUrl: identity.logo?.url ?? null });
+      return reply.send(identity);
     } catch (error) {
       return handleError(request, reply, error);
     }

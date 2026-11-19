@@ -67,6 +67,10 @@ export type ReportCardPdfPayload = {
   classMaxAverage: number;
   /** Renseigné uniquement sur le dernier bulletin de l'année scolaire (sinon null). */
   yearEndDecisionLabel: string | null;
+  /** Moyenne générale annuelle (dernier bulletin de l'année uniquement), distincte de la moyenne de la période. */
+  annualAverage?: number | null;
+  /** Responsable des conduites de la classe (dernier bulletin de l'année uniquement). */
+  conductResponsibleName?: string | null;
   lines: ReportCardLinePayload[];
   student?: ReportCardStudentIdentity;
   schoolPhone?: string | null;
@@ -118,6 +122,10 @@ export type ReportCardView = {
   signatoryLabel: string;
   /** Décision de fin d'année (dernier bulletin de l'année uniquement), sinon null. */
   decisionLabel: string | null;
+  /** Moyenne annuelle formatée (dernier bulletin de l'année uniquement), sinon null. */
+  annualAverageLabel: string | null;
+  /** Responsable des conduites de la classe (dernier bulletin de l'année uniquement), sinon null. */
+  conductResponsibleName: string | null;
 };
 
 export const SIGNATORY_LABEL = "Le chef de l'établissement";
@@ -143,7 +151,7 @@ export const buildReportCardView = (branding: DocumentBranding, payload: ReportC
       average: formatDecimal(line.average),
       classAverage: formatDecimal(line.classAverage),
       rank: formatBulletinRank(line.rank, line.rankTied),
-      teacher: line.isConduct ? 'Vie scolaire' : formatTeachersCell(line.teachers ?? []),
+      teacher: line.isConduct ? formatText(payload.conductResponsibleName?.trim() || 'Vie scolaire') : formatTeachersCell(line.teachers ?? []),
       appreciation: formatText(line.appreciation),
     } satisfies Record<ColumnKey, string>,
   }));
@@ -193,6 +201,9 @@ export const buildReportCardView = (branding: DocumentBranding, payload: ReportC
     city,
     signatoryLabel: SIGNATORY_LABEL,
     decisionLabel: payload.yearEndDecisionLabel?.trim() || null,
+    annualAverageLabel:
+      typeof payload.annualAverage === 'number' ? `${formatDecimal(payload.annualAverage)} / 20` : null,
+    conductResponsibleName: payload.conductResponsibleName?.trim() || null,
   };
 };
 
@@ -207,7 +218,11 @@ const HEADER_ROW_H = 22;
 const MIN_ROW_H = 20;
 const MAX_ROW_H = 27;
 const TOTAL_ROW_H = 26;
-const SEAL_BOX_H = 100;
+// Libellé « Le chef de l'établissement » puis, en dessous, la zone du cachet-signature (jamais à son niveau).
+const SEAL_LABEL_BASELINE = 10;
+const SEAL_AREA_OFFSET = 30;
+const SEAL_AREA_H = 76;
+const SEAL_BOX_H = SEAL_AREA_OFFSET + SEAL_AREA_H;
 const SEAL_BOX_W = Math.round(CONTENT_W * 0.46);
 const SIGNATORY_GAP = 24;
 const TAIL_H = TOTAL_ROW_H + SIGNATORY_GAP + 14 + 14 + SEAL_BOX_H;
@@ -308,10 +323,10 @@ const embedImage = async (pdf: PDFDocument, image: LoadedLogo | null | undefined
   }
 };
 
-const drawImageFit = (ctx: Ctx, image: PDFImage, x: number, top: number, maxW: number, maxH: number): void => {
+const drawImageFit = (ctx: Ctx, image: PDFImage, x: number, top: number, maxW: number, maxH: number, alignRight = false): void => {
   const scaled = image.scaleToFit(maxW, maxH);
   ctx.page.drawImage(image, {
-    x: x + (maxW - scaled.width) / 2,
+    x: x + (alignRight ? maxW - scaled.width : (maxW - scaled.width) / 2),
     y: PAGE.height - top - maxH + (maxH - scaled.height) / 2,
     width: scaled.width,
     height: scaled.height,
@@ -510,24 +525,33 @@ const drawSignatory = async (ctx: Ctx, view: ReportCardView, seals: BulletinSeal
   });
   const boxTop = top + 14 + 14;
   const boxX = right - SEAL_BOX_W;
-  // Décision de fin d'année : uniquement présente sur le dernier bulletin de l'année scolaire.
-  if (view.decisionLabel) {
-    const decisionW = Math.round(CONTENT_W * 0.36);
-    box(ctx, MARGIN, boxTop, decisionW, 44, { fill: C.band, border: C.rule });
-    caption(ctx, 'Décision de fin d\u2019année', MARGIN + 12, boxTop + 17, 'left', decisionW - 24);
-    text(ctx, truncate(ctx.fonts.bold, view.decisionLabel, 13, decisionW - 24), MARGIN + 12, boxTop + 35, { font: ctx.fonts.bold, size: 13 });
+  // Bloc de fin d'année (dernier bulletin uniquement) : moyenne annuelle, décision de passage, responsable des conduites.
+  const yearEndRows = [
+    view.annualAverageLabel ? { label: 'Moyenne générale annuelle', value: view.annualAverageLabel, size: 13 } : null,
+    view.decisionLabel ? { label: 'Décision de fin d\u2019année', value: view.decisionLabel, size: 13 } : null,
+  ].filter((row): row is { label: string; value: string; size: number } => row !== null);
+  if (yearEndRows.length > 0) {
+    const decisionW = Math.round(CONTENT_W * 0.4);
+    const rowH = 30;
+    box(ctx, MARGIN, boxTop, decisionW, yearEndRows.length * rowH + 8, { fill: C.band, border: C.rule });
+    yearEndRows.forEach((row, index) => {
+      const rowTop = boxTop + 4 + index * rowH;
+      caption(ctx, row.label, MARGIN + 12, rowTop + 12, 'left', decisionW - 24);
+      text(ctx, truncate(ctx.fonts.bold, row.value, row.size, decisionW - 24), MARGIN + 12, rowTop + 25, { font: ctx.fonts.bold, size: row.size });
+    });
   }
   // Case sans cadre, libellé aligné à droite.
-  text(ctx, view.signatoryLabel, boxX, boxTop + 10, { font: ctx.fonts.semibold, size: 9, color: C.muted, align: 'right', width: SEAL_BOX_W });
+  text(ctx, view.signatoryLabel, boxX, boxTop + SEAL_LABEL_BASELINE, { font: ctx.fonts.semibold, size: 9, color: C.muted, align: 'right', width: SEAL_BOX_W });
 
   const areaX = boxX + 10;
-  const areaTop = boxTop + 20;
+  const areaTop = boxTop + SEAL_AREA_OFFSET;
   const areaW = SEAL_BOX_W - 20;
-  const areaH = SEAL_BOX_H - 24;
+  const areaH = SEAL_AREA_H;
   // Image unique ; repli : anciennes images (cachet à gauche, signature à droite) ; sinon case vide.
   const unified = await embedImage(ctx.pdf, seals?.unified, 'seal', logger);
   if (unified) {
-    drawImageFit(ctx, unified, areaX, areaTop, areaW, areaH);
+    // Sous le libellé « Le chef de l'établissement », calé sur son bord droit.
+    drawImageFit(ctx, unified, boxX, areaTop, SEAL_BOX_W, areaH, true);
     return;
   }
   const stamp = await embedImage(ctx.pdf, seals?.legacy.stamp, 'stamp', logger);

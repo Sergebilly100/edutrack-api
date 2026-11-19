@@ -1,3 +1,4 @@
+import { buildTenantStorageKey, STORAGE_FOLDERS } from '../../shared/storage/storage-keys.js';
 import { createWriteStream } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -125,15 +126,15 @@ type ExportArtifact = {
   r2Key?: string;
 };
 
-// R2 objects live under this prefix and survive instance restarts. Keep a flat layout -
-// jobId in the filename is unique enough to avoid collisions across tenants.
-const buildR2Key = (fileName: string): string => `billing/exports/${fileName}`;
+// Les exports vivent dans le dossier de l'école (<école>/exports-facturation/) : aucun mélange entre écoles.
+const buildR2Key = (schemaName: string, fileName: string): string =>
+  buildTenantStorageKey(schemaName, STORAGE_FOLDERS.billingExports, fileName);
 
-const persistPdf = async (bytes: Uint8Array, fileName: string): Promise<ExportArtifact> => {
+const persistPdf = async (schemaName: string, bytes: Uint8Array, fileName: string): Promise<ExportArtifact> => {
   const generatedAt = new Date().toISOString();
 
   if (isR2Configured()) {
-    const r2Key = buildR2Key(fileName);
+    const r2Key = buildR2Key(schemaName, fileName);
     await uploadBuffer(r2Key, Buffer.from(bytes), 'application/pdf');
     // filePath kept empty-ish for the legacy return type; the download endpoint
     // checks r2Key first and only falls back to filePath when R2 is off.
@@ -147,6 +148,7 @@ const persistPdf = async (bytes: Uint8Array, fileName: string): Promise<ExportAr
 };
 
 export const writeZipArchive = async (params: {
+  schemaName: string;
   fileName: string;
   entries: Array<{ fileName: string; bytes: Uint8Array }>;
 }): Promise<ExportArtifact> => {
@@ -167,7 +169,7 @@ export const writeZipArchive = async (params: {
       void archive.finalize();
     });
 
-    const r2Key = buildR2Key(params.fileName);
+    const r2Key = buildR2Key(params.schemaName, params.fileName);
     await uploadBuffer(r2Key, archiveBuffer, 'application/zip');
     return { filePath: '', fileName: params.fileName, generatedAt, r2Key };
   }
@@ -322,7 +324,7 @@ export const processBillingPdfJob = async (
       const fileName = `bilan_salaire_${toSafeFilePart(payload.teacher.name)}_${toSafeFilePart(job.data.month)}.pdf`;
       const seals = await loadChiefSealsForDocument('salary-teacher', job.data.includeChiefBox, job.data.schemaName, pdfLogger);
       const bytes = await renderTeacherSalaryBilan(await withPhone(), toTeacherDetails(payload), { seals, includeChiefBox: job.data.includeChiefBox, logger: pdfLogger });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -331,7 +333,7 @@ export const processBillingPdfJob = async (
       const fileName = `bilan_salaires_ecole_${toSafeFilePart(job.data.month)}.pdf`;
       const seals = await loadChiefSealsForDocument('salary-school', job.data.includeChiefBox, job.data.schemaName, pdfLogger);
       const bytes = await renderSchoolSalaryBilan(await withPhone(), summary, { seals, includeChiefBox: job.data.includeChiefBox, logger: pdfLogger });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -357,7 +359,7 @@ export const processBillingPdfJob = async (
           notes: item.notes,
         })),
       });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -389,7 +391,7 @@ export const processBillingPdfJob = async (
           studentTotalCount: row.student_total_count,
         })),
       });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -421,7 +423,7 @@ export const processBillingPdfJob = async (
           smsSummary: row.smsSummary,
         })),
       });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -452,7 +454,7 @@ export const processBillingPdfJob = async (
           rollcallMissingCount: row.rollcall_missing_count,
         })),
       });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -487,7 +489,7 @@ export const processBillingPdfJob = async (
           paymentStatus: item.payment_status,
         })),
       }, { seals, includeChiefBox: job.data.includeChiefBox, logger: pdfLogger });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -497,7 +499,7 @@ export const processBillingPdfJob = async (
       // Téléphone de l'école (celui du directeur, comme le bulletin) pour l'en-tête ; omis s'il est absent.
       const schoolPhone = await fetchSchoolPhone(tenantDb, pdfLogger);
       const bytes = await renderTuitionReceipt({ ...branding, schoolPhone }, payload, { logger: pdfLogger });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -508,7 +510,7 @@ export const processBillingPdfJob = async (
       const payload = await buildReportCardsService(tenantDb).getPdfPayload(job.data.reportCardId);
       const fileName = `bulletin_${toSafeFilePart(job.data.reportCardId)}.pdf`;
       const bytes = await renderReportCard(branding, payload, seals, { logger: pdfLogger });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -554,7 +556,7 @@ export const processBillingPdfJob = async (
           cancellationReason: entry.cancellationReason,
         })),
       }, { seals, includeChiefBox: job.data.includeChiefBox, logger: pdfLogger });
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -583,7 +585,7 @@ export const processBillingPdfJob = async (
         monthly,
         bulkOptions
       );
-      const result = await persistPdf(bytes, fileName);
+      const result = await persistPdf(job.data.schemaName, bytes, fileName);
       return { ...result, fileType: 'pdf' };
     }
 
@@ -615,7 +617,7 @@ export const processBillingPdfJob = async (
     }
 
     const zipFileName = `bilans_salaires_${rangeSafe}.zip`;
-    const zipResult = await writeZipArchive({ fileName: zipFileName, entries });
+    const zipResult = await writeZipArchive({ schemaName: job.data.schemaName, fileName: zipFileName, entries });
     return { ...zipResult, fileType: 'zip' };
   });
 };

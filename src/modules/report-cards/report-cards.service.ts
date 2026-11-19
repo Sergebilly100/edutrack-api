@@ -341,6 +341,22 @@ export class ReportCardsService {
   }
 
   // periodCompleted remains a compatibility alias for the class-level result.
+  /**
+   * Bulletins de dernière période : toutes les décisions de fin d'année de la classe doivent être prises
+   * (décision de Serge, nov. 2026). Les périodes intermédiaires restent libres.
+   */
+  private async assertYearEndDecisionsTaken(classId: string, schoolYearId: string, gradingPeriodId: string): Promise<void> {
+    if (!(await this.repository.isLastPeriodOfYear(schoolYearId, gradingPeriodId))) return;
+    const undecided = await this.repository.listStudentsWithoutDecision(classId, gradingPeriodId, schoolYearId);
+    if (undecided.length > 0) {
+      throw new ReportCardsModuleError(
+        `Les décisions de fin d'année doivent être prises avant les bulletins de la dernière période. Sans décision : ${undecided.join(', ')}`,
+        409,
+        'YEAR_END_DECISIONS_PENDING'
+      );
+    }
+  }
+
   async generateForClass(classId: string, gradingPeriodId: string, userId?: string): Promise<{ generatedCount: number; classClosed: boolean; periodCompleted: boolean }> {
     return this.repository.transaction(async (repository) => {
       await repository.lockClassPeriod(classId, gradingPeriodId);
@@ -415,6 +431,8 @@ export class ReportCardsService {
         'GENERAL_AVERAGES_PENDING'
       );
     }
+    await this.assertYearEndDecisionsTaken(classId, klass.schoolYearId, gradingPeriodId);
+    const conductResponsibleName = await this.repository.findConductResponsibleName(classId);
     const generalAverages = roster.flatMap((student) => {
       const entries = subjectAverages
         .filter((row) => row.studentId === student.id)
@@ -497,9 +515,11 @@ export class ReportCardsService {
       }
 
       let decisionId: string | null = null;
+      let annualAverage: number | null = null;
       if (isLastPeriod) {
         const decision = await this.repository.findValidatedDecision(student.id, klass.schoolYearId);
         decisionId = decision?.id ?? null;
+        annualAverage = await this.repository.findAnnualAverage(student.id, classId, klass.schoolYearId);
       }
 
       await this.repository.replaceGeneratedCard({
@@ -513,6 +533,8 @@ export class ReportCardsService {
         classMaxAverage: stats.max,
         classHeadcount: headcount,
         classDecisionId: decisionId,
+        annualAverage,
+        conductResponsibleName,
         lines,
       });
       await this.repository.upsertGeneralAverage(student.id, gradingPeriodId, studentGeneral.average, generalRanks.get(student.id) ?? headcount);
@@ -543,7 +565,10 @@ export class ReportCardsService {
       if (existing) await repository.lockClassPeriod(existing.class_id, existing.grading_period_id);
       if (existing) {
         const klass = await repository.findClassContext(existing.class_id);
-        if (klass) await new ReportCardsService(repository).assertYearEditable(klass.schoolYearId);
+        if (klass) {
+          await new ReportCardsService(repository).assertYearEditable(klass.schoolYearId);
+          await new ReportCardsService(repository).assertYearEndDecisionsTaken(existing.class_id, klass.schoolYearId, existing.grading_period_id);
+        }
       }
       if (existing && await repository.getCorrectionPublicationState(existing.class_id, existing.grading_period_id)) {
         throw new ReportCardsModuleError('Publiez toute la classe après une correction', 409, 'CORRECTION_BULK_PUBLICATION_REQUIRED');
@@ -564,7 +589,10 @@ export class ReportCardsService {
       await repository.lockClassPeriod(classId, gradingPeriodId);
       await new ReportCardsService(repository).assertClassPeriodScope(classId, gradingPeriodId);
       const klass = await repository.findClassContext(classId);
-      if (klass) await new ReportCardsService(repository).assertYearEditable(klass.schoolYearId);
+      if (klass) {
+        await new ReportCardsService(repository).assertYearEditable(klass.schoolYearId);
+        await new ReportCardsService(repository).assertYearEndDecisionsTaken(classId, klass.schoolYearId, gradingPeriodId);
+      }
       const correctionState = await repository.getCorrectionPublicationState(classId, gradingPeriodId);
       if (correctionState && correctionState !== 'regenerated') {
         throw new ReportCardsModuleError('Régénérez tous les bulletins avant publication', 409, 'CORRECTION_REGENERATION_REQUIRED');
@@ -659,6 +687,8 @@ export class ReportCardsService {
       classAverage: card.classAverage,
       classMinAverage: card.classMinAverage,
       classMaxAverage: card.classMaxAverage,
+      annualAverage: card.annualAverage,
+      conductResponsibleName: card.conductResponsibleName,
       yearEndDecisionLabel:
         card.yearEndDecision === null
           ? null
@@ -727,6 +757,8 @@ export class ReportCardsService {
       classMinAverage: Number(card.class_min_average),
       classMaxAverage: Number(card.class_max_average),
       classHeadcount: card.class_headcount,
+      annualAverage: card.annual_average === null ? null : Number(card.annual_average),
+      conductResponsibleName: card.conduct_responsible_name,
       yearEndDecision:
         card.decision === null ? null : { decision: card.decision as 'promoted' | 'repeat' | 'expelled' },
       status: card.status as 'generated' | 'published',

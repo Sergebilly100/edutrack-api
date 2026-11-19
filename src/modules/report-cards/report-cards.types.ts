@@ -88,6 +88,10 @@ export type ReportCardDetail = {
   classMinAverage: number;
   classMaxAverage: number;
   classHeadcount: number;
+  /** Moyenne générale annuelle figée (bulletin de dernière période uniquement, sinon null). */
+  annualAverage: number | null;
+  /** Responsable des conduites de la classe, figé à la génération (dernière période). */
+  conductResponsibleName: string | null;
   yearEndDecision: {
     decision: 'promoted' | 'repeat' | 'expelled';
   } | null;
@@ -102,6 +106,7 @@ export type ReportCardSummaryItem = {
   studentId: string;
   studentName: string;
   generalAverage: number;
+  annualAverage?: number | null;
   rank: number;
   status: 'generated' | 'published';
 };

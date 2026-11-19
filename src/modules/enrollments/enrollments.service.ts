@@ -1,3 +1,4 @@
+import { STORAGE_FOLDERS, tenantFolderPrefix } from '../../shared/storage/storage-keys.js';
 import { EnrollmentsRepository, type EnrollmentRow, type ReEnrollmentCandidateRow, type StudentAcademicSummaryRow, type StudentDocumentRow } from './enrollments.repository.js';
 import type { EnrollmentStatus, EnrollmentType, StudentDocumentStatus } from './enrollments.types.js';
 import { buildFinanceService } from '../finance/finance.service.js';
@@ -77,10 +78,14 @@ const mapDecisionLabel = (decision: StudentAcademicSummaryRow['final_decision'])
   return 'Non renseignée';
 };
 
-// Le bucket R2 est partagé entre toutes les écoles : une clé de document élève
-// n'est valide que sous le préfixe de SON école et de SON élève. Les clés sont
-// générées uniquement par le serveur (route d'upload), jamais reçues du client.
+// Le bucket R2 est partagé entre toutes les écoles : une clé de document élève n'est valide que sous
+// le dossier de SON école et de SON élève (<école>/documents-eleves/<élève>/). Les clés sont générées
+// uniquement par le serveur (route d'upload), jamais reçues du client. L'ancienne organisation
+// (student-documents/<école>/<élève>/) reste acceptée en lecture/suppression pour les fichiers existants.
 const studentDocumentStoragePrefix = (schemaName: string, studentId: string): string =>
+  tenantFolderPrefix(schemaName, STORAGE_FOLDERS.studentDocuments, studentId);
+
+const legacyStudentDocumentStoragePrefix = (schemaName: string, studentId: string): string =>
   `student-documents/${schemaName}/${studentId}/`;
 
 export const buildStudentDocumentStorageKey = (
@@ -93,11 +98,11 @@ export const isStudentDocumentStorageKey = (
   key: string,
   schemaName: string,
   studentId: string
-): boolean => {
-  const prefix = studentDocumentStoragePrefix(schemaName, studentId);
-  const fileName = key.slice(prefix.length);
-  return key.startsWith(prefix) && fileName.length > 0 && !fileName.includes('/') && !fileName.includes('..');
-};
+): boolean =>
+  [studentDocumentStoragePrefix(schemaName, studentId), legacyStudentDocumentStoragePrefix(schemaName, studentId)].some((prefix) => {
+    const fileName = key.slice(prefix.length);
+    return key.startsWith(prefix) && fileName.length > 0 && !fileName.includes('/') && !fileName.includes('..');
+  });
 
 export const deduplicateRequiredDocuments =(documents: StudentDocumentRow[]): StudentDocumentRow[] => {
   const byType = new Map<string, StudentDocumentRow>();
@@ -291,6 +296,7 @@ export class EnrollmentsService {
           className: row.class_name,
           enrollmentStatus: row.enrollment_status,
           decision: mapDecisionLabel(row.final_decision),
+          annualAverage: row.annual_average === null ? null : Number(row.annual_average),
           financialStatus: 'unavailable' as const,
           remainingDue: null,
           totalDue: null,
@@ -311,6 +317,7 @@ export class EnrollmentsService {
           className: row.class_name,
           enrollmentStatus: row.enrollment_status,
           decision: mapDecisionLabel(row.final_decision),
+          annualAverage: row.annual_average === null ? null : Number(row.annual_average),
           financialStatus: financial.remainingDue > 0 ? 'remaining_due' as const : 'settled' as const,
           remainingDue: financial.remainingDue,
           totalDue: financial.totalDue ?? null,
@@ -328,6 +335,7 @@ export class EnrollmentsService {
             className: row.class_name,
             enrollmentStatus: row.enrollment_status,
             decision: mapDecisionLabel(row.final_decision),
+            annualAverage: row.annual_average === null ? null : Number(row.annual_average),
             financialStatus: 'unavailable' as const,
             remainingDue: null,
             totalDue: null,
@@ -345,6 +353,7 @@ export class EnrollmentsService {
             className: row.class_name,
             enrollmentStatus: row.enrollment_status,
             decision: mapDecisionLabel(row.final_decision),
+            annualAverage: row.annual_average === null ? null : Number(row.annual_average),
             financialStatus: 'not_configured' as const,
             remainingDue: null,
             totalDue: null,
@@ -365,15 +374,19 @@ export class EnrollmentsService {
     const profile = await this.repository.getStudentSummaryProfile(studentId);
     if (!profile) throw new EnrollmentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
     const history = await this.repository.listStudentAcademicSummary(studentId);
-    if (!history.some((row) => row.school_year_id === schoolYearId)) {
+    const yearSummary = history.find((row) => row.school_year_id === schoolYearId);
+    if (!yearSummary) {
       throw new EnrollmentsModuleError('School year is not part of this student history', 404, 'STUDENT_YEAR_NOT_FOUND');
     }
     const result = await this.repository.listStudentYearResults(studentId, schoolYearId);
     return {
       studentId, schoolYearId,
+      annualAverage: yearSummary.annual_average === null ? null : Number(yearSummary.annual_average),
+      decision: yearSummary.final_decision,
+      decisionLabel: yearSummary.final_decision ? mapDecisionLabel(yearSummary.final_decision) : null,
       periods: result.periods.map((row) => ({
         id: row.id, label: row.label, startDate: row.start_date, endDate: row.end_date,
-        isCurrent: row.is_current, isFuture: row.is_future,
+        isCurrent: row.is_current, isFuture: row.is_future, isValidated: row.is_validated === true,
       })),
       evaluations: result.evaluations.map((row) => ({
         id: row.id, gradingPeriodId: row.grading_period_id, periodLabel: row.period_label,

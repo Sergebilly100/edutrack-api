@@ -85,14 +85,13 @@ const objects = new Map<string, Buffer>();
 const storage: IdentityStorage = {
   isConfigured: () => true,
   putPrivate: vi.fn(async (key: string, body: Buffer) => { objects.set(key, body); }),
-  putPublic: vi.fn(async (key: string, body: Buffer) => { objects.set(key, body); return `https://cdn.test/${key}`; }),
   read: vi.fn(async (key: string) => {
     const found = objects.get(key);
     if (!found) throw new Error('missing');
     return found;
   }),
   remove: vi.fn(async (key: string) => { objects.delete(key); }),
-  keyFromPublicUrl: (url) => (url?.startsWith('https://cdn.test/') ? url.slice('https://cdn.test/'.length) : null),
+  keyFromPublicUrl: (url) => (url?.startsWith('r2://') ? url.slice('r2://'.length) : url?.startsWith('https://cdn.test/') ? url.slice('https://cdn.test/'.length) : null),
 };
 
 const buildApp = async () => {
@@ -183,9 +182,9 @@ describe('image unique cachet-signature', () => {
     expect(saved.statusCode).toBe(200);
     const body = saved.json();
     expect(body.seal).toMatchObject({ fileName: 'cachet-directeur.jpg', mime: 'image/jpeg', removeWhite: true, width: 600, height: 300 });
-    expect(JSON.stringify(body)).not.toContain('school-seals/'); // aucune clé ni URL de stockage exposée
+    expect(JSON.stringify(body)).not.toContain('cachet-signature/'); // aucune clé ni URL de stockage exposée
 
-    expect([...objects.keys()].every((key) => key.startsWith('school-seals/school_a/'))).toBe(true);
+    expect([...objects.keys()].every((key) => key.startsWith('school_a/cachet-signature/'))).toBe(true);
     expect(objects.size).toBe(2);
 
     const image = await app.inject({ method: 'GET', url: `${BASE}/seal/image`, headers: auth });
@@ -275,8 +274,8 @@ describe('image unique cachet-signature', () => {
     expect((await app.inject({ method: 'GET', url: `${BASE}/seal/image`, headers: auth })).statusCode).toBe(404);
 
     await upload(app, 'PUT', `${BASE}/seal`, 'b.png', await makeImage());
-    expect([...objects.keys()].filter((key) => key.startsWith('school-seals/school_b/')).length).toBe(2);
-    expect([...objects.keys()].filter((key) => key.startsWith('school-seals/school_a/')).length).toBe(2);
+    expect([...objects.keys()].filter((key) => key.startsWith('school_b/cachet-signature/')).length).toBe(2);
+    expect([...objects.keys()].filter((key) => key.startsWith('school_a/cachet-signature/')).length).toBe(2);
     await app.close();
   });
 
@@ -306,8 +305,13 @@ describe('logo', () => {
     const app = await buildApp();
     const response = await upload(app, 'POST', `${BASE}/logo`, 'logo-flamboyants.png', await makeImage({ width: 400, height: 400 }));
     expect(response.statusCode).toBe(200);
-    expect(response.json().logoUrl).toMatch(/^https:\/\/cdn\.test\/logos\/school_a\/.+\.png$/);
+    // Logo privé dans le dossier de l'école, sans aucune URL publique renvoyée.
+    expect([...objects.keys()]).toEqual([expect.stringMatching(/^school_a\/logo\/.+\.png$/)]);
+    expect(JSON.stringify(response.json())).not.toContain('r2://');
     expect(response.json().logo).toMatchObject({ fileName: 'logo-flamboyants.png', mime: 'image/png' });
+    const image = await app.inject({ method: 'GET', url: `${BASE}/logo/image`, headers: auth });
+    expect(image.statusCode).toBe(200);
+    expect(image.headers['content-type']).toBe('image/png');
     await app.close();
   });
 
