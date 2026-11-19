@@ -26,19 +26,21 @@ export const useRealHoursSql = sql`COALESCE((
  * 1. validée par le directeur → heures validées ;
  * 2. en revue ou rejetée → 0 (jamais payable avant décision) ;
  * 3. heures validées automatiquement au check-out → ces heures ;
- * 4. heures réelles : durée mesurée ; sans check-out → 0 jusqu'à décision du
- *    directeur via « scan de fin manquant » (Q-T7c-1) ;
+ * 4. heures réelles sans check-out → 0 jusqu'à décision du directeur via
+ *    « scan de fin manquant » (Q-T7c-1) ;
  * 5. sinon → durée prévue du créneau.
+ *
+ * Les minutes mesurées ne sont jamais payées d'office : tant que la direction
+ * n'a pas accordé d'heures réelles (étape 1), on compte les heures prévues.
+ * Une séance courte passe « à valider » au check-out (étape 2), et une séance
+ * pointée avant l'activation des heures réelles garde ses heures prévues.
  */
 export const attendanceHoursSql = (useRealHours: SQL = useRealHoursSql): SQL => sql`
   CASE
     WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
     WHEN at.validation_status IN ('pending', 'rejected') THEN 0
     WHEN at.validated_hours IS NOT NULL THEN at.validated_hours
-    WHEN ${useRealHours} AND at.actual_minutes BETWEEN 0 AND 1440 THEN at.actual_minutes / 60.0
-    WHEN ${useRealHours} AND at.actual_minutes IS NOT NULL
-      THEN EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-    WHEN ${useRealHours} THEN 0
+    WHEN ${useRealHours} AND at.actual_minutes IS NULL THEN 0
     ELSE EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
   END
 `;

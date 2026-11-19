@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { TEST_SCHEMA_NAME, getAuthHeaders, getSeedContext, queryTenant, request, tenantTable } from './setup.js';
+import { TEST_SCHEMA_NAME, getAuthHeaders, getSeedContext, queryPublic, queryTenant, request, tenantTable } from './setup.js';
 
 // Service des salaires exécuté sur un client dédié (pas sur le pool de l'app).
 const recalculateWithSalariesService = async (teacherId: string, month: string) => {
@@ -196,5 +196,76 @@ describe('F-T7-16 - les heures validées ne dépassent pas la durée du cours', 
       // Le créneau du harness peut ne durer que quelques minutes en fin de journée.
       .send({ validated_hours: 0.1 });
     expect(ok.status).toBe(200);
+  });
+});
+
+describe('heures payables en heures réelles : heures prévues tant que la direction n’a rien accordé', () => {
+  const setUseRealHours = async (enabled: boolean) => {
+    await queryPublic(
+      `WITH tenant_row AS (
+         INSERT INTO public.tenants (name, subdomain, schema_name)
+         VALUES ($1, $2, $2)
+         ON CONFLICT (schema_name) DO UPDATE SET updated_at = NOW()
+         RETURNING id
+       )
+       INSERT INTO public.school_sms_features (tenant_id, use_real_hours)
+       SELECT id, $3 FROM tenant_row
+       ON CONFLICT ON CONSTRAINT school_sms_features_tenant_unique
+       DO UPDATE SET use_real_hours = EXCLUDED.use_real_hours`,
+      [`Integration ${TEST_SCHEMA_NAME}`, TEST_SCHEMA_NAME, enabled]
+    );
+  };
+
+  const hoursOf = async (attendanceId: string): Promise<number> => {
+    const { Client } = await import('pg');
+    const { drizzle } = await import('drizzle-orm/node-postgres');
+    const { sql } = await import('drizzle-orm');
+    const { attendanceHoursSql } = await import('../../src/shared/salary/salary-recompute.js');
+    const client = new Client({ connectionString: process.env.DATABASE_URL_TEST });
+    await client.connect();
+    try {
+      await client.query(`SET search_path TO "${TEST_SCHEMA_NAME}", public`);
+      const result = await drizzle(client).execute<{ hours: string }>(sql`
+        SELECT (${attendanceHoursSql()})::numeric(8,2)::text AS hours
+        FROM attendances_teacher at
+        INNER JOIN schedules s ON s.id = at.schedule_id
+        INNER JOIN time_slots ts ON ts.id = s.time_slot_id
+        WHERE at.id = ${attendanceId}::uuid
+      `);
+      return Number(result.rows[0]?.hours ?? 'NaN');
+    } finally {
+      await client.end();
+    }
+  };
+
+  it('séance courte pointée sans décision → heures prévues ; sans check-out → 0 ; décision → heures accordées', async () => {
+    const context = getSeedContext();
+    const [slot] = await queryTenant<{ planned: string }>(
+      `SELECT (EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0)::numeric(8,2)::text AS planned
+       FROM ${tenantTable('schedules')} s INNER JOIN ${tenantTable('time_slots')} ts ON ts.id = s.time_slot_id
+       WHERE s.id = $1::uuid`,
+      [context.scheduleId]
+    );
+    const planned = Number(slot!.planned);
+    const base = { teacherId: context.teacherId, scheduleId: context.scheduleId };
+    const measured = await insertAttendance({ ...base, date: '2023-02-06', validation: 'not_required' });
+    const noCheckout = await insertAttendance({ ...base, date: '2023-02-07', validation: 'not_required' });
+    const granted = await insertAttendance({ ...base, date: '2023-02-08', validation: 'approved', validatedHours: 0.5 });
+    const pending = await insertAttendance({ ...base, date: '2023-02-09', validation: 'pending' });
+    const ids = [measured, noCheckout, granted, pending];
+
+    try {
+      // Pointée avant l'activation : 6 min mesurées, jamais soumises au directeur.
+      await queryTenant(`UPDATE ${tenantTable('attendances_teacher')} SET actual_minutes = 6 WHERE id = $1::uuid`, [measured]);
+      await setUseRealHours(true);
+
+      expect(await hoursOf(measured)).toBe(planned);
+      expect(await hoursOf(noCheckout)).toBe(0);
+      expect(await hoursOf(granted)).toBe(0.5);
+      expect(await hoursOf(pending)).toBe(0);
+    } finally {
+      await setUseRealHours(false);
+      await queryTenant(`DELETE FROM ${tenantTable('attendances_teacher')} WHERE id = ANY($1::uuid[])`, [ids]);
+    }
   });
 });

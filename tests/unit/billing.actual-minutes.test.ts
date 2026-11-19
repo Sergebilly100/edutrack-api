@@ -16,7 +16,7 @@ describe('Billing - actual_minutes validation', () => {
     actualMinutes: number | null;
     slotDurationMinutes: number;
   }): number => {
-    // Reproduit la logique SQL de done_hours CTE dans billing.repository.ts
+    // Reproduit attendanceHoursSql (src/shared/salary/salary-recompute.ts)
     if (params.validationStatus === 'approved') {
       return params.validatedHours ?? 0;
     }
@@ -29,24 +29,12 @@ describe('Billing - actual_minutes validation', () => {
       return params.validatedHours;
     }
 
-    if (
-      params.useRealHours &&
-      params.actualMinutes !== null &&
-      params.actualMinutes >= 0 &&
-      params.actualMinutes <= 1440
-    ) {
-      return params.actualMinutes / 60.0;
-    }
-
-    if (params.useRealHours && params.actualMinutes !== null) {
-      return params.slotDurationMinutes / 60.0;
-    }
-
-    if (params.useRealHours) {
+    // Heures réelles sans check-out : 0 jusqu'à décision du directeur (Q-T7c-1).
+    if (params.useRealHours && params.actualMinutes === null) {
       return 0;
     }
 
-    // Fallback: durée planifiée
+    // Heures prévues tant que la direction n'a pas accordé d'heures réelles.
     return params.slotDurationMinutes / 60.0;
   };
 
@@ -64,7 +52,7 @@ describe('Billing - actual_minutes validation', () => {
   });
 
   describe('Edge case: actual_minutes = 0', () => {
-    it('should return 0 hours when actual_minutes is 0', () => {
+    it('compte les heures prévues : des minutes mesurées ne sont jamais payées sans décision', () => {
       const result = computeHoursDone({
         validationStatus: 'not_required',
         useRealHours: true,
@@ -72,7 +60,7 @@ describe('Billing - actual_minutes validation', () => {
         slotDurationMinutes: 60,
       });
 
-      expect(result).toBe(0);
+      expect(result).toBe(1.0);
     });
 
     it('should mark vacataire salary as nothing_to_pay when all courses have actual_minutes = 0', () => {
@@ -96,7 +84,7 @@ describe('Billing - actual_minutes validation', () => {
         slotDurationMinutes: 60,
       });
 
-      // La validation (>= 0) rejette -10, donc fallback sur slot duration
+      // Minutes mesurées ignorées : heures prévues
       expect(result).toBe(1.0);
     });
   });
@@ -110,7 +98,7 @@ describe('Billing - actual_minutes validation', () => {
         slotDurationMinutes: 60,
       });
 
-      // La validation (<= 1440) rejette 2000, donc fallback sur slot duration
+      // Minutes mesurées ignorées : heures prévues
       expect(result).toBe(1.0);
     });
 
@@ -120,7 +108,7 @@ describe('Billing - actual_minutes validation', () => {
       const actualMinutesCorrupted = 10000;
       const hourlyRate = 5000;
 
-      // Avec validation : fallback sur slot duration
+      // Règle actuelle : heures prévues
       const safeHours = computeHoursDone({
         validationStatus: 'not_required',
         useRealHours: true,
@@ -140,7 +128,7 @@ describe('Billing - actual_minutes validation', () => {
   });
 
   describe('Edge case: actual_minutes = 1440 (exactly 24h, limit)', () => {
-    it('should accept actual_minutes = 1440 (24h) as valid', () => {
+    it('ne paie jamais 24 h mesurées : heures prévues du créneau', () => {
       const result = computeHoursDone({
         validationStatus: 'not_required',
         useRealHours: true,
@@ -148,7 +136,7 @@ describe('Billing - actual_minutes validation', () => {
         slotDurationMinutes: 60,
       });
 
-      expect(result).toBe(24.0);
+      expect(result).toBe(1.0);
     });
   });
 

@@ -4,6 +4,7 @@ import { sql } from 'drizzle-orm';
 import { resolveExportSchoolYear } from '../../shared/export/school-year.js';
 
 import { logger } from '../../shared/observability/logger.js';
+import { attendanceHoursSql } from '../../shared/salary/salary-recompute.js';
 import { toNumber } from '../../shared/utils/numbers.js';
 import { generateUsername } from '../../shared/utils/username.js';
 import { generateInitialPassword } from '../../shared/utils/password-generator.js';
@@ -773,6 +774,7 @@ export class TeachersRepository {
     const teacher = await this.getTeacherById(teacherId);
     if (!teacher) return null;
 
+    const useRealHoursFromCte = sql`COALESCE((SELECT use_real_hours FROM feature_flags), false)`;
     const result = await this.db.execute(sql`
       WITH feature_flags AS (
         SELECT COALESCE(f.use_real_hours, false) AS use_real_hours
@@ -791,21 +793,7 @@ export class TeachersRepository {
           SUM(
             CASE
               WHEN at.status IN ('present', 'late', 'excused') THEN
-                CASE
-                  WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
-                  WHEN at.validation_status IN ('pending', 'rejected') THEN 0
-                  WHEN at.validated_hours IS NOT NULL THEN at.validated_hours
-                  WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                    AND at.actual_minutes IS NOT NULL
-                    AND at.actual_minutes >= 0
-                    AND at.actual_minutes <= 1440
-                    THEN at.actual_minutes / 60.0
-                  WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                    AND at.actual_minutes IS NOT NULL
-                    THEN EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-                  WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false) THEN 0
-                  ELSE EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-                END
+                ${attendanceHoursSql(useRealHoursFromCte)}
               ELSE 0
             END
           ),
@@ -816,21 +804,7 @@ export class TeachersRepository {
             CASE
               WHEN at.status IN ('present', 'late', 'excused') THEN
                 (
-                  CASE
-                    WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
-                    WHEN at.validation_status IN ('pending', 'rejected') THEN 0
-                    WHEN at.validated_hours IS NOT NULL THEN at.validated_hours
-                    WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                      AND at.actual_minutes IS NOT NULL
-                      AND at.actual_minutes >= 0
-                      AND at.actual_minutes <= 1440
-                      THEN at.actual_minutes / 60.0
-                    WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                      AND at.actual_minutes IS NOT NULL
-                      THEN EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-                    WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false) THEN 0
-                    ELSE EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
-                  END
+                  ${attendanceHoursSql(useRealHoursFromCte)}
                 )
                 * COALESCE(t.hourly_rate, 0)
               ELSE 0
@@ -966,15 +940,11 @@ export class TeachersRepository {
                 WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
                 WHEN at.validation_status IN ('pending', 'rejected') THEN 0
                 WHEN at.validated_hours IS NOT NULL THEN at.validated_hours
+                -- Même règle que attendanceHoursSql (shared/salary) : heures prévues
+                -- tant que la direction n'a pas accordé d'heures réelles.
                 WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.actual_minutes IS NOT NULL
-                  AND at.actual_minutes >= 0
-                  AND at.actual_minutes <= 1440
-                  THEN at.actual_minutes / 60.0
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.actual_minutes IS NOT NULL
-                  THEN sc.slot_hours
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false) THEN 0
+                  AND at.actual_minutes IS NULL
+                  THEN 0
                 ELSE sc.slot_hours
               END
             ELSE 0
