@@ -140,6 +140,21 @@ export const assessAttendanceSync = (
   };
 };
 
+/**
+ * Minutes de cours effectivement assurées dans le créneau :
+ * min(fin réelle, fin du créneau) - max(arrivée, début du créneau), jamais négatif.
+ */
+export const computeEffectiveCourseMinutes = (input: {
+  checkedInAt: Date;
+  checkedOutAt: Date;
+  slotStart: Date;
+  slotEnd: Date;
+}): number => {
+  const from = Math.max(input.checkedInAt.getTime(), input.slotStart.getTime());
+  const to = Math.min(input.checkedOutAt.getTime(), input.slotEnd.getTime());
+  return Math.max(0, Math.floor((to - from) / 60000));
+};
+
 const resolveActualOccurredAt = (clientTimestamp: string | undefined): Date => {
   const serverNow = new Date();
   if (!clientTimestamp) {
@@ -440,27 +455,21 @@ export class AttendanceService {
     );
     const fullHours = Math.round((scheduleDurationMinutes / 60) * 100) / 100;
 
-    // `actual_minutes` alimente la paie (use_real_hours) : c'est la DURÉE RÉELLE DE
-    // COURS, pas le temps brut jusqu'au scan. On borne donc le checkout à slotEnd -
-    // un prof qui scanne sa fin bien après la fin du cours ne doit pas être payé
-    // pour ce temps hors créneau.
-    const checkedOutCapped = new Date(Math.min(checkedOutAt.getTime(), slotEnd.getTime()));
-    const actualMinutes = Math.max(
-      0,
-      Math.floor((checkedOutCapped.getTime() - checkedInAt.getTime()) / 60000)
-    );
-
-    // Heures réellement effectuées = de l'heure de début du cours à l'heure de fin réelle.
-    // Si le prof est arrivé en retard, on recalcule la durée depuis le début du créneau.
-    // Règle : heure_effectuée = min(checkout, slotEnd) - slotStart
-    // Si heure_effectuée >= scheduleDuration - tolerance → comptabilisé automatiquement
-    const effectiveMinutes = Math.max(
-      0,
-      Math.floor((checkedOutCapped.getTime() - slotStart.getTime()) / 60000)
-    );
+    // `actual_minutes` alimente la paie (use_real_hours) et la file « heures
+    // courtes » : c'est la DURÉE RÉELLE DE COURS dans le créneau. De l'arrivée
+    // (bornée au début du créneau : venir en avance ne compte pas) à la fin réelle
+    // (bornée à la fin du créneau : scanner sa fin bien après ne compte pas).
+    // Un retard à l'arrivée réduit donc le temps effectué, comme un départ anticipé.
+    // Heures courtes = temps effectué < durée prévue - tolérance.
+    const actualMinutes = computeEffectiveCourseMinutes({
+      checkedInAt,
+      checkedOutAt,
+      slotStart,
+      slotEnd,
+    });
     const needsValidation =
       flags.use_real_hours &&
-      effectiveMinutes < scheduleDurationMinutes - flags.checkout_tolerance_minutes;
+      actualMinutes < scheduleDurationMinutes - flags.checkout_tolerance_minutes;
     const validationStatus = needsValidation ? 'pending' : 'not_required';
     const validatedHours =
       flags.use_real_hours && validationStatus === 'not_required' ? fullHours : null;

@@ -26,7 +26,32 @@ vi.mock('../../src/shared/queue/attendance-queue.js', () => ({
   scheduleQrMissingScanCheck: schedulerMocks.scheduleQrMissingScanCheck,
 }));
 
-import { AttendanceService } from '../../src/modules/attendance/attendance.service.js';
+import {
+  AttendanceService,
+  computeEffectiveCourseMinutes,
+} from '../../src/modules/attendance/attendance.service.js';
+
+describe('computeEffectiveCourseMinutes', () => {
+  const slotStart = new Date('2026-04-14T07:30:00.000Z');
+  const slotEnd = new Date('2026-04-14T09:00:00.000Z');
+  const at = (time: string) => new Date(`2026-04-14T${time}:00.000Z`);
+
+  it('compte de l’arrivée à la sortie quand les deux sont dans le créneau', () => {
+    expect(computeEffectiveCourseMinutes({ checkedInAt: at('08:00'), checkedOutAt: at('08:45'), slotStart, slotEnd })).toBe(45);
+  });
+
+  it('un retard à l’arrivée réduit le temps effectué', () => {
+    expect(computeEffectiveCourseMinutes({ checkedInAt: at('08:17'), checkedOutAt: at('09:00'), slotStart, slotEnd })).toBe(43);
+  });
+
+  it('borne l’arrivée au début et la sortie à la fin du créneau', () => {
+    expect(computeEffectiveCourseMinutes({ checkedInAt: at('07:00'), checkedOutAt: at('11:00'), slotStart, slotEnd })).toBe(90);
+  });
+
+  it('vaut 0 quand l’arrivée est après la fin du créneau', () => {
+    expect(computeEffectiveCourseMinutes({ checkedInAt: at('09:10'), checkedOutAt: at('09:20'), slotStart, slotEnd })).toBe(0);
+  });
+});
 
 const repository = {
   getTeacherLateToleranceMinutes: vi.fn(),
@@ -769,6 +794,66 @@ describe('attendance.service', () => {
     expect(repository.checkOut).toHaveBeenCalledWith(
       expect.objectContaining({ actualMinutes: 90 })
     );
+  });
+
+  describe('heures courtes au check-out (heures réelles actives)', () => {
+    // Créneau 07:30→09:00 (90 min), tolérance 5 min : en dessous de 85 min → à valider.
+    const runCheckOut = async (checkedInAt: string, checkedOutAt: string) => {
+      vi.setSystemTime(new Date(checkedOutAt));
+      repository.findTeacherByUserId.mockResolvedValue({ id: 'teacher-1' });
+      repository.findScheduleContextForTeacher.mockResolvedValue({
+        scheduleId: 'schedule-1',
+        teacherId: 'teacher-1',
+        plannedRoomToken: 'token',
+        slotStartTime: '07:30:00',
+        slotEndTime: '09:00:00',
+      });
+      repository.getTeacherAttendance.mockResolvedValue({
+        checked_in_at: checkedInAt,
+        checked_out_at: null,
+        room_scan_end_at: checkedOutAt,
+      });
+      repository.getSchoolFeatureFlags.mockResolvedValue({
+        use_real_hours: true,
+        geo_check_enabled: false,
+        require_end_scan: false,
+        checkout_tolerance_minutes: 5,
+      });
+      repository.checkOut.mockResolvedValue(undefined);
+
+      const service = new AttendanceService(repository as never);
+      await service.checkOut(
+        { scheduleId: 'schedule-1', date: '2026-04-14' },
+        { schemaName: 'school_sainte_marie', userId: 'user-1' }
+      );
+      return repository.checkOut.mock.calls[0]?.[0];
+    };
+
+    it('arrivée en retard et sortie à l’heure → heures courtes à valider, rien de payé d’office', async () => {
+      // Arrivé à 08:17, sorti à 09:10 : 43 min effectuées sur 90.
+      const persisted = await runCheckOut('2026-04-14T08:17:00.000Z', '2026-04-14T09:10:00.000Z');
+      expect(persisted).toMatchObject({
+        actualMinutes: 43,
+        validationStatus: 'pending',
+        validatedHours: null,
+      });
+    });
+
+    it('départ anticipé → heures courtes à valider', async () => {
+      const persisted = await runCheckOut('2026-04-14T07:30:00.000Z', '2026-04-14T08:30:00.000Z');
+      expect(persisted).toMatchObject({ actualMinutes: 60, validationStatus: 'pending', validatedHours: null });
+    });
+
+    it('retard dans la tolérance → cours comptabilisé en heures pleines', async () => {
+      const persisted = await runCheckOut('2026-04-14T07:35:00.000Z', '2026-04-14T09:00:00.000Z');
+      expect(persisted).toMatchObject({ actualMinutes: 85, validationStatus: 'not_required', validatedHours: 1.5 });
+    });
+
+    it('arrivée en avance : le temps avant le créneau ne compense pas un départ anticipé', async () => {
+      // Arrivé à 07:00 (30 min avant), parti à 08:30 : 60 min dans le créneau.
+      const persisted = await runCheckOut('2026-04-14T07:00:00.000Z', '2026-04-14T08:30:00.000Z');
+      expect(persisted).toMatchObject({ actualMinutes: 60, validationStatus: 'pending', validatedHours: null });
+    });
   });
 
   it('getStudentRollCall() retourne les statuts élèves pour pré-remplir l\'appel rouvert', async () => {

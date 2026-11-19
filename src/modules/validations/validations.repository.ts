@@ -150,7 +150,7 @@ export class ValidationsRepository {
                 0,
                 FLOOR(
                   EXTRACT(EPOCH FROM (
-                    LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - at.checked_in_at
+                    LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                   )) / 60
                 )
               )::int
@@ -167,7 +167,7 @@ export class ValidationsRepository {
                 0,
                 FLOOR(
                   EXTRACT(EPOCH FROM (
-                    LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                    LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                   )) / 60
                 )
               )::int
@@ -199,7 +199,7 @@ export class ValidationsRepository {
                   0,
                   FLOOR(
                     EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                     )) / 60
                   )
                 )::int
@@ -216,7 +216,7 @@ export class ValidationsRepository {
                   0,
                   FLOOR(
                     EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                     )) / 60
                   )
                 )::int
@@ -323,7 +323,7 @@ export class ValidationsRepository {
                   0,
                   FLOOR(
                     EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                     )) / 60
                   )
                 )::int
@@ -340,7 +340,7 @@ export class ValidationsRepository {
                   0,
                   FLOOR(
                     EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                     )) / 60
                   )
                 )::int
@@ -444,7 +444,7 @@ export class ValidationsRepository {
               0,
               FLOOR(
                 EXTRACT(EPOCH FROM (
-                  LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - at.checked_in_at
+                  LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                 )) / 60
               )
             )::int
@@ -465,7 +465,7 @@ export class ValidationsRepository {
                 0,
                 FLOOR(
                   EXTRACT(EPOCH FROM (
-                    LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                    LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                   )) / 60
                 )
               )::int
@@ -482,7 +482,7 @@ export class ValidationsRepository {
                   0,
                   FLOOR(
                     EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                     )) / 60
                   )
                 )::int
@@ -504,7 +504,7 @@ export class ValidationsRepository {
                   0,
                   FLOOR(
                     EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                     )) / 60
                   )
                 )::int
@@ -521,7 +521,7 @@ export class ValidationsRepository {
                     0,
                     FLOOR(
                       EXTRACT(EPOCH FROM (
-                        LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                        LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                       )) / 60
                     )
                   )::int
@@ -1334,7 +1334,7 @@ export class ValidationsRepository {
                 0,
                 FLOOR(
                   EXTRACT(EPOCH FROM (
-                    LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - at.checked_in_at
+                    LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                   )) / 60
                 )
               )::int
@@ -1358,7 +1358,7 @@ export class ValidationsRepository {
                   0,
                   FLOOR(
                     EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                     )) / 60
                   )
                 )::int
@@ -1375,7 +1375,7 @@ export class ValidationsRepository {
                   0,
                   FLOOR(
                     EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - (at.date::timestamp + ts.start_time)
+                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
                     )) / 60
                   )
                 )::int

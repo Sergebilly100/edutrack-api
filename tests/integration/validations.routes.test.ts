@@ -184,6 +184,64 @@ describe('validations routes integration (real db)', () => {
     });
   });
 
+  describe('heures courtes après un retard à l’arrivée (parcours check-out)', () => {
+    it('un prof arrivé en retard et sorti à l’heure remonte en heures courtes, sans heures payées d’office', async () => {
+      await setUseRealHours(true);
+      const context = getSeedContext();
+      const date = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+      // Créneau du seed : arrivée 40 min après le début, scan de fin à l'heure de fin.
+      const [slot] = await queryTenant<{ checked_in_at: string; slot_end_at: string }>(
+        `SELECT
+           to_char(($1::date + ts.start_time + INTERVAL '40 minutes') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS checked_in_at,
+           to_char(($1::date + ts.end_time) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS slot_end_at
+         FROM ${tenantTable('schedules')} s
+         INNER JOIN ${tenantTable('time_slots')} ts ON ts.id = s.time_slot_id
+         WHERE s.id = $2`,
+        [date, context.scheduleId]
+      );
+      if (!slot) throw new Error('[test] Créneau du seed introuvable');
+
+      const [row] = await queryTenant<{ id: string }>(
+        `INSERT INTO ${tenantTable('attendances_teacher')} (
+           teacher_id, schedule_id, date, status, checked_in_at, room_scan_end_at, validation_status
+         )
+         VALUES ($1, $2, $3::date, 'late', $4::timestamptz, $5::timestamptz, 'not_required')
+         RETURNING id`,
+        [context.teacherId, context.scheduleId, date, slot.checked_in_at, slot.slot_end_at]
+      );
+      const id = row?.id;
+      if (!id) throw new Error('[test] Failed to insert late attendance');
+
+      try {
+        const checkOut = await request()
+          .post('/api/v1/attendance/check-out')
+          .set(await getAuthHeaders('teacher'))
+          .send({ schedule_id: context.scheduleId, date, client_timestamp: slot.slot_end_at });
+        expect(checkOut.status).toBe(200);
+
+        const [stored] = await queryTenant<{ validation_status: string; validated_hours: string | null }>(
+          `SELECT validation_status::text, validated_hours::text FROM ${tenantTable('attendances_teacher')} WHERE id = $1`,
+          [id]
+        );
+        expect(stored).toEqual({ validation_status: 'pending', validated_hours: null });
+
+        const pending = await request()
+          .get('/api/v1/validations/pending')
+          .set(await getAuthHeaders('director'));
+        expect(pending.status).toBe(200);
+        const item = pending.body.short_hours.find(
+          (entry: { attendanceId: string }) => entry.attendanceId === id
+        );
+        expect(item).toMatchObject({ kind: 'short_hours' });
+        expect(item.actualMinutes).toBe(Number(item.scheduleDurationMinutes) - 40);
+      } finally {
+        await queryTenant(`DELETE FROM ${tenantTable('attendances_teacher')} WHERE id = $1`, [id]);
+        await setUseRealHours(false);
+      }
+    });
+  });
+
   // ── GET /api/v1/validations/pending/count ────────────────────────────────
 
   describe('GET /api/v1/validations/pending/count', () => {
