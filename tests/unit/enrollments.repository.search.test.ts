@@ -67,4 +67,35 @@ describe('recherche des dossiers annuels', () => {
     expect(executed[0].params).toContain('%MAT-25%');
     expect(executed[0].params).toContain(null);
   });
+
+  it('« dossier à compléter » : statut dossier à compléter OU pièce obligatoire manquante, page et total', async () => {
+    const dialect = new PgDialect();
+    const executed: Array<{ sql: string; params: unknown[] }> = [];
+    const execute = vi.fn(async (query: Parameters<PgDialect['sqlToQuery']>[0]) => {
+      executed.push(dialect.sqlToQuery(query));
+      return { rows: [] };
+    });
+    const repository = new EnrollmentsRepository({ execute } as never);
+
+    await repository.listEnrollments({ documents: 'incomplete', page: 1, limit: 20 });
+
+    expect(executed).toHaveLength(2);
+    for (const query of executed) {
+      expect(query.sql).toContain("e.status::text = 'pending_dossier'");
+      expect(query.sql).toContain('drdt.is_mandatory');
+      expect(query.sql).toContain("COALESCE(dsd.status::text, 'missing') <> 'provided'");
+      expect(query.params).toContain(true);
+    }
+  });
+
+  it('sans filtre documents, le filtre est neutre (faux)', async () => {
+    const dialect = new PgDialect();
+    const executed: Array<{ params: unknown[] }> = [];
+    const execute = vi.fn(async (query: Parameters<PgDialect['sqlToQuery']>[0]) => {
+      executed.push(dialect.sqlToQuery(query));
+      return { rows: [] };
+    });
+    await new EnrollmentsRepository({ execute } as never).listEnrollments({ page: 1, limit: 20 });
+    for (const query of executed) expect(query.params).toContain(false);
+  });
 });

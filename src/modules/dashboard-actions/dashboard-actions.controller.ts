@@ -38,6 +38,7 @@ const handleError = (
   return reply.code(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR', statusCode: 500 });
 };
 
+const freshQuerySchema = z.object({ fresh: z.enum(['1']).optional() });
 const resolveParamsSchema = z.object({ id: z.string().uuid() });
 
 export default async function dashboardActionsController(app: FastifyInstance): Promise<void> {
@@ -50,7 +51,9 @@ export default async function dashboardActionsController(app: FastifyInstance): 
       try {
         const claims = request.claims!;
         // Recalcul à la lecture : un échec n'empêche pas de servir la dernière liste connue.
-        await refreshDashboardActionsForSchema(claims.schemaName).catch((error) =>
+        // `fresh=1` : demandé par l'interface juste après une action de l'utilisateur (pastilles à jour sans attendre).
+        const { fresh } = freshQuerySchema.parse(request.query ?? {});
+        await refreshDashboardActionsForSchema(claims.schemaName, { force: fresh === '1' }).catch((error) =>
           request.log.warn({ err: error }, '[dashboard-actions] refresh on read failed'));
         const items = await withTenantSchema(claims.schemaName, async (tenantDb) =>
           buildDashboardActionsService(tenantDb).listOpen()

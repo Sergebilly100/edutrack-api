@@ -322,6 +322,21 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
     });
   }
 
+  // Erreur base de données (requête en échec, schéma absent…) : jamais renvoyée telle quelle au client
+  // (elle contient le SQL et l'identifiant saisi). On ne journalise que le code Postgres, sans donnée personnelle.
+  const pgCode = (() => {
+    const cause = typeof error === 'object' && error !== null && 'cause' in error ? (error as { cause: unknown }).cause : error;
+    return typeof cause === 'object' && cause !== null && 'code' in cause ? String((cause as { code: unknown }).code) : '';
+  })();
+  if (error instanceof Error && (error.message.startsWith('Failed query') || /^[0-9A-Z]{5}$/.test(pgCode))) {
+    reply.log.error({ pgCode: pgCode || 'unknown' }, '[auth] database failure during authentication');
+    return reply.code(503).send({
+      error: 'Service de connexion momentanément indisponible. Réessayez dans un instant ou contactez l’administration IvoirEdu.',
+      code: 'SERVICE_UNAVAILABLE',
+      statusCode: 503,
+    });
+  }
+
   const message = error instanceof Error ? error.message : 'Unexpected error';
   const isUnauthorized =
     message === 'Invalid credentials' ||

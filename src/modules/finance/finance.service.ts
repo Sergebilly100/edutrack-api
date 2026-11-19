@@ -230,7 +230,7 @@ export class FinanceService {
     const cache = new FinancialCacheService(new FinancialCacheRepository(this.repository.db));
     return cache.listAgingStudents(input);
   }
-  async listAgreementsRegister(input: { schoolYearId: string; kind: 'overrides' | 'schedules'; search?: string; studentId?: string; classId?: string; levelId?: string; from?: string; to?: string; status: 'active' | 'withdrawn' | 'replaced' | 'reset' | 'all'; page: number; limit: number }) {
+  async listAgreementsRegister(input: { schoolYearId: string; kind: 'overrides' | 'schedules'; search?: string; studentId?: string; classId?: string; levelId?: string; from?: string; to?: string; status: 'active' | 'withdrawn' | 'replaced' | 'reset' | 'all'; payment?: 'late' | 'up_to_date' | 'all'; page: number; limit: number }) {
     const result = await this.repository.listAgreementsRegister(input);
     return { entries: result.entries, pagination: { page: input.page, limit: input.limit, total: result.total, totalPages: Math.ceil(result.total / input.limit) } };
   }

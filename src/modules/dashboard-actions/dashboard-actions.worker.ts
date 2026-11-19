@@ -113,11 +113,19 @@ const inFlight = new Map<string, Promise<unknown>>();
 const lastRefreshAt = new Map<string, number>();
 const refreshTtlMs = (): number => Number(process.env.DASHBOARD_ACTIONS_REFRESH_TTL_MS ?? 60_000);
 
-export const refreshDashboardActionsForSchema = async (schemaName: string): Promise<void> => {
+/**
+ * `force` : l'utilisateur vient d'agir (mutation réussie côté interface) ; le délai de grâce est ignoré
+ * pour que l'alerte traitée disparaisse tout de suite. Un calcul déjà en cours est réutilisé s'il n'a
+ * pas démarré avant l'action, sinon on en relance un après lui.
+ */
+export const refreshDashboardActionsForSchema = async (schemaName: string, options: { force?: boolean } = {}): Promise<void> => {
   const running = inFlight.get(schemaName);
-  if (running) { await running.catch(() => undefined); return; }
+  if (running) {
+    await running.catch(() => undefined);
+    if (!options.force) return;
+  }
   const last = lastRefreshAt.get(schemaName);
-  if (last !== undefined && Date.now() - last < refreshTtlMs()) return;
+  if (!options.force && last !== undefined && Date.now() - last < refreshTtlMs()) return;
   const job = runDashboardActionsForSchema({ schemaName })
     .then(() => { lastRefreshAt.set(schemaName, Date.now()); })
     .finally(() => inFlight.delete(schemaName));

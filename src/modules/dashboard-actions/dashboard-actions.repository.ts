@@ -260,34 +260,46 @@ export class DashboardActionsRepository {
    * dont la revue est ouverte (comme la page Bulletins) et dont la classe n'est pas déjà clôturée.
    * Une seule ligne par classe : la période la plus récente concernée.
    */
-  async listBlockedClasses(limit = 10): Promise<Array<{ classId: string; className: string; periodLabel: string; incomplete: number }>> {
-    const result = await this.db.execute<{ class_id: string; class_name: string; period_label: string; incomplete: number }>(sql`
+  async listBlockedClasses(limit = 10): Promise<Array<{ classId: string; className: string; periodLabel: string; gradingPeriodId: string; schoolYearId: string; incomplete: number }>> {
+    const result = await this.db.execute<{ class_id: string; class_name: string; period_label: string; grading_period_id: string; school_year_id: string; incomplete: number }>(sql`
       WITH pending AS (
-        SELECT c.id AS class_id, c.name AS class_name, gp.label AS period_label, gp.order_index, COUNT(*)::int AS incomplete
-        FROM class_subject_completion csc
-        INNER JOIN classes c ON c.id = csc.class_id AND c.is_active = true
-        INNER JOIN grading_periods gp ON gp.id = csc.grading_period_id
-        WHERE csc.status <> 'completed'
+        -- Même base que la « complétude » de la page Bulletins : toutes les matières du niveau de la classe,
+        -- une matière sans ligne de validation étant « en cours » (donc non validée).
+        SELECT c.id AS class_id, c.name AS class_name, gp.label AS period_label, gp.id AS grading_period_id, gp.school_year_id, gp.order_index,
+               COUNT(DISTINCT subject.id)::int AS incomplete
+        FROM classes c
+        INNER JOIN grading_periods gp ON gp.school_year_id = c.school_year_id
+        INNER JOIN subjects subject ON subject.level_id = c.level_id
+        LEFT JOIN class_subject_completion csc
+          ON csc.class_id = c.id AND csc.subject_id = subject.id AND csc.grading_period_id = gp.id
+        WHERE c.is_active = true
+          AND COALESCE(csc.status::text, 'in_progress') <> 'completed'
           AND gp.school_year_id = (SELECT id FROM school_years WHERE status = 'active' LIMIT 1)
           AND gp.review_start_date <= ${BUSINESS_DATE_SQL}
+          AND EXISTS (
+            SELECT 1 FROM enrollments member
+            WHERE member.class_id = c.id AND member.school_year_id = c.school_year_id AND member.status = 'confirmed'
+          )
           AND NOT EXISTS (
             SELECT 1 FROM grading_period_class_closures closure
             WHERE closure.class_id = c.id AND closure.grading_period_id = gp.id
           )
-        GROUP BY c.id, c.name, gp.id, gp.label, gp.order_index
+        GROUP BY c.id, c.name, gp.id, gp.label, gp.school_year_id, gp.order_index
       ),
       latest AS (
-        SELECT DISTINCT ON (class_id) class_id, class_name, period_label, incomplete
+        SELECT DISTINCT ON (class_id) class_id, class_name, period_label, grading_period_id, school_year_id, incomplete
         FROM pending ORDER BY class_id, order_index DESC
       )
-      SELECT class_id::text AS class_id, class_name, period_label, incomplete
+      SELECT class_id::text AS class_id, class_name, period_label, grading_period_id::text AS grading_period_id, school_year_id::text AS school_year_id, incomplete
       FROM latest ORDER BY incomplete DESC, class_name ASC
       LIMIT ${limit}
     `);
-    return getRows<{ class_id: string; class_name: string; period_label: string; incomplete: number }>(result).map((row) => ({
+    return getRows<{ class_id: string; class_name: string; period_label: string; grading_period_id: string; school_year_id: string; incomplete: number }>(result).map((row) => ({
       classId: row.class_id,
       className: row.class_name,
       periodLabel: row.period_label,
+      gradingPeriodId: row.grading_period_id,
+      schoolYearId: row.school_year_id,
       incomplete: Number(row.incomplete),
     }));
   }

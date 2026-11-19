@@ -94,6 +94,12 @@ export const spontaneousGradeHref = (grade: SpontaneousGradeAlert): string => {
   return `/academic/evaluations?${params.toString()}`;
 };
 
+/** Page Bulletins ouverte sur la classe, l'année et la période dont les moyennes ne sont pas validées. */
+export const reportCardsBlockedHref = (row: { classId: string; gradingPeriodId: string; schoolYearId: string }): string => {
+  const params = new URLSearchParams({ schoolYearId: row.schoolYearId, classId: row.classId, gradingPeriodId: row.gradingPeriodId });
+  return `/academic/report-cards?${params.toString()}`;
+};
+
 /** Ce que la direction doit faire pour une réclamation de bulletin, en une phrase. */
 export const describeClaimAwaitingDirection = (claim: ClaimAwaitingDirection): string => {
   const scope = `${claim.subjectName} en ${claim.className} (${claim.periodLabel})`;
@@ -217,7 +223,7 @@ export class DashboardActionsService {
     return { generated, failed };
   }
 
-  /** Éléments ouverts ; une note spontanée porte le lien vers son évaluation. */
+  /** Éléments ouverts ; chaque alerte renvoie directement à son résultat (réclamation, bulletins d'une classe, note spontanée). */
   async listOpen() {
     const items = (await this.repository.listOpen()).map((item) => ({
       ...item,
@@ -225,6 +231,14 @@ export class DashboardActionsService {
       href: item.type === 'report_card_claim_action' && item.referenceId
         ? `/academic/report-card-claims?claimId=${item.referenceId}` : null as string | null,
     }));
+    if (items.some((item) => item.type === 'report_cards_blocked')) {
+      // Bulletins bloqués : la page Bulletins s'ouvre sur la classe et la période concernées (complétude visible).
+      const blocked = new Map((await this.repository.listBlockedClasses(10)).map((row) => [row.classId, row]));
+      for (const item of items) {
+        const row = item.type === 'report_cards_blocked' && item.referenceId ? blocked.get(item.referenceId) : undefined;
+        if (row) item.href = reportCardsBlockedHref(row);
+      }
+    }
     if (!items.some((item) => item.type === 'spontaneous_grade_high')) return items;
     const grades = new Map(
       (await this.repository.listHighSpontaneousGrades(SPONTANEOUS_GRADE_ALERT_THRESHOLD))

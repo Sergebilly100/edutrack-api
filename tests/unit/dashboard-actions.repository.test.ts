@@ -57,12 +57,15 @@ describe('DashboardActionsRepository.listBlockedClasses', () => {
     const statements: string[] = [];
     const db = { execute: async (query: Parameters<typeof dialect.sqlToQuery>[0]) => {
       statements.push(dialect.sqlToQuery(query).sql.replace(/\s+/g, ' '));
-      return { rows: [{ class_id: 'c1', class_name: '3ème A', period_label: 'Trimestre 2', incomplete: 1 }] };
+      return { rows: [{ class_id: 'c1', class_name: '3ème A', period_label: 'Trimestre 2', grading_period_id: 'p2', school_year_id: 'y1', incomplete: 1 }] };
     } };
     const result = await new DashboardActionsRepository(db as never).listBlockedClasses(5);
-    expect(result).toEqual([{ classId: 'c1', className: '3ème A', periodLabel: 'Trimestre 2', incomplete: 1 }]);
+    expect(result).toEqual([{ classId: 'c1', className: '3ème A', periodLabel: 'Trimestre 2', gradingPeriodId: 'p2', schoolYearId: 'y1', incomplete: 1 }]);
     // Un trimestre à venir (revue pas encore ouverte) ne bloque rien.
     expect(statements[0]).toContain('gp.review_start_date <=');
     expect(statements[0]).toContain('grading_period_class_closures');
+    // Même base que la complétude : toutes les matières du niveau, une matière sans ligne de validation est non validée.
+    expect(statements[0]).toContain('INNER JOIN subjects subject ON subject.level_id = c.level_id');
+    expect(statements[0]).toContain("COALESCE(csc.status::text, 'in_progress') <> 'completed'");
   });
 });

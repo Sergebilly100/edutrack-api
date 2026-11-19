@@ -188,7 +188,7 @@ export class EnrollmentsService {
     private readonly schemaName?: string
   ) {}
 
-  async listEnrollments(filters: { schoolYearId?: string; levelId?: string; classId?: string; status?: EnrollmentStatus; type?: EnrollmentType; search?: string; page: number; limit: number }) {
+  async listEnrollments(filters: { schoolYearId?: string; levelId?: string; classId?: string; status?: EnrollmentStatus; type?: EnrollmentType; documents?: 'incomplete'; search?: string; page: number; limit: number }) {
     const result = await this.repository.listEnrollments(filters);
     return {
       enrollments: result.rows.map(mapEnrollment),

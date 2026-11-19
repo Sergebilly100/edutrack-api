@@ -25,6 +25,8 @@ export const enrollmentListQuerySchema = z.object({
   class_id: z.string().uuid().optional(),
   status: enrollmentStatusSchema.optional(),
   type: enrollmentTypeSchema.optional(),
+  /** `incomplete` : dossier à compléter (statut « dossier à compléter » ou pièces obligatoires manquantes). */
+  documents: z.enum(['incomplete']).optional(),
   search: z.string().trim().min(1).max(100).optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),

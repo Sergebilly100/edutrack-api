@@ -86,9 +86,17 @@ type StudentYearConductRow = { id: string; grading_period_id: string; period_lab
 export class EnrollmentsRepository {
   constructor(private readonly db: Db) {}
 
-  async listEnrollments(filters: { schoolYearId?: string; levelId?: string; classId?: string; status?: EnrollmentStatus; type?: EnrollmentType; search?: string; page: number; limit: number }) {
+  async listEnrollments(filters: { schoolYearId?: string; levelId?: string; classId?: string; status?: EnrollmentStatus; type?: EnrollmentType; documents?: 'incomplete'; search?: string; page: number; limit: number }) {
     const offset = (filters.page - 1) * filters.limit;
     const search = filters.search ? `%${filters.search}%` : null;
+    // « Dossier à compléter » : statut explicite OU au moins une pièce obligatoire non fournie (même règle que le badge « Incomplet »).
+    const incompleteOnly = filters.documents === 'incomplete';
+    const dossierIncomplete = sql`(${incompleteOnly}::boolean IS NOT TRUE OR e.status::text = 'pending_dossier' OR EXISTS (
+      SELECT 1 FROM classes dc
+      INNER JOIN required_document_types drdt ON drdt.level_id = dc.level_id AND drdt.is_active AND drdt.is_mandatory
+      LEFT JOIN student_documents dsd ON dsd.student_id = e.student_id AND dsd.document_type_id = drdt.id
+      WHERE dc.id = e.class_id AND COALESCE(dsd.status::text, 'missing') <> 'provided'
+    ))`;
     const [result, totalResult] = await Promise.all([
       this.db.execute<EnrollmentRow>(sql`
       SELECT e.*, c.name AS class_name, sy.label AS school_year_label,
@@ -108,6 +116,7 @@ export class EnrollmentsRepository {
         AND (${filters.classId ?? null}::uuid IS NULL OR e.class_id = ${filters.classId ?? null}::uuid)
         AND (${filters.status ?? null}::text IS NULL OR e.status::text = ${filters.status ?? null})
         AND (${filters.type ?? null}::text IS NULL OR e.type::text = ${filters.type ?? null})
+        AND ${dossierIncomplete}
         AND (${search}::text IS NULL OR s.first_name ILIKE ${search} OR s.last_name ILIKE ${search}
           OR s.matricule ILIKE ${search} OR concat_ws(' ', s.last_name, s.first_name) ILIKE ${search}
           OR concat_ws(' ', s.first_name, s.last_name) ILIKE ${search})
@@ -127,6 +136,7 @@ export class EnrollmentsRepository {
           AND (${filters.classId ?? null}::uuid IS NULL OR e.class_id = ${filters.classId ?? null}::uuid)
           AND (${filters.status ?? null}::text IS NULL OR e.status::text = ${filters.status ?? null})
           AND (${filters.type ?? null}::text IS NULL OR e.type::text = ${filters.type ?? null})
+          AND ${dossierIncomplete}
           AND (${search}::text IS NULL OR EXISTS (
             SELECT 1 FROM students s WHERE s.id = e.student_id AND (
               s.first_name ILIKE ${search} OR s.last_name ILIKE ${search} OR s.matricule ILIKE ${search}

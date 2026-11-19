@@ -65,6 +65,7 @@ export default async function enrollmentsController(
         ...(query.class_id ? { classId: query.class_id } : {}),
         ...(query.status ? { status: query.status } : {}),
         ...(query.type ? { type: query.type } : {}),
+        ...(query.documents ? { documents: query.documents } : {}),
         ...(query.search ? { search: query.search } : {}),
         page: query.page,
         limit: query.limit,

@@ -132,32 +132,23 @@ export function buildDashboardRepository(db: TenantDb) {
           WHERE c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
             AND e.class_id = c.id
             AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
-        ), subject_averages AS (
-          SELECT
-            level_id,
-            student_id,
-            subject_id,
-            subject_coefficient,
-            -- Toute note compte avec son coefficient (devoirs et notes spontanées sur 20) ; seules les
-            -- notes spontanées V1 conservées (applies_to = 'average') s'ajoutent encore à la moyenne.
-            LEAST(20::numeric, GREATEST(0::numeric,
-              SUM(normalized_score * evaluation_coefficient) / NULLIF(SUM(evaluation_coefficient), 0)
-              + COALESCE((
-                  SELECT SUM(ga.points)
-                  FROM grade_adjustments ga
-                  WHERE ga.student_id = grade_rows.student_id AND ga.subject_id = grade_rows.subject_id
-                    AND ga.grading_period_id = grade_rows.grading_period_id AND ga.applies_to = 'average'
-                ), 0)
-            )) AS subject_average
-          FROM grade_rows
-          GROUP BY level_id, student_id, subject_id, subject_coefficient, grading_period_id
         ), student_averages AS (
-          SELECT
-            level_id,
-            student_id,
-            SUM(subject_average * subject_coefficient) / NULLIF(SUM(subject_coefficient), 0) AS general_average
-          FROM subject_averages
-          GROUP BY level_id, student_id
+          -- Moyenne générale = celle des bulletins (student_period_averages, ligne sans matière) : elle inclut
+          -- la note de conduite pondérée. Un élève n'est compté que s'il a au moins une moyenne de matière
+          -- (une conduite seule ne fait pas de lui un élève « noté »).
+          SELECT c.level_id, spa.student_id, spa.average::numeric AS general_average
+          FROM student_period_averages spa
+          INNER JOIN selected_period sp ON sp.id = spa.grading_period_id
+          INNER JOIN classes c ON c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
+          INNER JOIN students st ON st.id = spa.student_id
+            AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
+          WHERE spa.subject_id IS NULL
+            AND EXISTS (
+              SELECT 1 FROM student_period_averages subject_average
+              WHERE subject_average.student_id = spa.student_id
+                AND subject_average.grading_period_id = spa.grading_period_id
+                AND subject_average.subject_id IS NOT NULL
+            )
         ), level_averages AS (
           SELECT level_id,
             COUNT(student_id)::int AS students_with_average,

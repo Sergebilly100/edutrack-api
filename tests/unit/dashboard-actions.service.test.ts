@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DashboardActionsRepository } from '../../src/modules/dashboard-actions/dashboard-actions.repository.js';
-import { DashboardActionsService, describeClaimAwaitingDirection } from '../../src/modules/dashboard-actions/dashboard-actions.service.js';
+import { DashboardActionsService, describeClaimAwaitingDirection, reportCardsBlockedHref } from '../../src/modules/dashboard-actions/dashboard-actions.service.js';
 
 const build = (riskCounts: Record<string, number>) => {
   const replaceType = vi.fn().mockResolvedValue(undefined);
@@ -9,9 +9,10 @@ const build = (riskCounts: Record<string, number>) => {
     replaceType,
     countRiskByLevel: vi.fn().mockResolvedValue(riskCounts),
     countTeachersAtRisk: vi.fn().mockResolvedValue(1),
-    listBlockedClasses: vi.fn().mockResolvedValue([{ classId: 'c1', className: '6ème A', periodLabel: 'Trimestre 2', incomplete: 1 }]),
+    listBlockedClasses: vi.fn().mockResolvedValue([{ classId: 'c1', className: '6ème A', periodLabel: 'Trimestre 2', gradingPeriodId: 'p1', schoolYearId: 'y1', incomplete: 1 }]),
     listHighSpontaneousGrades: vi.fn().mockResolvedValue([]),
     listClaimsAwaitingDirection: vi.fn().mockResolvedValue([]),
+    listOpen: vi.fn().mockResolvedValue([{ id: 'i1', type: 'report_cards_blocked', referenceId: 'c1', priority: 'medium', message: 'm', generatedAt: '2026-11-19 10:00:00+00' }]),
   };
   return { service: new DashboardActionsService(repository as unknown as DashboardActionsRepository), replaceType };
 };
@@ -174,5 +175,18 @@ describe('describeClaimAwaitingDirection', () => {
       .toContain('le professeur maintient la note. Prenez acte puis clôturez-la.');
     expect(describeClaimAwaitingDirection({ ...base, status: 'regenerated', phase: 'published' }))
       .toContain('republiez-les');
+  });
+});
+
+describe('liens des alertes (notifications et actions prioritaires)', () => {
+  it("les bulletins bloqués ouvrent la page Bulletins sur la classe, l'année et la période concernées", async () => {
+    const { service } = build({});
+    const [item] = await service.listOpen();
+    expect(item?.href).toBe('/academic/report-cards?schoolYearId=y1&classId=c1&gradingPeriodId=p1');
+  });
+
+  it('reportCardsBlockedHref encode les trois identifiants', () => {
+    expect(reportCardsBlockedHref({ classId: 'c', gradingPeriodId: 'p', schoolYearId: 'y' }))
+      .toBe('/academic/report-cards?schoolYearId=y&classId=c&gradingPeriodId=p');
   });
 });

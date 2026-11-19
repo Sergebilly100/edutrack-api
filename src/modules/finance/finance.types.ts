@@ -97,6 +97,8 @@ export const agreementsRegisterQuerySchema = z.object({
   from: z.string().date().optional(),
   to: z.string().date().optional(),
   status: z.enum(['active', 'withdrawn', 'replaced', 'reset', 'all']).default('all'),
+  /** Situation de paiement de l'élève : en retard, à jour (tout sauf en retard, comme le badge du registre) ou tous. */
+  payment: z.enum(['late', 'up_to_date', 'all']).default('all'),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });
