@@ -99,7 +99,10 @@ const mapPendingRow = (row: PendingValidationRow): PendingValidationItem => ({
   roomName: row.room_name ?? null,
 });
 
-/** Séances renvoyées par professeur quand aucun mois n'est choisi (audit F-T4-03). */
+/**
+ * Séances renvoyées par professeur quand aucun mois n'est choisi (audit F-T4-03),
+ * pour chacune des deux catégories : cours à traiter / cours déjà actionnés.
+ */
 export const MISSING_END_SCAN_SESSIONS_WITHOUT_MONTH = 20;
 
 export class ValidationsRepository {
@@ -817,7 +820,14 @@ export class ValidationsRepository {
           OVER (PARTITION BY t.id)::int AS warning_count,
         COUNT(*) FILTER (WHERE at.end_scan_action = 'sanctioned' AND at.end_scan_action_cancelled_at IS NULL)
           OVER (PARTITION BY t.id)::int AS sanction_count,
-        ROW_NUMBER() OVER (PARTITION BY t.id ORDER BY at.date DESC, ts.start_time DESC) AS session_rank
+        -- Le plafond s'applique séparément aux cours « à traiter » et aux cours déjà
+        -- actionnés (toléré/sanctionné non annulé) : sinon, dans la vue « tous les mois »,
+        -- les avertissements plus anciens que les 20 derniers cours disparaissent de
+        -- l'Historique alors que le compteur du professeur les affiche toujours.
+        ROW_NUMBER() OVER (
+          PARTITION BY t.id, (at.end_scan_action IS NOT NULL AND at.end_scan_action_cancelled_at IS NULL)
+          ORDER BY at.date DESC, ts.start_time DESC
+        ) AS session_rank
       FROM attendances_teacher at
       INNER JOIN teachers t ON t.id = at.teacher_id
       INNER JOIN users u ON u.id = t.user_id
