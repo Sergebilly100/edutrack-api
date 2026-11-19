@@ -29,7 +29,39 @@ vi.mock('../../src/shared/queue/attendance-queue.js', () => ({
 import {
   AttendanceService,
   computeEffectiveCourseMinutes,
+  isBeyondCourseTolerance,
 } from '../../src/modules/attendance/attendance.service.js';
+
+describe('isBeyondCourseTolerance', () => {
+  const base = {
+    slotStart: new Date('2026-04-14T07:30:00.000Z'),
+    slotEnd: new Date('2026-04-14T09:00:00.000Z'),
+    lateArrivalToleranceMinutes: 10,
+    checkoutToleranceMinutes: 5,
+  };
+  const at = (time: string) => new Date(`2026-04-14T${time}:00.000Z`);
+
+  it('retard exactement égal à la tolérance de retard → toléré', () => {
+    expect(isBeyondCourseTolerance({ ...base, checkedInAt: at('07:40'), checkedOutAt: at('09:00') })).toBe(false);
+  });
+
+  it('retard au-delà de la tolérance de retard → heures courtes', () => {
+    expect(isBeyondCourseTolerance({ ...base, checkedInAt: at('07:41'), checkedOutAt: at('09:00') })).toBe(true);
+  });
+
+  it('départ anticipé exactement égal à la tolérance check-out → toléré', () => {
+    expect(isBeyondCourseTolerance({ ...base, checkedInAt: at('07:30'), checkedOutAt: at('08:55') })).toBe(false);
+  });
+
+  it('départ anticipé au-delà de la tolérance check-out → heures courtes', () => {
+    expect(isBeyondCourseTolerance({ ...base, checkedInAt: at('07:30'), checkedOutAt: at('08:54') })).toBe(true);
+  });
+
+  it('les deux tolérances ne se cumulent pas : chacune est jugée séparément', () => {
+    // 8 min de retard (≤ 10) et 4 min de départ anticipé (≤ 5) : 12 min manquent mais rien ne dépasse.
+    expect(isBeyondCourseTolerance({ ...base, checkedInAt: at('07:38'), checkedOutAt: at('08:56') })).toBe(false);
+  });
+});
 
 describe('computeEffectiveCourseMinutes', () => {
   const slotStart = new Date('2026-04-14T07:30:00.000Z');
@@ -818,6 +850,7 @@ describe('attendance.service', () => {
         geo_check_enabled: false,
         require_end_scan: false,
         checkout_tolerance_minutes: 5,
+        late_arrival_tolerance_minutes: 5,
       });
       repository.checkOut.mockResolvedValue(undefined);
 
@@ -844,7 +877,7 @@ describe('attendance.service', () => {
       expect(persisted).toMatchObject({ actualMinutes: 60, validationStatus: 'pending', validatedHours: null });
     });
 
-    it('retard dans la tolérance → cours comptabilisé en heures pleines', async () => {
+    it('retard dans la tolérance de retard (5 min) → cours comptabilisé en heures pleines', async () => {
       const persisted = await runCheckOut('2026-04-14T07:35:00.000Z', '2026-04-14T09:00:00.000Z');
       expect(persisted).toMatchObject({ actualMinutes: 85, validationStatus: 'not_required', validatedHours: 1.5 });
     });

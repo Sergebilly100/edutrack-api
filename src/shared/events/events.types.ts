@@ -239,6 +239,18 @@ export type ReportCardClaimAssignedPayload = {
   url: string;
 };
 
+/** Éducateur délégué affecté à une classe ou à un niveau pour arrêter la note de conduite. */
+export type ConductEducatorAssignedPayload = {
+  tenantId: string;
+  schemaName: string;
+  assignmentId: string;
+  educatorUserId: string;
+  educatorPhone: string | null;
+  educatorEmail: string | null;
+  /** Libellé déjà formé : « la classe 6e A » ou « le niveau 6e ». */
+  scopeLabel: string;
+};
+
 export type EventMap = {
   'teacher.checkout_completed': TeacherCheckoutCompletedPayload;
   'teacher.checked_in': TeacherCheckedInPayload;
@@ -279,6 +291,7 @@ export type EventMap = {
   'import.completed': ImportCompletedPayload;
   'salary.payment_recorded': SalaryPaymentRecordedPayload;
   'report_card.claim_assigned': ReportCardClaimAssignedPayload;
+  'conduct.educator_assigned': ConductEducatorAssignedPayload;
 };
 
 /**

@@ -351,13 +351,19 @@ export default async function validationsController(app: FastifyInstance): Promi
 
       await publicDb.execute(sql`
         UPDATE public.school_sms_features f
-        SET checkout_tolerance_minutes = ${body.checkoutToleranceMinutes}, updated_at = NOW()
+        SET checkout_tolerance_minutes = ${body.checkoutToleranceMinutes},
+            late_arrival_tolerance_minutes = ${body.lateArrivalToleranceMinutes},
+            updated_at = NOW()
         FROM public.tenants t
         WHERE f.tenant_id = t.id
           AND t.schema_name = ${claims.schemaName}
       `);
 
-      return reply.send({ success: true, checkoutToleranceMinutes: body.checkoutToleranceMinutes });
+      return reply.send({
+        success: true,
+        checkoutToleranceMinutes: body.checkoutToleranceMinutes,
+        lateArrivalToleranceMinutes: body.lateArrivalToleranceMinutes,
+      });
     } catch (error) {
       return handleError(request, reply, error);
     }

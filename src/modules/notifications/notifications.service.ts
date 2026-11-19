@@ -16,6 +16,7 @@ import type {
   EnrollmentDocumentsMissingPayload,
   StudentAbsentPayload,
   SubscriptionExpiredPayload,
+  ConductEducatorAssignedPayload,
   SubscriptionRevenuePayoutPayload,
   TeacherAttendanceApprovedPayload,
   TeacherAttendanceRejectedPayload,
@@ -60,11 +61,11 @@ type NotificationsServiceDeps = {
     callback: (tenantDb: TenantDbLike) => Promise<T>
   ) => Promise<T>;
   eventBus: {
-    on: <K extends keyof Pick<EventMap, 'teacher.late' | 'teacher.qr_alert' | 'teacher.qr_invalid' | 'teacher.attendance_rejected' | 'teacher.attendance_approved' | 'teacher.end_scan_action' | 'teacher.sanction_cancelled' | 'teacher.end_scan_warning' | 'student.absent' | 'enrollment.documents_missing' | 'subscription.expired' | 'subscription.revenue_payout'>>(
+    on: <K extends keyof Pick<EventMap, 'teacher.late' | 'teacher.qr_alert' | 'teacher.qr_invalid' | 'teacher.attendance_rejected' | 'teacher.attendance_approved' | 'teacher.end_scan_action' | 'teacher.sanction_cancelled' | 'teacher.end_scan_warning' | 'student.absent' | 'enrollment.documents_missing' | 'subscription.expired' | 'subscription.revenue_payout' | 'conduct.educator_assigned'>>(
       event: K,
       handler: (payload: EventMap[K]) => void
     ) => void;
-    off: <K extends keyof Pick<EventMap, 'teacher.late' | 'teacher.qr_alert' | 'teacher.qr_invalid' | 'teacher.attendance_rejected' | 'teacher.attendance_approved' | 'teacher.end_scan_action' | 'teacher.sanction_cancelled' | 'teacher.end_scan_warning' | 'student.absent' | 'enrollment.documents_missing' | 'subscription.expired' | 'subscription.revenue_payout'>>(
+    off: <K extends keyof Pick<EventMap, 'teacher.late' | 'teacher.qr_alert' | 'teacher.qr_invalid' | 'teacher.attendance_rejected' | 'teacher.attendance_approved' | 'teacher.end_scan_action' | 'teacher.sanction_cancelled' | 'teacher.end_scan_warning' | 'student.absent' | 'enrollment.documents_missing' | 'subscription.expired' | 'subscription.revenue_payout' | 'conduct.educator_assigned'>>(
       event: K,
       handler: (payload: EventMap[K]) => void
     ) => void;
@@ -752,6 +753,17 @@ export class NotificationsService {
     });
   };
 
+  private readonly conductEducatorAssignedListener = (
+    payload: EventMap['conduct.educator_assigned']
+  ): void => {
+    void this.handleConductEducatorAssigned(payload).catch((error) => {
+      logger.error(
+        { err: error instanceof Error ? error.message : String(error) },
+        '[notifications] failed to process conduct.educator_assigned'
+      );
+    });
+  };
+
   private readonly subscriptionExpiredListener = (
     payload: EventMap['subscription.expired']
   ): void => {
@@ -827,6 +839,7 @@ export class NotificationsService {
     this.deps.eventBus.on('student.absent', this.studentAbsentListener);
     this.deps.eventBus.on('enrollment.documents_missing', this.enrollmentDocumentsMissingListener);
     this.deps.eventBus.on('subscription.expired', this.subscriptionExpiredListener);
+    this.deps.eventBus.on('conduct.educator_assigned', this.conductEducatorAssignedListener);
     this.deps.eventBus.on('subscription.revenue_payout', this.subscriptionRevenuePayoutListener);
   }
 
@@ -849,6 +862,7 @@ export class NotificationsService {
     this.deps.eventBus.off('student.absent', this.studentAbsentListener);
     this.deps.eventBus.off('enrollment.documents_missing', this.enrollmentDocumentsMissingListener);
     this.deps.eventBus.off('subscription.expired', this.subscriptionExpiredListener);
+    this.deps.eventBus.off('conduct.educator_assigned', this.conductEducatorAssignedListener);
     this.deps.eventBus.off('subscription.revenue_payout', this.subscriptionRevenuePayoutListener);
   }
 
@@ -2022,6 +2036,47 @@ export class NotificationsService {
             removeOnFail: { count: 1000 },
           }
         );
+      }
+    });
+  }
+
+  /** Prévient l'éducateur délégué de son affectation : SMS + email (si renseigné), toujours via la queue. */
+  async handleConductEducatorAssigned(payload: ConductEducatorAssignedPayload): Promise<void> {
+    if (!payload.educatorPhone && !payload.educatorEmail) return;
+    const message = `IvoirEdu : vous êtes l'éducateur délégué pour arrêter la note de conduite de ${payload.scopeLabel}. Menu Conduite.`;
+    const metadata = { kind: 'conduct_educator_assigned', assignmentId: payload.assignmentId, userId: payload.educatorUserId };
+    const jobOptions = (jobId: string) => ({
+      jobId, attempts: 3, backoff: { type: 'exponential' as const, delay: 5_000 },
+      removeOnComplete: true, removeOnFail: { count: 1000 },
+    });
+
+    await this.deps.withTenantSchema(payload.schemaName, async (tenantDb) => {
+      if (payload.educatorPhone) {
+        const queueRef = buildQueueRef(payload.schemaName, 'custom');
+        await this.deps.repository.insertNotificationLog(tenantDb, {
+          type: 'custom', channel: 'sms', recipientPhone: payload.educatorPhone, message,
+          status: 'queued', providerRef: queueRef, relatedId: payload.assignmentId, metadata,
+        });
+        await this.deps.smsQueue.add('send-sms', toSmsJobData({
+          queueRef, to: payload.educatorPhone, message, notificationType: 'custom',
+          schemaName: payload.schemaName, relatedId: payload.assignmentId,
+        }), jobOptions(queueRef));
+      }
+
+      if (payload.educatorEmail) {
+        const emailQueueRef = buildQueueRef(payload.schemaName, 'custom');
+        const text = `Bonjour,\n\nLa direction vous a désigné(e) éducateur délégué pour arrêter la note de conduite de ${payload.scopeLabel}.\nConnectez-vous à IvoirEdu, menu Conduite, pour consulter les avis des enseignants et saisir la note finale.\n\nIvoirEdu`;
+        await this.deps.repository.insertNotificationLog(tenantDb, {
+          type: 'custom', channel: 'email', recipientPhone: payload.educatorPhone ?? '',
+          recipientEmail: payload.educatorEmail, message: text, status: 'queued',
+          providerRef: emailQueueRef, relatedId: payload.assignmentId, metadata,
+        });
+        await this.deps.smsQueue.add('send-email', toEmailJobData({
+          queueRef: emailQueueRef, to: payload.educatorEmail,
+          subject: '[IvoirEdu] Vous êtes éducateur délégué pour la conduite', text,
+          recipientPhone: payload.educatorPhone ?? '', notificationType: 'custom',
+          schemaName: payload.schemaName, relatedId: payload.assignmentId,
+        }), jobOptions(emailQueueRef));
       }
     });
   }

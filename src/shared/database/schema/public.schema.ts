@@ -190,6 +190,7 @@ export const schoolSmsFeatures = pgTable(
     useRealHours: boolean('use_real_hours').notNull().default(false),
     geoCheckEnabled: boolean('geo_check_enabled').notNull().default(false),
     checkoutToleranceMinutes: integer('checkout_tolerance_minutes').notNull().default(5),
+    lateArrivalToleranceMinutes: integer('late_arrival_tolerance_minutes').notNull().default(5),
     requireEndScan: boolean("require_end_scan").default(false).notNull(),
     studentAssignmentEnabled: boolean('student_assignment_enabled').notNull().default(false),
     activatedAt: timestamp('activated_at', { withTimezone: true, mode: 'date' }),
@@ -215,6 +216,10 @@ export const schoolSmsFeatures = pgTable(
     schoolSmsFeaturesCheckoutToleranceRangeCheck: check(
       'school_sms_features_checkout_tolerance_range_check',
       sql`${table.checkoutToleranceMinutes} >= 0 AND ${table.checkoutToleranceMinutes} <= 30`
+    ),
+    schoolSmsFeaturesLateArrivalToleranceRangeCheck: check(
+      'school_sms_features_late_arrival_tolerance_range_check',
+      sql`${table.lateArrivalToleranceMinutes} >= 0 AND ${table.lateArrivalToleranceMinutes} <= 30`
     ),
   })
 );

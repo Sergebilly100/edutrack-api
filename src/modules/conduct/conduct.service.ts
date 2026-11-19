@@ -1,3 +1,4 @@
+import { emit } from '../../shared/events/event-bus.js';
 import { ConductRepository } from './conduct.repository.js';
 import type {
   ConductGradeBody,
@@ -66,8 +67,8 @@ export class ConductService {
 
   async createEducatorAssignment(
     input: EducatorAssignmentBody,
-    context: { assignedBy: string }
-  ): Promise<{ assignment: { id: string | null } }> {
+    context: { assignedBy: string; schemaName: string; tenantId?: string }
+  ): Promise<{ assignment: { id: string } }> {
     const [targetHoldsPermission, targetIsAdministrative] = await Promise.all([
       this.repository.userHoldsConductFinalize(input.user_id),
       this.repository.administrativeUserExists(input.user_id),
@@ -82,7 +83,7 @@ export class ConductService {
     }
 
     if (!(await this.repository.educatorTargetExists(input.class_id, input.level_id))) {
-      throw new ConductModuleError('Classe ou niveau introuvable', 400, 'INVALID_ASSIGNMENT_SCOPE');
+      throw new ConductModuleError('Classe ou niveau introuvable dans l’année scolaire en cours', 400, 'INVALID_ASSIGNMENT_SCOPE');
     }
 
     // Règle métier : on ne peut assigner qu'un utilisateur détenant
@@ -95,14 +96,28 @@ export class ConductService {
       );
     }
 
-    await this.repository.insertEducatorAssignment({
+    const assignmentId = await this.repository.insertEducatorAssignment({
       classId: input.class_id,
       levelId: input.level_id,
       userId: input.user_id,
       assignedBy: context.assignedBy,
     });
 
-    return { assignment: { id: null } };
+    // Notification SMS + email via la queue : un échec n'annule jamais l'affectation.
+    const contact = await this.repository.findAssignmentNotificationContext(input.user_id, input.class_id, input.level_id);
+    if (contact) {
+      emit('conduct.educator_assigned', {
+        tenantId: context.tenantId ?? '',
+        schemaName: context.schemaName,
+        assignmentId,
+        educatorUserId: input.user_id,
+        educatorPhone: contact.phone,
+        educatorEmail: contact.email,
+        scopeLabel: contact.scopeLabel,
+      });
+    }
+
+    return { assignment: { id: assignmentId } };
   }
 
   async deleteEducatorAssignment(id: string): Promise<{ deleted: boolean }> {

@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { signAccessToken } from '../../src/modules/auth/auth.service.js';
+import { off, on } from '../../src/shared/events/event-bus.js';
+import type { ConductEducatorAssignedPayload } from '../../src/shared/events/events.types.js';
 import { getAuthHeaders, getSeedContext, queryPublic, queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
 import { useLegacyScheduleFixtures } from './setup.js';
 
@@ -222,13 +224,49 @@ describe('conduct routes (5b)', () => {
     expect(response.body.code).toBe('INVALID_ASSIGNMENT_TARGET');
   });
 
-  it('assigne un éducateur détenant effectivement la permission', async () => {
+  it('refuse une classe d’une année archivée puis la politique de cette année', async () => {
+    const closed = await queryTenant<IdRow>(
+      `INSERT INTO ${tenantTable('school_years')} (label, start_date, end_date, end_of_year_review_start_date, status)
+       VALUES ($1, '2092-09-01', '2093-06-30', '2093-05-01', 'closed') RETURNING id::text`,
+      [`cy-closed-${suffix}`]
+    );
+    const level = await queryTenant<IdRow>(`SELECT level_id::text AS id FROM ${tenantTable('classes')} WHERE id = $1::uuid`, [classId]);
+    const archivedClass = await queryTenant<IdRow>(
+      `INSERT INTO ${tenantTable('classes')} (name, level_id, school_year_id, is_active)
+       VALUES ($1, $2::uuid, $3::uuid, true) RETURNING id::text`,
+      [`Archived class ${suffix}`, level[0]!.id, closed[0]!.id]
+    );
+    const assignment = await request().post('/api/v1/conduct/educator-assignments')
+      .set(directorHeaders).send({ user_id: educatorStaffUserId, class_id: archivedClass[0]!.id });
+    expect(assignment.status, JSON.stringify(assignment.body)).toBe(400);
+    expect(assignment.body.code).toBe('INVALID_ASSIGNMENT_SCOPE');
+
+    const policy = await request().put(`/api/v1/conduct/policy/${closed[0]!.id}`)
+      .set(directorHeaders).send({ mode: 'direction', coefficient: 2 });
+    expect(policy.status).toBe(409);
+    expect(policy.body.code).toBe('SCHOOL_YEAR_NOT_OPEN');
+    const read = await request().get(`/api/v1/conduct/policy/${closed[0]!.id}`).set(directorHeaders);
+    expect(read.status).toBe(200);
+  });
+
+  it('assigne un éducateur détenant effectivement la permission et le notifie', async () => {
+    const events: ConductEducatorAssignedPayload[] = [];
+    const listener = (payload: ConductEducatorAssignedPayload) => { events.push(payload); };
+    on('conduct.educator_assigned', listener);
     const response = await request()
       .post('/api/v1/conduct/educator-assignments')
       .set(directorHeaders)
       .send({ user_id: educatorStaffUserId, class_id: classId });
+    off('conduct.educator_assigned', listener);
 
     expect(response.status, JSON.stringify(response.body)).toBe(201);
+    expect(response.body.assignment.id).toEqual(expect.any(String));
+    expect(events).toEqual([expect.objectContaining({
+      schemaName: TEST_SCHEMA_NAME,
+      assignmentId: response.body.assignment.id,
+      educatorUserId: educatorStaffUserId,
+      scopeLabel: `la classe Conduct class ${suffix}`,
+    })]);
 
     const list = await request().get('/api/v1/conduct/educator-assignments').set(directorHeaders);
     expect(list.status).toBe(200);

@@ -184,6 +184,85 @@ describe('validations routes integration (real db)', () => {
     });
   });
 
+  describe('tolérance de retard paramétrable (heures réelles)', () => {
+    it('enregistre la tolérance de retard et ne signale pas un retard qui reste dans cette tolérance', async () => {
+      await setUseRealHours(true);
+      const context = getSeedContext();
+      const director = await getAuthHeaders('director');
+      const date = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+      const saved = await request()
+        .patch('/api/v1/school/settings/real-hours-config')
+        .set(director)
+        .send({ checkoutToleranceMinutes: 5, lateArrivalToleranceMinutes: 15 });
+      expect(saved.status).toBe(200);
+      expect(saved.body).toMatchObject({ checkoutToleranceMinutes: 5, lateArrivalToleranceMinutes: 15 });
+
+      const settings = await request().get('/api/v1/settings/sms-price').set(director);
+      expect(settings.status).toBe(200);
+      expect(settings.body).toMatchObject({ checkout_tolerance_minutes: 5, late_arrival_tolerance_minutes: 15 });
+
+      // Arrivée 10 min après le début (≤ 15), fin à l'heure : pas d'heures courtes.
+      const [slot] = await queryTenant<{ checked_in_at: string; slot_end_at: string }>(
+        `SELECT
+           to_char(($1::date + ts.start_time + INTERVAL '10 minutes') AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS checked_in_at,
+           to_char(($1::date + ts.end_time) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS slot_end_at
+         FROM ${tenantTable('schedules')} s
+         INNER JOIN ${tenantTable('time_slots')} ts ON ts.id = s.time_slot_id
+         WHERE s.id = $2`,
+        [date, context.scheduleId]
+      );
+      if (!slot) throw new Error('[test] Créneau du seed introuvable');
+      const [row] = await queryTenant<{ id: string }>(
+        `INSERT INTO ${tenantTable('attendances_teacher')} (
+           teacher_id, schedule_id, date, status, checked_in_at, room_scan_end_at, validation_status
+         )
+         VALUES ($1, $2, $3::date, 'present', $4::timestamptz, $5::timestamptz, 'not_required')
+         RETURNING id`,
+        [context.teacherId, context.scheduleId, date, slot.checked_in_at, slot.slot_end_at]
+      );
+      const id = row?.id;
+      if (!id) throw new Error('[test] Failed to insert attendance');
+
+      try {
+        const checkOut = await request()
+          .post('/api/v1/attendance/check-out')
+          .set(await getAuthHeaders('teacher'))
+          .send({ schedule_id: context.scheduleId, date, client_timestamp: slot.slot_end_at });
+        expect(checkOut.status).toBe(200);
+
+        const [stored] = await queryTenant<{ validation_status: string }>(
+          `SELECT validation_status::text FROM ${tenantTable('attendances_teacher')} WHERE id = $1`,
+          [id]
+        );
+        expect(stored?.validation_status).toBe('not_required');
+
+        const pending = await request().get('/api/v1/validations/pending').set(director);
+        expect(pending.body.short_hours.some((entry: { attendanceId: string }) => entry.attendanceId === id)).toBe(false);
+      } finally {
+        await queryTenant(`DELETE FROM ${tenantTable('attendances_teacher')} WHERE id = $1`, [id]);
+        await request()
+          .patch('/api/v1/school/settings/real-hours-config')
+          .set(director)
+          .send({ checkoutToleranceMinutes: 5, lateArrivalToleranceMinutes: 5 });
+        await setUseRealHours(false);
+      }
+    });
+
+    it('refuse une tolérance de retard hors bornes (0 à 30)', async () => {
+      await setUseRealHours(true);
+      try {
+        const response = await request()
+          .patch('/api/v1/school/settings/real-hours-config')
+          .set(await getAuthHeaders('director'))
+          .send({ checkoutToleranceMinutes: 5, lateArrivalToleranceMinutes: 31 });
+        expect(response.status).toBe(400);
+      } finally {
+        await setUseRealHours(false);
+      }
+    });
+  });
+
   describe('heures courtes après un retard à l’arrivée (parcours check-out)', () => {
     it('un prof arrivé en retard et sorti à l’heure remonte en heures courtes, sans heures payées d’office', async () => {
       await setUseRealHours(true);
@@ -347,7 +426,16 @@ describe('validations routes integration (real db)', () => {
     });
 
     it('retourne les présences GPS suspectes quand aucun mois n’est fourni', async () => {
+      // Arrivée à l'heure du créneau ce jour-là : sinon (arrivée « maintenant »)
+      // la séance compterait un retard de plusieurs années → heures courtes.
+      const [slotStart] = await queryTenant<{ at: string }>(
+        `SELECT to_char(($1::date + ts.start_time) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') AS at
+         FROM ${tenantTable('schedules')} s INNER JOIN ${tenantTable('time_slots')} ts ON ts.id = s.time_slot_id
+         WHERE s.id = $2`,
+        [pastDate, getSeedContext().scheduleId]
+      );
       const id = await insertPendingAttendance({
+        checked_in_at: slotStart!.at,
         actual_minutes: 120,
         validation_status: 'approved',
         validated_hours: 1,

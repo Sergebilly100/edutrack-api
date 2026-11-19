@@ -110,6 +110,7 @@ const ALL_EVENTS = [
   'enrollment.documents_missing',
   'subscription.expired',
   'subscription.revenue_payout',
+  'conduct.educator_assigned',
 ];
 
 const baseContext = {
@@ -880,5 +881,61 @@ describe('handleStudentAbsent - student_label propagation', () => {
         subject: 'Absence élève - IvoirEdu',
       })
     );
+  });
+});
+
+// =====================================================================
+//  handleConductEducatorAssigned
+// =====================================================================
+
+describe('handleConductEducatorAssigned', () => {
+  const basePayload = {
+    tenantId: 'tenant-1',
+    schemaName: 'school_sainte_marie',
+    assignmentId: 'assignment-1',
+    educatorUserId: 'user-educ',
+    educatorPhone: '2250700000002' as string | null,
+    educatorEmail: 'educ@test.ci' as string | null,
+    scopeLabel: 'la classe 6e A',
+  };
+
+  it('met en file un SMS et un email pour l’éducateur affecté', async () => {
+    const service = makeService();
+    await service.handleConductEducatorAssigned(basePayload);
+
+    expect(smsQueue.add).toHaveBeenNthCalledWith(1, 'send-sms',
+      expect.objectContaining({ to: '2250700000002', notificationType: 'custom', relatedId: 'assignment-1',
+        message: expect.stringContaining('la classe 6e A') }),
+      expect.objectContaining({ attempts: 3 }));
+    expect(smsQueue.add).toHaveBeenNthCalledWith(2, 'send-email',
+      expect.objectContaining({ to: 'educ@test.ci', subject: '[IvoirEdu] Vous êtes éducateur délégué pour la conduite' }),
+      expect.any(Object));
+    expect(repository.insertNotificationLog).toHaveBeenCalledWith(tenantDb, expect.objectContaining({
+      type: 'custom', channel: 'sms', status: 'queued',
+      metadata: expect.objectContaining({ kind: 'conduct_educator_assigned' }),
+    }));
+    const sms = smsQueue.add.mock.calls[0]![1] as { message: string };
+    expect(sms.message.length).toBeLessThanOrEqual(SMS_MAX_LENGTH);
+  });
+
+  it('envoie seulement le SMS sans email renseigné', async () => {
+    const service = makeService();
+    await service.handleConductEducatorAssigned({ ...basePayload, educatorEmail: null });
+    expect(smsQueue.add).toHaveBeenCalledTimes(1);
+    expect(smsQueue.add).toHaveBeenCalledWith('send-sms', expect.anything(), expect.anything());
+  });
+
+  it('envoie seulement l’email sans téléphone', async () => {
+    const service = makeService();
+    await service.handleConductEducatorAssigned({ ...basePayload, educatorPhone: null });
+    expect(smsQueue.add).toHaveBeenCalledTimes(1);
+    expect(smsQueue.add).toHaveBeenCalledWith('send-email', expect.anything(), expect.anything());
+  });
+
+  it('ne fait rien sans aucun contact', async () => {
+    const service = makeService();
+    await service.handleConductEducatorAssigned({ ...basePayload, educatorPhone: null, educatorEmail: null });
+    expect(smsQueue.add).not.toHaveBeenCalled();
+    expect(repository.insertNotificationLog).not.toHaveBeenCalled();
   });
 });

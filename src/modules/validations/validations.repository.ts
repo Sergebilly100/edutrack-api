@@ -16,7 +16,7 @@ import type {
 
 import { formatDecimalHours } from "../../shared/utils/time.js";
 import { recomputeSalaryRecords } from '../../shared/salary/salary-recompute.js';
-import { isLateSyncSql, isOffScheduleSql } from '../../shared/attendance/review-markers.js';
+import { isBeyondCourseToleranceSql, isLateSyncSql, isOffScheduleSql } from '../../shared/attendance/review-markers.js';
 
 export type QueryExecutor = NodePgDatabase<Record<string, unknown>>;
 
@@ -118,7 +118,8 @@ export class ValidationsRepository {
       WITH feature_flags AS (
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
-          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes
+          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
+          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()
@@ -206,23 +207,7 @@ export class ValidationsRepository {
                 ELSE NULL
               END
             ) IS NOT NULL
-            AND COALESCE(
-              at.actual_minutes,
-              CASE
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.checked_in_at IS NOT NULL
-                  AND at.room_scan_end_at IS NOT NULL
-                THEN GREATEST(
-                  0,
-                  FLOOR(
-                    EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
-                    )) / 60
-                  )
-                )::int
-                ELSE NULL
-              END
-            ) < ((EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 60.0) - (SELECT checkout_tolerance_minutes FROM feature_flags))
+            AND ${isBeyondCourseToleranceSql}
           ) AS is_short_hours
         FROM attendances_teacher at
         INNER JOIN teachers t ON t.id = at.teacher_id
@@ -296,7 +281,8 @@ export class ValidationsRepository {
       WITH feature_flags AS (
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
-          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes
+          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
+          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()
@@ -330,23 +316,7 @@ export class ValidationsRepository {
                 ELSE NULL
               END
             ) IS NOT NULL
-            AND COALESCE(
-              at.actual_minutes,
-              CASE
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.checked_in_at IS NOT NULL
-                  AND at.room_scan_end_at IS NOT NULL
-                THEN GREATEST(
-                  0,
-                  FLOOR(
-                    EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
-                    )) / 60
-                  )
-                )::int
-                ELSE NULL
-              END
-            ) < ((EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 60.0) - (SELECT checkout_tolerance_minutes FROM feature_flags))
+            AND ${isBeyondCourseToleranceSql}
           ) AS is_short_hours
         FROM attendances_teacher at
         INNER JOIN schedules s ON s.id = at.schedule_id
@@ -413,7 +383,8 @@ export class ValidationsRepository {
       WITH feature_flags AS (
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
-          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes
+          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
+          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()
@@ -472,23 +443,7 @@ export class ValidationsRepository {
               ELSE NULL
             END
           ) IS NOT NULL
-            AND COALESCE(
-              at.actual_minutes,
-              CASE
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.checked_in_at IS NOT NULL
-                  AND at.room_scan_end_at IS NOT NULL
-                THEN GREATEST(
-                  0,
-                  FLOOR(
-                    EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
-                    )) / 60
-                  )
-                )::int
-                ELSE NULL
-              END
-            ) < ((EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 60.0) - (SELECT checkout_tolerance_minutes FROM feature_flags))
+            AND ${isBeyondCourseToleranceSql}
           THEN 'short_hours'
           ELSE 'gps_suspicious'
         END AS kind,
@@ -511,23 +466,7 @@ export class ValidationsRepository {
                 ELSE NULL
               END
             ) IS NOT NULL
-              AND COALESCE(
-                at.actual_minutes,
-                CASE
-                  WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                    AND at.checked_in_at IS NOT NULL
-                    AND at.room_scan_end_at IS NOT NULL
-                  THEN GREATEST(
-                    0,
-                    FLOOR(
-                      EXTRACT(EPOCH FROM (
-                        LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
-                      )) / 60
-                    )
-                  )::int
-                  ELSE NULL
-                END
-              ) < ((EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 60.0) - (SELECT checkout_tolerance_minutes FROM feature_flags))
+            AND ${isBeyondCourseToleranceSql}
             THEN 'short_hours'::text
           END,
           CASE WHEN at.geo_status = 'suspicious' THEN 'gps_suspicious'::text END
@@ -772,7 +711,8 @@ export class ValidationsRepository {
       WITH feature_flags AS (
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
-          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes
+          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
+          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()
@@ -808,12 +748,10 @@ export class ValidationsRepository {
         END AS estimated_duration_minutes,
         CASE
           WHEN at.checked_in_at IS NULL THEN false
-          ELSE (
-            EXTRACT(EPOCH FROM ((at.date::timestamp + ts.end_time) - at.checked_in_at)) / 60
-            <
-            (EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 60.0)
-              - (SELECT checkout_tolerance_minutes FROM feature_flags)
-          )
+          -- Sans heure de fin, seul le retard à l'arrivée est connu : il suffit à
+          -- prévoir des heures courtes s'il dépasse la tolérance de retard.
+          ELSE at.checked_in_at > ((at.date::timestamp + ts.start_time) AT TIME ZONE 'Africa/Abidjan')
+            + make_interval(mins => (SELECT late_arrival_tolerance_minutes FROM feature_flags))
         END AS likely_short_hours,
         COUNT(*) OVER (PARTITION BY t.id)::int AS missing_count,
         COUNT(*) FILTER (WHERE at.end_scan_action = 'warned' AND at.end_scan_action_cancelled_at IS NULL)
@@ -1302,7 +1240,8 @@ export class ValidationsRepository {
       WITH feature_flags AS (
         SELECT
           COALESCE(f.use_real_hours, false) AS use_real_hours,
-          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes
+          COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
+          COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes
         FROM public.tenants t
         LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
         WHERE t.schema_name = current_schema()
@@ -1365,23 +1304,7 @@ export class ValidationsRepository {
                 ELSE NULL
               END
             ) IS NOT NULL
-            AND COALESCE(
-              at.actual_minutes,
-              CASE
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.checked_in_at IS NOT NULL
-                  AND at.room_scan_end_at IS NOT NULL
-                THEN GREATEST(
-                  0,
-                  FLOOR(
-                    EXTRACT(EPOCH FROM (
-                      LEAST(at.room_scan_end_at, at.date::timestamp + ts.end_time) - GREATEST(at.checked_in_at, at.date::timestamp + ts.start_time)
-                    )) / 60
-                  )
-                )::int
-                ELSE NULL
-              END
-            ) < ((EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 60.0) - (SELECT checkout_tolerance_minutes FROM feature_flags))
+            AND ${isBeyondCourseToleranceSql}
           ) AS is_short_hours
         FROM attendances_teacher at
         INNER JOIN teachers t ON t.id = at.teacher_id

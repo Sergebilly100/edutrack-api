@@ -146,6 +146,8 @@ export default async function conductController(app: FastifyInstance): Promise<v
         const result = await withTenantSchema(claims.schemaName, (tenantDb) =>
           buildConductService(tenantDb).createEducatorAssignment(body, {
             assignedBy: request.user!.userId,
+            schemaName: claims.schemaName,
+            tenantId: claims.tenantId,
           })
         );
         return reply.code(201).send(result);

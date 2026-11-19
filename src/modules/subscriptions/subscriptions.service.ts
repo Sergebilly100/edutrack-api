@@ -665,6 +665,7 @@ export class SubscriptionsService {
       use_real_hours: feature?.use_real_hours ?? false,
       geo_check_enabled: feature?.geo_check_enabled ?? false,
       checkout_tolerance_minutes: feature?.checkout_tolerance_minutes ?? 5,
+      late_arrival_tolerance_minutes: feature?.late_arrival_tolerance_minutes ?? 5,
     };
   }
 
@@ -708,6 +709,7 @@ export class SubscriptionsService {
       use_real_hours: feature.use_real_hours,
       geo_check_enabled: feature.geo_check_enabled,
       checkout_tolerance_minutes: feature.checkout_tolerance_minutes,
+      late_arrival_tolerance_minutes: feature.late_arrival_tolerance_minutes,
     };
   }
 
@@ -751,6 +753,7 @@ export class SubscriptionsService {
       use_real_hours: feature.use_real_hours,
       geo_check_enabled: feature.geo_check_enabled,
       checkout_tolerance_minutes: feature.checkout_tolerance_minutes,
+      late_arrival_tolerance_minutes: feature.late_arrival_tolerance_minutes,
     };
   }
 

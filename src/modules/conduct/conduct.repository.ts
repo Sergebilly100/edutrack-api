@@ -273,9 +273,9 @@ export class ConductRepository {
     levelId?: string;
     userId: string;
     assignedBy: string | null;
-  }): Promise<void> {
+  }): Promise<string> {
     try {
-      await this.db.execute(sql`
+      const result = await this.db.execute(sql`
         INSERT INTO educator_assignments (class_id, level_id, user_id, assigned_by)
         VALUES (
           ${input.classId ?? null}::uuid,
@@ -283,7 +283,9 @@ export class ConductRepository {
           ${input.userId}::uuid,
           ${input.assignedBy ?? null}::uuid
         )
+        RETURNING id::text
       `);
+      return getRows<{ id: string }>(result)[0]!.id;
     } catch (error) {
       if (
         isUniqueViolation(error, 'educator_assignments_class_unique') ||
@@ -389,10 +391,29 @@ export class ConductRepository {
     return getRows(result).length > 0;
   }
 
+  /** Contact de l'éducateur et libellé de la portée, pour la notification d'affectation. */
+  async findAssignmentNotificationContext(userId: string, classId?: string, levelId?: string): Promise<{
+    phone: string | null; email: string | null; scopeLabel: string;
+  } | null> {
+    const result = await this.db.execute(sql`
+      SELECT u.phone, u.email,
+        CASE WHEN ${classId ?? null}::uuid IS NOT NULL
+          THEN 'la classe ' || (SELECT name FROM classes WHERE id = ${classId ?? null}::uuid)
+          ELSE 'le niveau ' || (SELECT name FROM levels WHERE id = ${levelId ?? null}::uuid)
+        END AS scope_label
+      FROM users u WHERE u.id = ${userId}::uuid LIMIT 1
+    `);
+    const row = getRows<{ phone: string | null; email: string | null; scope_label: string | null }>(result)[0];
+    return row ? { phone: row.phone, email: row.email, scopeLabel: row.scope_label ?? '' } : null;
+  }
+
   async educatorTargetExists(classId?: string, levelId?: string): Promise<boolean> {
     const result = await this.db.execute(sql`
       SELECT 1 WHERE
-        (${classId ?? null}::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM classes WHERE id = ${classId ?? null}::uuid AND is_active = true))
+        (${classId ?? null}::uuid IS NOT NULL AND EXISTS (
+          SELECT 1 FROM classes c INNER JOIN school_years sy ON sy.id = c.school_year_id
+          WHERE c.id = ${classId ?? null}::uuid AND c.is_active = true AND sy.status = 'active'
+        ))
         OR (${levelId ?? null}::uuid IS NOT NULL AND EXISTS (SELECT 1 FROM levels WHERE id = ${levelId ?? null}::uuid))
     `);
     return getRows(result).length > 0;

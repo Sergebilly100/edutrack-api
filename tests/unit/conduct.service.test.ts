@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const { emitMock } = vi.hoisted(() => ({ emitMock: vi.fn() }));
+vi.mock('../../src/shared/events/event-bus.js', () => ({ emit: emitMock }));
+
 import type { ConductRepository } from '../../src/modules/conduct/conduct.repository.js';
 import { ConductService } from '../../src/modules/conduct/conduct.service.js';
 
@@ -10,6 +13,7 @@ const repository = {
   educatorTargetExists: vi.fn(),
   userHoldsConductFinalize: vi.fn(),
   insertEducatorAssignment: vi.fn(),
+  findAssignmentNotificationContext: vi.fn(),
   deleteEducatorAssignment: vi.fn(),
   findStudentContext: vi.fn(),
   findTeacherByUserId: vi.fn(),
@@ -64,13 +68,29 @@ describe('conduct.service createEducatorAssignment', () => {
     await expect(
       service.createEducatorAssignment(
         { user_id: 'user-staff', class_id: 'class-1' },
-        { assignedBy: 'director-1' }
+        { assignedBy: 'director-1', schemaName: 'school_test' }
       )
     ).rejects.toMatchObject({
       code: 'CONDUCT_FINALIZE_PERMISSION_MISSING',
       statusCode: 400,
     });
 
+    expect(repository.insertEducatorAssignment).not.toHaveBeenCalled();
+    expect(emitMock).not.toHaveBeenCalled();
+  });
+
+  it('refuse une classe hors de l’année scolaire en cours', async () => {
+    const service = new ConductService(repository);
+    repository.administrativeUserExists.mockResolvedValue(true);
+    repository.userHoldsConductFinalize.mockResolvedValue(true);
+    repository.educatorTargetExists.mockResolvedValue(false);
+
+    await expect(
+      service.createEducatorAssignment(
+        { user_id: 'user-staff', class_id: 'archived-class' },
+        { assignedBy: 'director-1', schemaName: 'school_test' }
+      )
+    ).rejects.toMatchObject({ code: 'INVALID_ASSIGNMENT_SCOPE', statusCode: 400 });
     expect(repository.insertEducatorAssignment).not.toHaveBeenCalled();
   });
 
@@ -82,7 +102,7 @@ describe('conduct.service createEducatorAssignment', () => {
     await expect(
       service.createEducatorAssignment(
         { user_id: 'ghost', level_id: 'level-1' },
-        { assignedBy: 'director-1' }
+        { assignedBy: 'director-1', schemaName: 'school_test' }
       )
     ).rejects.toMatchObject({ code: 'INVALID_ASSIGNMENT_TARGET', statusCode: 400 });
   });
@@ -91,14 +111,22 @@ describe('conduct.service createEducatorAssignment', () => {
     const service = new ConductService(repository);
     repository.administrativeUserExists.mockResolvedValue(true);
     repository.userHoldsConductFinalize.mockResolvedValue(true);
-    repository.insertEducatorAssignment.mockResolvedValue(undefined);
+    repository.insertEducatorAssignment.mockResolvedValue('assignment-1');
+    repository.findAssignmentNotificationContext.mockResolvedValue({
+      phone: '2250700000001', email: 'educ@test.ci', scopeLabel: 'la classe 6e A',
+    });
 
     await expect(
       service.createEducatorAssignment(
         { user_id: 'user-staff', class_id: 'class-1' },
-        { assignedBy: 'director-1' }
+        { assignedBy: 'director-1', schemaName: 'school_test' }
       )
-    ).resolves.toEqual({ assignment: { id: null } });
+    ).resolves.toEqual({ assignment: { id: 'assignment-1' } });
+
+    expect(emitMock).toHaveBeenCalledWith('conduct.educator_assigned', {
+      tenantId: '', schemaName: 'school_test', assignmentId: 'assignment-1', educatorUserId: 'user-staff',
+      educatorPhone: '2250700000001', educatorEmail: 'educ@test.ci', scopeLabel: 'la classe 6e A',
+    });
 
     expect(repository.insertEducatorAssignment).toHaveBeenCalledWith({
       classId: 'class-1',

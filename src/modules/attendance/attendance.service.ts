@@ -155,6 +155,26 @@ export const computeEffectiveCourseMinutes = (input: {
   return Math.max(0, Math.floor((to - from) / 60000));
 };
 
+/**
+ * Heures courtes : arrivée plus tard que le début du créneau + tolérance de
+ * retard, ou fin de cours plus tôt que la fin du créneau - tolérance check-out.
+ */
+export const isBeyondCourseTolerance = (input: {
+  checkedInAt: Date;
+  checkedOutAt: Date;
+  slotStart: Date;
+  slotEnd: Date;
+  lateArrivalToleranceMinutes: number;
+  checkoutToleranceMinutes: number;
+}): boolean => {
+  const lateMs = input.checkedInAt.getTime() - input.slotStart.getTime();
+  const earlyMs = input.slotEnd.getTime() - input.checkedOutAt.getTime();
+  return (
+    lateMs > input.lateArrivalToleranceMinutes * 60000 ||
+    earlyMs > input.checkoutToleranceMinutes * 60000
+  );
+};
+
 const resolveActualOccurredAt = (clientTimestamp: string | undefined): Date => {
   const serverNow = new Date();
   if (!clientTimestamp) {
@@ -460,16 +480,24 @@ export class AttendanceService {
     // (bornée au début du créneau : venir en avance ne compte pas) à la fin réelle
     // (bornée à la fin du créneau : scanner sa fin bien après ne compte pas).
     // Un retard à l'arrivée réduit donc le temps effectué, comme un départ anticipé.
-    // Heures courtes = temps effectué < durée prévue - tolérance.
     const actualMinutes = computeEffectiveCourseMinutes({
       checkedInAt,
       checkedOutAt,
       slotStart,
       slotEnd,
     });
+    // Heures courtes : retard ou départ anticipé au-delà de sa tolérance (même
+    // règle que isBeyondCourseToleranceSql pour la file des validations).
     const needsValidation =
       flags.use_real_hours &&
-      actualMinutes < scheduleDurationMinutes - flags.checkout_tolerance_minutes;
+      isBeyondCourseTolerance({
+        checkedInAt,
+        checkedOutAt,
+        slotStart,
+        slotEnd,
+        lateArrivalToleranceMinutes: flags.late_arrival_tolerance_minutes,
+        checkoutToleranceMinutes: flags.checkout_tolerance_minutes,
+      });
     const validationStatus = needsValidation ? 'pending' : 'not_required';
     const validatedHours =
       flags.use_real_hours && validationStatus === 'not_required' ? fullHours : null;

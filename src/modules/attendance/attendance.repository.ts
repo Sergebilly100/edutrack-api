@@ -173,6 +173,7 @@ type FeatureFlagsRow = {
   use_real_hours: boolean;
   geo_check_enabled: boolean;
   checkout_tolerance_minutes: number;
+  late_arrival_tolerance_minutes: number;
   /** Lorsque true, le checkout API exige que room_scan_end_at soit renseigné. */
   require_end_scan: boolean;
 };
@@ -691,6 +692,7 @@ export class AttendanceRepository {
         COALESCE(f.use_real_hours, false) AS use_real_hours,
         COALESCE(f.geo_check_enabled, false) AS geo_check_enabled,
         COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
+        COALESCE(f.late_arrival_tolerance_minutes, 5)::int AS late_arrival_tolerance_minutes,
         COALESCE(f.require_end_scan, false) AS require_end_scan
       FROM public.tenants t
       LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
@@ -702,6 +704,7 @@ export class AttendanceRepository {
       use_real_hours: false,
       geo_check_enabled: false,
       checkout_tolerance_minutes: 5,
+      late_arrival_tolerance_minutes: 5,
       require_end_scan: false,
     };
   }
