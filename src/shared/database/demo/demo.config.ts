@@ -39,3 +39,36 @@ export function demoCalendar(today: string) {
   };
 }
 export type DemoCalendar = ReturnType<typeof demoCalendar>;
+
+/** Scénarios de `demo:reset` : « debut » (école vide) et « en-cours » (école remplie, calendrier glissant). */
+export const RESET_SCENARIOS = {
+  debut: { type: 'empty', prefix: 'demo_debut' },
+  'en-cours': { type: 'seeded', prefix: 'demo_en_cours' },
+} as const;
+export type ResetScenario = keyof typeof RESET_SCENARIOS;
+
+export function parseResetScenario(value: string | undefined) {
+  if (value !== 'debut' && value !== 'en-cours') {
+    throw new Error('DEMO_SCENARIO: --scenario=debut ou --scenario=en-cours requis.');
+  }
+  return { scenario: value, ...RESET_SCENARIOS[value] };
+}
+
+/**
+ * Premier nom libre pour la date du jour : `demo_en_cours_20261120`, puis `_2`, `_3`…
+ * Une démo existante n'est jamais remplacée ni supprimée : on en crée une nouvelle.
+ */
+export function nextDemoName(prefix: string, today: string, taken: ReadonlySet<string>): string {
+  const base = `${prefix}_${today.replaceAll('-', '')}`;
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n += 1) {
+    if (!taken.has(`${base}_${n}`)) return `${base}_${n}`;
+  }
+}
+
+/** Première année du scénario « démarrage » : rentrée il y a deux semaines, 270 jours de cours. */
+export function starterSchoolYear(today: string) {
+  const start = shiftDate(today, -14);
+  const end = shiftDate(start, 270);
+  return { label: `${start.slice(0, 4)}-${end.slice(0, 4)}`, start_date: start, end_date: end };
+}
