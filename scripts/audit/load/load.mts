@@ -51,6 +51,9 @@ const call = async (step: string, method: string, path: string, options: { token
   const headers: Record<string, string> = { 'x-forwarded-for': options.ip };
   if (options.token) headers.authorization = `Bearer ${options.token}`;
   if (options.schema) headers['x-tenant-schema'] = options.schema;
+  // Depuis le Fix-Lot 3 (F-T1-04), l'API en production ignore x-tenant-schema à la connexion :
+  // le sous-domaine (school_load_01 → load-01, voir seed-load.mts) résout l'école.
+  if (options.schema && path.startsWith('/auth/')) headers['x-tenant-subdomain'] = options.schema.replace(/^school_/, '').replace(/_/g, '-');
   if (options.body !== undefined) headers['content-type'] = 'application/json';
   const t0 = performance.now();
   let status = 0;
