@@ -7,6 +7,7 @@ import { withTenantSchema } from '../../shared/database/db.js';
 import {
   authenticateRequest,
   requireDirector,
+  requirePermission,
   requireTeacher,
 } from '../../shared/middleware/auth.middleware.js';
 import type { PdfExportQueueHandle } from '../billing/billing.queue.js';
@@ -440,7 +441,7 @@ export default async function attendanceController(
     }
   });
 
-  app.get('/api/v1/attendance/today', { preHandler: requireDirector }, async (request, reply) => {
+  app.get('/api/v1/attendance/today', { preHandler: requirePermission('attendance.view') }, async (request, reply) => {
     try {
       const claims = request.claims!;
       const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
@@ -523,7 +524,7 @@ export default async function attendanceController(
     }
   });
 
-  app.get('/api/v1/attendance/history', { preHandler: requireDirector }, async (request, reply) => {
+  app.get('/api/v1/attendance/history', { preHandler: requirePermission('attendance.view') }, async (request, reply) => {
     try {
       const claims = request.claims!;
       const query = attendanceHistoryQuerySchema.parse(request.query ?? {});
