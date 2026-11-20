@@ -5,6 +5,7 @@ import { ZodError } from 'zod';
 import { withTenantSchema } from '../../shared/database/db.js';
 import { requireDirectorOrSecretary } from '../../shared/middleware/auth.middleware.js';
 
+import { redactPilotageByPermissions } from './dashboard.permissions.js';
 import { buildDashboardService } from './dashboard.service.js';
 import { dashboardPilotageQuerySchema, dashboardStatsQuerySchema } from './dashboard.types.js';
 
@@ -71,7 +72,10 @@ export default async function dashboardController(app: FastifyInstance): Promise
         const result = await withTenantSchema(claims.schemaName, (tenantDb) =>
           buildDashboardService(tenantDb).getPilotageOverview(query.schoolYearId, query.gradingPeriodId)
         );
-        return reply.code(200).send(result);
+        const permissions = request.permissions;
+        return reply
+          .code(200)
+          .send(redactPilotageByPermissions(result, (permission) => permissions?.has(permission) ?? false));
       } catch (error) {
         return handleError(request, reply, error);
       }
