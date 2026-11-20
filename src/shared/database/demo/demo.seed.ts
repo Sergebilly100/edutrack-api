@@ -8,6 +8,13 @@ import { buildRiskService } from '../../../modules/risk/risk.service.js';
 import { DemoRepository } from './demo.repository.js';
 import { shiftDate, type DemoCalendar } from './demo.config.js';
 
+/** Droits du compte « Secrétariat » de la démo : admissions, caisse et consultation des présences. */
+const DEMO_STAFF_PERMISSIONS = [
+  'students.view', 'students.create', 'students.edit', 'students.documents', 'students.excuse',
+  'enrollments.view', 'enrollments.create', 'enrollments.edit', 'enrollments.confirm_payment',
+  'payments.view', 'payments.record', 'schedule.view', 'attendance.view', 'attendance.mark_students', 'rooms.view',
+];
+
 const subjects = ['Mathématiques', 'Français', 'Anglais', 'Histoire-Géographie', 'SVT', 'Physique-Chimie'];
 const teacherNames = ['Koffi N’Guessan', 'Mariam Coulibaly', 'Éric Kouassi', 'Aminata Traoré', 'Yao Konan', 'Grâce Bamba'];
 const usernames = ['nguessan.koff', 'coulibaly.mari', 'kouassi.eric', 'traore.amin', 'konan.yao', 'bamba.grac'];
@@ -258,6 +265,14 @@ async function seedArchivedSchoolRecords(repo: DemoRepository, currentYearId: st
         await conduct.decideConductGrade({ student_id: studentId, grading_period_id: periodId, note: 14 + ((studentIndex + periodIndex) % 4) },
           { userId: teachers[classIndex]!.userId, canFinalize: false });
       }
+      // Dernière période : les décisions de fin d'année précèdent les bulletins (règle de nov. 2026). Ces élèves sont
+      // déjà réinscrits sur l'année courante : le service figerait leur décision, on écrit donc les lignes directement.
+      if (periodIndex === archivePeriodIds.length - 1) {
+        for (const studentId of klass.students) await repo.insert('class_decisions', {
+          student_id: studentId, school_year_id: archiveYearId, final_decision: sql`${'promoted'}::class_decision_type`,
+          validated_by_user_id: directorId, validated_at: archiveEnd, updated_at: archiveEnd,
+        });
+      }
       await cards.generateForClass(klass.id, periodId);
       await cards.publishBulk(klass.id, periodId, directorId);
     }
@@ -347,6 +362,13 @@ export async function seedDemo(repo: DemoRepository, directorId: string, passwor
       hourly_rate: index % 2 ? null : 3500, monthly_salary: index % 2 ? 180000 : null, created_at: calendar.start });
     teachers.push({ id, userId });
   }
+  // Secrétariat : un compte à droits limités (admissions et caisse), pour montrer le rôle « personnel ».
+  const staffUserId = await repo.insert('users', { name: 'Adjoua Kacou', email: 'secretariat@demo.example',
+    phone: '2250700000998', role: 'staff', password_hash: passwordHash, created_at: calendar.start });
+  const staffPositionId = await repo.insert('admin_positions', { name: 'Secrétariat',
+    permissions: sql`${JSON.stringify(DEMO_STAFF_PERMISSIONS)}::jsonb`, created_by: directorId, created_at: calendar.start });
+  await repo.insert('position_assignments', { user_id: staffUserId, position_id: staffPositionId,
+    assigned_by: directorId, created_at: calendar.start });
   const classes: DemoClass[] = [];
   for (const [index, level] of ['6ème', '4ème', '3ème'].entries()) {
     const levelId = await repo.insert('levels', { name: level, order_index: index, is_exam_class: index === 2 });
@@ -378,7 +400,7 @@ export async function seedDemo(repo: DemoRepository, directorId: string, passwor
   await buildFinancialCacheService(repo.db).recalcAll(yearId);
   await buildRiskService(repo.db).recalculateAll();
   return {
-    yearId, teachers: usernames, parentActive: '2250700000001', parentNearExpiry: '2250700000003',
+    yearId, teachers: usernames, staff: 'secretariat@demo.example', parentActive: '2250700000001', parentNearExpiry: '2250700000003',
     parentUnsubscribed: '2250700000002', archivedStudentsPerClass: 2,
   };
 }

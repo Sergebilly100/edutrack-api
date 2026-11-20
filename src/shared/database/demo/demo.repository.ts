@@ -9,7 +9,7 @@ const tables = [
   'students', 'enrollments', 'parents', 'parent_subscriptions', 'parent_student_links',
   'subscription_payments', 'tuition_plans', 'tuition_schedule_steps', 'student_tuition_overrides',
   'student_tuition_schedule_agreements', 'student_tuition_schedule_steps', 'payments', 'attendances_teacher', 'attendances_student',
-  'import_history', 'student_historical_sources',
+  'import_history', 'student_historical_sources', 'admin_positions', 'position_assignments', 'class_decisions',
 ] as const;
 
 export class DemoRepository {

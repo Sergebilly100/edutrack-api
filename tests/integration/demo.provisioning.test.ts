@@ -85,7 +85,7 @@ describe('demo creation: isolated critical path', () => {
     expect(periods.body.gradingPeriods.filter((p: { schoolYearId: string }) => p.schoolYearId === activeYear.id)
       .map((p: { isCompleted: boolean; isCurrent: boolean }) => [p.isCompleted, p.isCurrent]))
       .toEqual([[true, false], [true, false], [false, true]]);
-    const query = (statement: string) => queryPublic(statement.replaceAll('DEMO_SCHEMA', `"${result.schemaName}"`));
+    const query = <T extends object = Record<string, unknown>>(statement: string) => queryPublic<T>(statement.replaceAll('DEMO_SCHEMA', `"${result.schemaName}"`));
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.payments WHERE status NOT IN ('confirmed','cancelled')")).toHaveLength(0);
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.payments WHERE status='cancelled' AND length(btrim(cancellation_reason)) > 0 AND cancelled_by_user_id IS NOT NULL")).toHaveLength(9);
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.student_tuition_overrides WHERE discount_amount > 0")).toHaveLength(18);
@@ -95,6 +95,17 @@ describe('demo creation: isolated critical path', () => {
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.student_financial_status WHERE status='late'")).toHaveLength(27);
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.report_cards rc JOIN DEMO_SCHEMA.grading_periods gp ON gp.id=rc.grading_period_id JOIN DEMO_SCHEMA.school_years sy ON sy.id=gp.school_year_id WHERE sy.status='closed' AND rc.status='published'")).toHaveLength(18);
     expect(await query('SELECT 1 FROM DEMO_SCHEMA.student_historical_sources')).toHaveLength(6);
+    // Décisions de fin d'année de l'archive : écrites avant les bulletins de leur dernière période (règle de nov. 2026).
+    expect(await query("SELECT 1 FROM DEMO_SCHEMA.class_decisions WHERE final_decision='promoted' AND validated_at IS NOT NULL")).toHaveLength(6);
+    // Secrétariat de la démo : un compte « personnel » avec un poste, et les droits de ce poste (pas ceux du directeur).
+    const [staff] = await query<{ id: string }>("SELECT id::text FROM DEMO_SCHEMA.users WHERE role='staff' AND email='secretariat@demo.example'");
+    expect(staff).toBeDefined();
+    expect(await query("SELECT 1 FROM DEMO_SCHEMA.position_assignments pa JOIN DEMO_SCHEMA.admin_positions ap ON ap.id=pa.position_id WHERE pa.user_id='" + staff!.id + "' AND ap.name='Secrétariat'")).toHaveLength(1);
+    const staffToken = await signAccessToken({ sub: staff!.id, role: 'staff', schemaName: result.schemaName });
+    const staffPermissions = await request().get('/api/v1/permissions/me').set('authorization', `Bearer ${staffToken}`);
+    expect(staffPermissions.status).toBe(200);
+    expect(JSON.stringify(staffPermissions.body)).toContain('payments.record');
+    expect(JSON.stringify(staffPermissions.body)).not.toContain('salary.view');
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.attendances_teacher WHERE status='absent'")).toHaveLength(24);
     expect(await query("SELECT 1 FROM DEMO_SCHEMA.evaluations e JOIN DEMO_SCHEMA.grading_periods gp ON gp.id=e.grading_period_id JOIN DEMO_SCHEMA.school_years sy ON sy.id=gp.school_year_id WHERE sy.status='active' AND e.evaluation_date > CURRENT_DATE AND NOT EXISTS (SELECT 1 FROM DEMO_SCHEMA.evaluation_grades eg WHERE eg.evaluation_id=e.id)")).toHaveLength(6);
     expect(await query("SELECT e.id FROM DEMO_SCHEMA.evaluations e JOIN DEMO_SCHEMA.grading_periods gp ON gp.id=e.grading_period_id JOIN DEMO_SCHEMA.school_years sy ON sy.id=gp.school_year_id LEFT JOIN DEMO_SCHEMA.evaluation_grades eg ON eg.evaluation_id=e.id WHERE sy.status='active' AND e.evaluation_date <= CURRENT_DATE GROUP BY e.id HAVING COUNT(eg.id) BETWEEN 1 AND 23")).toHaveLength(3);
