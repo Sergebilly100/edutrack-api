@@ -1,8 +1,12 @@
 import { civilMonthSchema, civilWeekSchema } from '../../shared/utils/date-validation.js';
+import { normalizeIvorianPhone } from '../../shared/utils/phone.js';
 import { z } from 'zod';
 
 export const parentLoginSchema = z.object({
-  phone: z.string().trim().regex(/^225\d{10}$/),
+  phone: z.preprocess(
+    (value) => (typeof value === 'string' ? normalizeIvorianPhone(value) : value),
+    z.string().trim().regex(/^225\d{10}$/)
+  ),
   password: z.string().min(1),
 });
 
