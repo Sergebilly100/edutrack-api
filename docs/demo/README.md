@@ -14,6 +14,17 @@ La base locale doit déjà posséder le schéma public de l'application à jour.
 
 Le nom doit commencer par `demo_`, contenir uniquement des minuscules, chiffres et underscores simples, et avoir au plus 56 caractères. `demo_t3` donne le schéma `school_demo_t3` et le sous-domaine `demo-t3`. Seules les connexions PostgreSQL à `localhost`, `127.0.0.1` ou `::1`, sans paramètres d'URL, sont autorisées ; `NODE_ENV=production` est refusé.
 
+## Commandes de présentation
+
+| Commande | Rôle |
+| --- | --- |
+| `npm run demo:reset -- --scenario=en-cours` | Crée une **nouvelle** école remplie, datée du jour (`demo_en_cours_AAAAMMJJ`, puis `_2`…), avec un compte de secrétariat `secretariat@demo.example`. Rien n'est supprimé. |
+| `npm run demo:reset -- --scenario=debut --open-year` | Crée une nouvelle école vide avec sa première année ouverte (geste normalement réservé au super-administrateur). `--retire-previous` désactive les anciennes démos **du même scénario**. |
+| `npm run demo:starter-pack` | Écrit les fichiers d'import du scénario « démarrage » dans `.tmp/demos/starter-pack/` (professeurs, élèves de l'an dernier). |
+| `npm run demo:api` | Lance l'API avec SMS, e-mail, push et Sentry **simulés** sans toucher au `.env`. À utiliser pour toute démonstration. |
+
+Le déroulé complet des présentations (scripts, comptes, pièges) est dans le dossier `revue/` du dépôt de travail (`04-guide-demo.md`, `04b-comptes-et-donnees-demo.md`).
+
 ## Accès et lancement du frontend
 
 La commande affiche le chemin d'un fichier `.tmp/demos/<nom>-<suffixe>.json`, ignoré par Git, créé avec les permissions `0600`. Il contient les identifiants, le mot de passe aléatoire commun aux comptes de cette seule démo, les UUIDs, le calendrier et les contrôles. Aucun mot de passe n'est affiché dans les logs. Ne pas partager ce fichier publiquement.
