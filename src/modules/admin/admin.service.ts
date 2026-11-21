@@ -3482,7 +3482,8 @@ export const getSchoolSmsFeatureStats = async (
     async (tenantDb) => {
       const repo = new SubscriptionsRepository(tenantDb);
       const current = await repo.getRevenueSummary({ tenantId, month: currentMonth });
-      const due = Math.round((current.total_collected_fcfa * EDUTRACK_COMMISSION_PCT) / 100);
+      // Même règle que la page de l'école : parts mémorisées aux paiements (pas un taux fixe).
+      const due = current.commission_due_fcfa;
       const currentStats = {
         subscriptions_active: current.subscriptions_active_count,
         subscriptions_new: current.subscriptions_new_this_month,
@@ -3505,7 +3506,7 @@ export const getSchoolSmsFeatureStats = async (
         const date = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - i, 1));
         const month = monthFromDate(date);
         const summary = await repo.getRevenueSummary({ tenantId, month });
-        const commissionDue = Math.round((summary.total_collected_fcfa * EDUTRACK_COMMISSION_PCT) / 100);
+        const commissionDue = summary.commission_due_fcfa;
         historyItems.push({
           month,
           subscriptions_active: summary.subscriptions_active_count,
@@ -3596,7 +3597,9 @@ export const getSmsFeatureGlobalStats = async (
 
           // Stats du mois ciblé
           const summary = await repo.getRevenueSummary({ tenantId: school.tenant_id, month: targetMonth });
-          const due = Math.round((summary.total_collected_fcfa * commissionPct) / 100);
+          // Même règle que la page de l'école : parts mémorisées aux paiements, pas le taux actuel
+          // appliqué rétroactivement (un changement de taux ne réécrit pas les mois passés).
+          const due = summary.commission_due_fcfa;
 
           // Cumul annuel : encaissé depuis début d'année scolaire jusqu'au mois ciblé inclus
           const ytdResult = await tenantDb.execute<{ total: string | number }>(sql`
@@ -3621,7 +3624,7 @@ export const getSmsFeatureGlobalStats = async (
             commission_paid_fcfa: summary.commission_paid_fcfa,
             commission_remaining_fcfa: Math.max(0, due - summary.commission_paid_fcfa),
             collected_ytd_fcfa: collectedYtd,
-            commission_ytd_fcfa: Math.round((collectedYtd * commissionPct) / 100),
+            commission_ytd_fcfa: await repo.getCommissionDue({ tenantId: school.tenant_id, fromMonth: syStartMonth, toMonth: targetMonth }),
             sms_sent_this_month: Math.round(parseNumeric(getRows<{ total: string | number }>(smsResult)[0]?.total ?? 0)),
           };
         });

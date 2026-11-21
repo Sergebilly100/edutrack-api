@@ -619,6 +619,19 @@ export class TeachersRepository {
         WHERE id = ${teacherId}
       `);
 
+      // Changement de contrat : les fiches de salaire sans aucun paiement suivent le nouveau
+      // contrat ; celles déjà payées (même en partie) gardent le contrat de leur mois.
+      if (input.type !== undefined && input.type !== current.type) {
+        await tx.execute(sql`
+          UPDATE salary_records sr
+          SET contract_type = ${input.type}::teacher_type, updated_at = NOW()
+          WHERE sr.teacher_id = ${teacherId}::uuid
+            AND sr.status <> 'paid'
+            AND sr.paid_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM salary_payments sp WHERE sp.salary_record_id = sr.id)
+        `);
+      }
+
       if (input.teaching_assignments !== undefined) {
         const teachingAssignments = input.teaching_assignments;
         // On ne supprime que les associations retirées : supprimer puis réinsérer des

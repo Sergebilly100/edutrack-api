@@ -175,6 +175,9 @@ export type ParentAlertContactRow = {
   priority?: number;
 };
 
+/** Taux de commission IvoirEdu par défaut quand l'école n'a aucun réglage enregistré (même valeur que l'affichage). */
+const DEFAULT_COMMISSION_PCT = 15;
+
 const firstDayOfMonth = (month: string): string => `${month}-01`;
 const lastDayOfMonth = (month: string): string => {
   const [yearRaw, monthRaw] = month.split('-');
@@ -1463,6 +1466,35 @@ export class SubscriptionsRepository {
     };
   }
 
+  /**
+   * Commission IvoirEdu due sur les paiements encaissés entre deux mois (inclus) : SOURCE UNIQUE,
+   * utilisée par la page « Revenus abonnements » de l'école et par les écrans d'administration.
+   * Part mémorisée au paiement > taux de l'abonnement > taux ACTUEL de l'école (jamais un taux
+   * codé en dur). Un changement de taux ne réécrit donc pas les paiements déjà enregistrés.
+   */
+  async getCommissionDue(params: { tenantId: string; fromMonth: string; toMonth: string }): Promise<number> {
+    const rateResult = await publicDb.execute<{ pct: string | number }>(sql`
+      SELECT commission_pct AS pct
+      FROM public.school_sms_features
+      WHERE tenant_id = ${params.tenantId}::uuid
+      LIMIT 1
+    `);
+    const fallbackPct = rateResult.rows[0] ? Number(rateResult.rows[0].pct) : DEFAULT_COMMISSION_PCT;
+    const result = await this.tenantDb.execute<{ total: string | number }>(sql`
+      SELECT COALESCE(SUM(
+        COALESCE(
+          sp.platform_share_amount_fcfa,
+          ROUND(sp.amount_fcfa * COALESCE(ps.platform_share_pct, ${fallbackPct}::numeric) / 100)
+        )
+      ), 0) AS total
+      FROM subscription_payments sp
+      INNER JOIN parent_subscriptions ps ON ps.id = sp.subscription_id
+      WHERE DATE_TRUNC('month', sp.paid_at)::date BETWEEN ${firstDayOfMonth(params.fromMonth)}::date AND ${firstDayOfMonth(params.toMonth)}::date
+        AND ps.status <> 'cancelled'
+    `);
+    return Math.round(Number(result.rows[0]?.total ?? 0));
+  }
+
   async getRevenueSummary(params: { tenantId: string; month: string }): Promise<{
     subscriptions_active_count: number;
     subscriptions_new_this_month: number;
@@ -1493,18 +1525,11 @@ export class SubscriptionsRepository {
       WHERE DATE_TRUNC('month', sp.paid_at)::date = ${monthDate}::date
         AND ps.status <> 'cancelled'
     `);
-    const commissionDueResult = await this.tenantDb.execute<{ total: string | number }>(sql`
-      SELECT COALESCE(SUM(
-        COALESCE(
-          sp.platform_share_amount_fcfa,
-          ROUND(sp.amount_fcfa * COALESCE(ps.platform_share_pct, 15) / 100)
-        )
-      ), 0) AS total
-      FROM subscription_payments sp
-      INNER JOIN parent_subscriptions ps ON ps.id = sp.subscription_id
-      WHERE DATE_TRUNC('month', sp.paid_at)::date = ${monthDate}::date
-        AND ps.status <> 'cancelled'
-    `);
+    const commission_due_fcfa = await this.getCommissionDue({
+      tenantId: params.tenantId,
+      fromMonth: params.month,
+      toMonth: params.month,
+    });
     const prorated = await this.computeMonthlyRevenue(params.month);
     const paidResult = await publicDb.execute<{ paid: number }>(sql`
       SELECT COALESCE(commission_paid_fcfa, 0)::int AS paid
@@ -1517,7 +1542,7 @@ export class SubscriptionsRepository {
       subscriptions_active_count: activeResult.rows[0]?.count ?? 0,
       subscriptions_new_this_month: newResult.rows[0]?.count ?? 0,
       total_collected_fcfa: Math.round(Number(collectedResult.rows[0]?.total ?? 0)),
-      commission_due_fcfa: Math.round(Number(commissionDueResult.rows[0]?.total ?? 0)),
+      commission_due_fcfa,
       monthly_revenue_prorated_fcfa: prorated.total_subscriptions_fcfa,
       commission_paid_fcfa: paidResult.rows[0]?.paid ?? 0,
     };

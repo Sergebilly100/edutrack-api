@@ -66,6 +66,7 @@ describe('Billing Race Conditions - Partial Payments', () => {
         hours_done NUMERIC(8,2) NOT NULL,
         hourly_rate INTEGER NOT NULL,
         total_fcfa INTEGER NOT NULL,
+        contract_type "${testSchemaName}".teacher_type,
         status "${testSchemaName}".salary_status NOT NULL DEFAULT 'pending',
         paid_at TIMESTAMPTZ,
         paid_by UUID,

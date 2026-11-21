@@ -399,14 +399,17 @@ export class BillingService {
   async getTeacherSalaryDetails(teacherId: string, month: string) {
     const { monthStart, monthEnd } = monthToBounds(month);
 
-    const teacher = await this.repository.findTeacherById(teacherId);
-    if (!teacher) {
+    const currentTeacher = await this.repository.findTeacherById(teacherId);
+    if (!currentTeacher) {
       throw new BillingModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
     }
 
     const teacherMetrics = (
       await this.repository.listTeacherMonthlyMetrics(monthStart, monthEnd, teacherId)
     )[0];
+    // Le détail d'un mois suit le contrat DE CE MOIS (mémorisé sur la fiche), pas le contrat
+    // actuel : un ancien permanent reste présenté avec son salaire fixe pour ses mois passés.
+    const teacher = { ...currentTeacher, teacher_type: teacherMetrics?.teacher_type ?? currentTeacher.teacher_type };
 
     const daily = await this.repository.listTeacherDailyBreakdown(teacherId, monthStart, monthEnd);
     const rows = buildDailyRows(daily as DailyBreakdownRow[]);
@@ -564,7 +567,7 @@ export class BillingService {
       const hourlyRate = hasPayment && row.stored_hourly_rate !== null && row.stored_hourly_rate !== undefined
         ? BillingRepository.toNumber(row.stored_hourly_rate)
         : row.hourly_rate ?? 0;
-      return [{ teacherId: row.teacher_id, periodMonth: monthStart, hoursPlanned, hourlyRate, notes: row.notes }];
+      return [{ teacherId: row.teacher_id, periodMonth: monthStart, hoursPlanned, hourlyRate, contractType: row.teacher_type, notes: row.notes }];
     });
     const updatedCount = await this.repository.upsertSalaryRecordFrames(frames);
     await this.repository.recomputeMonth(monthStart, monthEnd);

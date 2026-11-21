@@ -266,7 +266,10 @@ export class ValidationsRepository {
         slot_label,
         room_name
       FROM base
-      WHERE (validation_status = 'pending' AND (is_gps_suspicious OR is_late_sync OR is_off_schedule OR is_short_hours))
+      -- Une séance « en attente » reste TOUJOURS visible : ses marqueurs (heures courtes, retard de
+      -- synchro…) dépendent de réglages relus à chaque lecture (tolérances) ; relever une tolérance
+      -- après le pointage la faisait sortir de la liste alors qu'elle restait à 0 h, sans action possible.
+      WHERE validation_status = 'pending'
         OR (
           validation_status <> 'pending'
           AND lacks_validated_hours
@@ -345,7 +348,10 @@ export class ValidationsRepository {
         CASE WHEN is_short_hours THEN 'short_hours' ELSE 'gps_suspicious' END AS kind,
         COUNT(*)::text AS cnt
       FROM pending_base
-      WHERE (validation_status = 'pending' AND (is_gps_suspicious OR is_late_sync OR is_off_schedule OR is_short_hours))
+      -- Une séance « en attente » reste TOUJOURS visible : ses marqueurs (heures courtes, retard de
+      -- synchro…) dépendent de réglages relus à chaque lecture (tolérances) ; relever une tolérance
+      -- après le pointage la faisait sortir de la liste alors qu'elle restait à 0 h, sans action possible.
+      WHERE validation_status = 'pending'
         OR (
           validation_status <> 'pending'
           AND lacks_validated_hours

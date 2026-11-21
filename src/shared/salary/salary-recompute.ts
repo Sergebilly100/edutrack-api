@@ -131,14 +131,16 @@ export const recomputeSalaryRecords = async (
     next AS (
       SELECT
         sr.id,
-        t.type::text AS teacher_type,
+        -- Contrat du MOIS de la fiche (mémorisé), pas le contrat actuel du professeur : un permanent
+        -- payé puis devenu vacataire garde son salaire fixe quand on recalcule ce mois.
+        COALESCE(sr.contract_type, t.type)::text AS teacher_type,
         COALESCE(totals.hours_done, 0)::numeric(8,2) AS hours_done,
         COALESCE(p.payments_count, 0) AS payments_count,
         COALESCE(p.paid_amount, 0) AS paid_amount,
         COALESCE(p.paid_hours, 0) AS paid_hours,
         (COALESCE(p.payments_count, 0) > 0 OR sr.paid_at IS NOT NULL OR sr.status = 'paid') AS has_payment,
         CASE
-          WHEN t.type = 'permanent' THEN
+          WHEN COALESCE(sr.contract_type, t.type)::text = 'permanent' THEN
             CASE
               WHEN COALESCE(p.payments_count, 0) > 0 OR sr.paid_at IS NOT NULL OR sr.status = 'paid'
                 THEN sr.total_fcfa

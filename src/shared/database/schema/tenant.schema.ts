@@ -1576,6 +1576,8 @@ export const salaryRecords = tenant.table(
     hoursDone: numeric('hours_done', { precision: 6, scale: 2 }).notNull(),
     hourlyRate: integer('hourly_rate').notNull(),
     totalFcfa: integer('total_fcfa').notNull(),
+    /** Contrat du professeur ce mois-là (null = inconnu : contrat actuel). */
+    contractType: teacherTypeEnum('contract_type'),
     status: salaryStatusEnum('status').notNull().default('pending'),
     paidAt: timestamp('paid_at', { withTimezone: true, mode: 'date' }),
     paidBy: uuid('paid_by').references(() => users.id),

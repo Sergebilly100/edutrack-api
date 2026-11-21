@@ -190,7 +190,8 @@ export class BillingRepository {
         t.id AS teacher_id,
         u.name AS teacher_name,
         t.matricule AS teacher_matricule,
-        t.type::text AS teacher_type,
+        -- Contrat du mois de la fiche si elle existe (mémorisé), sinon contrat actuel.
+        COALESCE(sr.contract_type, t.type)::text AS teacher_type,
         t.hourly_rate,
         t.monthly_salary,
         COALESCE(p.hours_planned, 0)::numeric(8,2) AS hours_planned,
@@ -398,9 +399,9 @@ export class BillingRepository {
       SELECT
         sr.id,
         sr.teacher_id,
-        -- teacher_type provient de la table teachers, pas de salary_records.
-        -- C'est la source de vérité pour la logique de paiement.
-        t.type::text AS teacher_type,
+        -- Contrat du mois de la fiche (mémorisé), à défaut contrat actuel du professeur :
+        -- source de vérité pour la logique de paiement.
+        COALESCE(sr.contract_type, t.type)::text AS teacher_type,
         sr.period_month::text,
         sr.hours_planned,
         sr.hours_done,
@@ -517,16 +518,18 @@ export class BillingRepository {
     periodMonth: string;
     hoursPlanned: number;
     hourlyRate: number;
+    /** Contrat du mois, mémorisé sur la fiche (figé dès qu'un paiement existe). */
+    contractType: 'vacataire' | 'permanent';
     notes: string | null;
   }>): Promise<number> {
     if (frames.length === 0) return 0;
     const values = sql.join(
-      frames.map((frame) => sql`(${frame.teacherId}, ${frame.periodMonth}::date, ${frame.hoursPlanned}::numeric, 0, ${frame.hourlyRate}, 0, 'pending'::salary_status, ${frame.notes})`),
+      frames.map((frame) => sql`(${frame.teacherId}, ${frame.periodMonth}::date, ${frame.hoursPlanned}::numeric, 0, ${frame.hourlyRate}, 0, 'pending'::salary_status, ${frame.notes}, ${frame.contractType}::teacher_type)`),
       sql`, `
     );
     const result = await this.db.execute(sql`
       INSERT INTO salary_records (
-        teacher_id, period_month, hours_planned, hours_done, hourly_rate, total_fcfa, status, notes
+        teacher_id, period_month, hours_planned, hours_done, hourly_rate, total_fcfa, status, notes, contract_type
       )
       VALUES ${values}
       ON CONFLICT (teacher_id, period_month)
@@ -535,6 +538,17 @@ export class BillingRepository {
         hourly_rate = CASE
           WHEN salary_records.status = 'paid' THEN salary_records.hourly_rate
           ELSE EXCLUDED.hourly_rate
+        END,
+        -- Le contrat d'une fiche déjà payée (ou en partie) ne bouge plus ; sinon il suit le mois.
+        contract_type = CASE
+          WHEN salary_records.contract_type IS NOT NULL
+            AND (
+              salary_records.status = 'paid'
+              OR salary_records.paid_at IS NOT NULL
+              OR EXISTS (SELECT 1 FROM salary_payments sp WHERE sp.salary_record_id = salary_records.id)
+            )
+            THEN salary_records.contract_type
+          ELSE EXCLUDED.contract_type
         END,
         notes = COALESCE(EXCLUDED.notes, salary_records.notes),
         updated_at = NOW()
@@ -884,7 +898,7 @@ export class BillingRepository {
         SELECT
           sr.id,
           sr.teacher_id,
-          t.type::text AS teacher_type,
+          COALESCE(sr.contract_type, t.type)::text AS teacher_type,
           sr.period_month,
           sr.hours_planned,
           sr.hours_done,
