@@ -52,6 +52,14 @@ import {
 } from '../subscriptions/subscriptions.repository.js';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import { formatDecimalHours } from '../../shared/utils/time.js';
+import {
+  approvedImpactSentence,
+  isReducedHours,
+  normalizeTeacherContract,
+  notCountedImpactSentence,
+  sanctionShortSentence,
+  warningNoImpactSentence,
+} from '../../shared/attendance/hours-impact.js';
 
 type NotificationsServiceDeps = {
   withTenantSchema: <T>(
@@ -1000,7 +1008,7 @@ export class NotificationsService {
 
     await this.deps.withTenantSchema(payload.schemaName, async (tenantDb) => {
       const queueRef = buildQueueRef(payload.schemaName, 'attendance_rejected');
-      const text = `Votre présence pour le cours ${payload.courseName} du ${payload.date} n'a pas pu être validée.\nMotif : ${payload.reason}.\nContactez votre direction pour plus d'informations.`;
+      const text = `Votre présence pour le cours ${payload.courseName} du ${payload.date} n'a pas pu être validée.\nMotif : ${payload.reason}.\n${notCountedImpactSentence(normalizeTeacherContract(payload.teacherType))}\nContactez votre direction pour plus d'informations.`;
 
       await this.deps.repository.insertNotificationLog(tenantDb, {
         type: 'attendance_rejected',
@@ -1044,10 +1052,14 @@ export class NotificationsService {
     const tasks: Array<Promise<void>> = [];
 
     await this.deps.withTenantSchema(payload.schemaName, async (tenantDb) => {
+      const contract = normalizeTeacherContract(payload.teacherType);
       const validatedHoursLabel =
         payload.validatedHours > 0
           ? `${formatDecimalHours(payload.validatedHours)} validées`
           : 'heures validées';
+      const reducedHoursLine = payload.validatedHours > 0 && isReducedHours(payload.validatedHours, payload.plannedHours) && typeof payload.plannedHours === 'number'
+        ? ` (sur ${formatDecimalHours(payload.plannedHours)} prévues)`
+        : '';
 
       // SMS attendance_approved désactivé (décision produit 2026-05) - canal email + in-app uniquement.
       // Conservé en commentaire pour rétablissement rapide si besoin.
@@ -1088,7 +1100,7 @@ export class NotificationsService {
       // }
 
       if (payload.teacherEmail) {
-        const emailText = `Votre présence pour le cours ${payload.courseName} du ${payload.date} a été validée.\n${validatedHoursLabel}.\n\nRappel important : veillez à scanner exclusivement le QR code de la salle où vous êtes affecté(e). Tout scan d'un QR d'une autre salle peut entraîner une sanction.\n\nConsultez votre espace IvoirEdu pour le récapitulatif.`;
+        const emailText = `Votre présence pour le cours ${payload.courseName} du ${payload.date} a été validée.\n${validatedHoursLabel}${reducedHoursLine}.\n${approvedImpactSentence(contract)}\n\nRappel important : veillez à scanner exclusivement le QR code de la salle où vous êtes affecté(e). Tout scan d'un QR d'une autre salle peut entraîner une sanction.\n\nConsultez votre espace IvoirEdu pour le récapitulatif.`;
         const emailQueueRef = buildQueueRef(payload.schemaName, 'attendance_approved');
 
         await this.deps.repository.insertNotificationLog(tenantDb, {
@@ -1142,9 +1154,10 @@ export class NotificationsService {
     if (!payload.schemaName) return;
 
     const isSanction = payload.action === 'sanctioned';
+    const contract = normalizeTeacherContract(payload.teacherType);
     const message = isSanction
-      ? `[IvoirEdu] Sanction pour absence de scan de fin - ${payload.courseName} du ${payload.date}. Présentez-vous à l'administration.`
-      : `[IvoirEdu] Avertissement - scan de fin manquant pour ${payload.courseName} du ${payload.date}. Aucun impact sur votre salaire.`;
+      ? `[IvoirEdu] Sanction pour absence de scan de fin - ${payload.courseName} du ${payload.date}. ${sanctionShortSentence(contract)} Présentez-vous à l'administration.`
+      : `[IvoirEdu] Avertissement - scan de fin manquant pour ${payload.courseName} du ${payload.date}. ${warningNoImpactSentence(contract)}`;
 
     const tasks: Array<Promise<void>> = [];
 
@@ -1207,7 +1220,7 @@ export class NotificationsService {
 
       if (payload.teacherEmail) {
         const emailText = isSanction
-          ? `Votre cours ${payload.courseName} du ${payload.date} n'a pas pu être comptabilisé (scan de fin manquant). Motif : ${payload.reason}. Veuillez vous présenter à l'administration.`
+          ? `Votre cours ${payload.courseName} du ${payload.date} n'a pas pu être comptabilisé (scan de fin manquant). Motif : ${payload.reason}. ${notCountedImpactSentence(contract)} Veuillez vous présenter à l'administration.`
           : `Vous avez un avertissement pour absence de scan de fin : ${payload.courseName} du ${payload.date}. Motif : ${payload.reason}. Rendez-vous à l'administration de l'établissement pour plus d'informations.`;
         const emailQueueRef = buildQueueRef(payload.schemaName, isSanction ? 'scan_end_sanction' : 'scan_end_warning');
         await this.deps.repository.insertNotificationLog(tenantDb, {

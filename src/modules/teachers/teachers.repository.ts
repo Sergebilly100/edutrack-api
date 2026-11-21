@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm';
 import { resolveExportSchoolYear } from '../../shared/export/school-year.js';
 
 import { logger } from '../../shared/observability/logger.js';
-import { attendanceHoursSql } from '../../shared/salary/salary-recompute.js';
+import { attendanceHoursFromSlotSql, attendanceHoursSql } from '../../shared/salary/salary-recompute.js';
 import { toNumber } from '../../shared/utils/numbers.js';
 import { generateUsername } from '../../shared/utils/username.js';
 import { generateInitialPassword } from '../../shared/utils/password-generator.js';
@@ -936,17 +936,8 @@ export class TeachersRepository {
           rollcall.has_rollcall,
           CASE
             WHEN at.status IN ('present', 'late', 'excused') THEN
-              CASE
-                WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
-                WHEN at.validation_status IN ('pending', 'rejected') THEN 0
-                WHEN at.validated_hours IS NOT NULL THEN at.validated_hours
-                -- Même règle que attendanceHoursSql (shared/salary) : heures prévues
-                -- tant que la direction n'a pas accordé d'heures réelles.
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
-                  AND at.actual_minutes IS NULL
-                  THEN 0
-                ELSE sc.slot_hours
-              END
+              -- Règle unique de paie (shared/salary), identique au salaire et aux cartes.
+              ${attendanceHoursFromSlotSql(sql`sc.slot_hours`, sql`COALESCE((SELECT use_real_hours FROM feature_flags), false)`)}
             ELSE 0
           END::numeric AS hours_done_for_slot,
           ((sc.date::timestamp + sc.slot_end_time)::timestamp <= (NOW() AT TIME ZONE 'Africa/Abidjan')) AS slot_has_ended

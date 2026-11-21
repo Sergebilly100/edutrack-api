@@ -119,5 +119,6 @@
   "0114_evaluation_grade_statuses.sql": "0c11d42ea64a412d5d65abf74bf5840f5e45c29aaa0e15ea20a958a9774b16a8",
   "0115_report_card_annual_average.sql": "a7cbd9638cf65ac407468edf5fac0cadeb5e8a45ace86427b65f310ff838e06c",
   "0116_late_arrival_tolerance.sql": "d57201892bc567fd86065d881be81bf676a2e28bfdc9c574e84e6663967927a4",
-  "0117_teacher_late_tolerance.sql": "19bfbbd9e53a33fb9d867096da8be94e61f36829d568f99494c2a59f35d6f5b9"
+  "0117_teacher_late_tolerance.sql": "19bfbbd9e53a33fb9d867096da8be94e61f36829d568f99494c2a59f35d6f5b9",
+  "0118_attendance_real_hours_snapshot.sql": "a806e586948f1dfea89580814be6af9f8c5a5527827532a3c1e58254e1156932"
 }

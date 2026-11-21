@@ -34,16 +34,47 @@ export const useRealHoursSql = sql`COALESCE((
  * n'a pas accordé d'heures réelles (étape 1), on compte les heures prévues.
  * Une séance courte passe « à valider » au check-out (étape 2), et une séance
  * pointée avant l'activation des heures réelles garde ses heures prévues.
+ *
+ * « Heures réelles » s'entend à l'heure du POINTAGE : `at.real_hours_enabled`
+ * mémorise la règle alors en vigueur, donc activer ou désactiver l'option plus
+ * tard ne modifie jamais les heures d'un cours déjà fait. L'option actuelle
+ * (`useRealHours`) ne sert que si la séance n'a pas d'instantané (NULL).
+ *
+ * `slotHours` : heures prévues du créneau (expression SQL), pour les requêtes
+ * où l'alias `ts` n'est pas disponible.
  */
-export const attendanceHoursSql = (useRealHours: SQL = useRealHoursSql): SQL => sql`
+export const attendanceHoursFromSlotSql = (
+  slotHours: SQL,
+  useRealHours: SQL = useRealHoursSql
+): SQL => sql`
   CASE
     WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
     WHEN at.validation_status IN ('pending', 'rejected') THEN 0
     WHEN at.validated_hours IS NOT NULL THEN at.validated_hours
-    WHEN ${useRealHours} AND at.actual_minutes IS NULL THEN 0
-    ELSE EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0
+    WHEN COALESCE(at.real_hours_enabled, ${useRealHours}) AND at.actual_minutes IS NULL THEN 0
+    ELSE ${slotHours}
   END
 `;
+
+export const attendanceHoursSql = (useRealHours: SQL = useRealHoursSql): SQL =>
+  attendanceHoursFromSlotSql(sql`EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0`, useRealHours);
+
+/**
+ * Séance dont les heures ne sont PAS encore décidées : elles valent 0 h dans
+ * `attendanceHoursSql` en attendant la direction (revue en attente, ou heures
+ * réelles sans fin de cours). Sert à prévenir avant un paiement : ces heures
+ * s'ajouteront (vacataire) une fois validées. Alias `at` ; statut présent / en
+ * retard / excusé à vérifier par l'appelant (`countedAttendanceJoinSql`).
+ */
+export const hoursAwaitingDecisionSql = (useRealHours: SQL = useRealHoursSql): SQL => sql`(
+  at.validation_status = 'pending'
+  OR (
+    at.validation_status = 'not_required'
+    AND at.validated_hours IS NULL
+    AND at.actual_minutes IS NULL
+    AND COALESCE(at.real_hours_enabled, ${useRealHours})
+  )
+)`;
 
 /** Séances comptées : prof présent, en retard ou excusé, hors occurrence annulée. */
 export const countedAttendanceJoinSql = sql`

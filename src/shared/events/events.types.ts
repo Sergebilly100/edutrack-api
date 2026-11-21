@@ -48,6 +48,8 @@ export type TeacherAttendanceRejectedPayload = {
   courseName: string;
   date: string;
   reason: string;
+  /** Contrat : adapte le message (paie pour un vacataire, assiduité pour un permanent). */
+  teacherType?: 'vacataire' | 'permanent';
   validatedBy: string;
 };
 
@@ -63,6 +65,10 @@ export type TeacherAttendanceApprovedPayload = {
   courseName: string;
   date: string;
   validatedHours: number;
+  /** Heures prévues du créneau (pour signaler une réduction). */
+  plannedHours?: number;
+  /** Contrat : adapte le message (paie pour un vacataire, assiduité pour un permanent). */
+  teacherType?: 'vacataire' | 'permanent';
   validatedBy: string;
 };
 
@@ -186,6 +192,7 @@ export type TeacherEndScanActionPayload = {
   date: string;
   action: 'warned' | 'sanctioned';
   reason: string;
+  teacherType?: 'vacataire' | 'permanent';
 };
 
 export type TeacherSanctionCancelledPayload = {

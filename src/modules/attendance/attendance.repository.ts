@@ -57,6 +57,8 @@ type ExistingTeacherAttendanceRow = {
   room_scan_end_at: string | null;
   geo_status: 'verified' | 'suspicious' | 'unavailable' | 'not_checked' | null;
   validation_status: 'not_required' | 'pending' | 'approved' | 'rejected';
+  /** Règle « heures réelles » en vigueur au pointage (null = inconnue). */
+  real_hours_enabled: boolean | null;
 };
 
 type ActiveAttendanceRow = {
@@ -440,7 +442,8 @@ export class AttendanceRepository {
         checked_out_at::text AS checked_out_at,
         room_scan_end_at::text AS room_scan_end_at,
         geo_status,
-        validation_status::text AS validation_status
+        validation_status::text AS validation_status,
+        real_hours_enabled
       FROM attendances_teacher
       WHERE teacher_id = ${params.teacherId}
         AND schedule_id = ${params.scheduleId}
@@ -479,6 +482,8 @@ export class AttendanceRepository {
     validationStatus?: 'not_required' | 'pending' | 'approved' | 'rejected';
     /** Heure de réception par le serveur (audit F-T2-01). */
     syncedAt?: string;
+    /** Règle « heures réelles » en vigueur à ce pointage, mémorisée pour la paie. */
+    realHoursEnabled: boolean;
   }): Promise<AttendanceWriteRow | null> {
 
     const result = await this.db.execute<AttendanceWriteRow>(sql`
@@ -496,6 +501,7 @@ export class AttendanceRepository {
         geo_status,
         validation_status,
         synced_at,
+        real_hours_enabled,
         room_mismatch,
         qr_alert_sent
       )
@@ -513,6 +519,7 @@ export class AttendanceRepository {
         ${params.geoStatus ?? 'not_checked'},
         ${params.validationStatus ?? 'not_required'}::attendance_validation_status,
         COALESCE(${params.syncedAt ?? null}::timestamptz, NOW()),
+        ${params.realHoursEnabled},
         false,
         false
       )
@@ -531,7 +538,8 @@ export class AttendanceRepository {
           ELSE EXCLUDED.geo_status
         END,
         validation_status = EXCLUDED.validation_status,
-        synced_at = EXCLUDED.synced_at
+        synced_at = EXCLUDED.synced_at,
+        real_hours_enabled = EXCLUDED.real_hours_enabled
       -- Audit F-T2-02 : un pointage existant ou une décision (validée, rejetée,
       -- excusée) n'est jamais réécrit par un nouveau check-in.
       WHERE attendances_teacher.checked_in_at IS NULL

@@ -2,6 +2,7 @@ import { on } from '../../shared/events/event-bus.js';
 import { withTenantSchema } from '../../shared/database/db.js';
 import { logger } from '../../shared/observability/logger.js';
 import { isWebPushConfigured } from '../../shared/push/web-push.js';
+import { approvedImpactSentence, normalizeTeacherContract, notCountedImpactSentence } from '../../shared/attendance/hours-impact.js';
 
 import { PushRepository } from './push.repository.js';
 import { sendPushToSubscriber } from './push.service.js';
@@ -28,7 +29,7 @@ export const registerPushEventListeners = (): void => {
       subscriberId: payload.teacherUserId,
       payload: {
         title: 'Présence validée',
-        body: `Votre cours ${payload.courseName} du ${payload.date} a été validé.`,
+        body: `Votre cours ${payload.courseName} du ${payload.date} a été validé. ${approvedImpactSentence(normalizeTeacherContract(payload.teacherType))}`,
         url: '/attendance',
         tag: `validation-${payload.attendanceId}`,
       },
@@ -42,7 +43,7 @@ export const registerPushEventListeners = (): void => {
       subscriberId: payload.teacherUserId,
       payload: {
         title: 'Présence refusée',
-        body: `Votre cours ${payload.courseName} du ${payload.date} a été refusé : ${payload.reason}`,
+        body: `Votre cours ${payload.courseName} du ${payload.date} a été refusé : ${payload.reason}. ${notCountedImpactSentence(normalizeTeacherContract(payload.teacherType))}`,
         url: '/attendance',
         tag: `validation-${payload.attendanceId}`,
       },

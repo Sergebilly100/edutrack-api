@@ -507,6 +507,14 @@ export class BillingService {
         absenceAmount: financials.absenceAmount,
         hoursDoneSinceLastPayment: financials.hoursDoneSinceLastPayment,
         isPartiallyPaid: normalizedStatus !== 'paid' ? financials.isPartiallyPaid : false,
+        // Cours dont les heures attendent encore une décision de la direction (0 h en attendant) :
+        // pour un vacataire, elles s'ajouteront au montant une fois validées.
+        sessionsAwaitingDecision: daily.filter((row) => row.awaiting_decision).length,
+        hoursAwaitingDecision: roundHours(
+          daily
+            .filter((row) => row.awaiting_decision)
+            .reduce((total, row) => total + BillingRepository.toNumber(row.hours_planned), 0)
+        ),
       },
       payment: {
         paidAt: lastPayment?.paid_at ?? teacherMetrics?.paid_at ?? null,

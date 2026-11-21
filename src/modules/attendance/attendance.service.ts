@@ -291,6 +291,7 @@ export class AttendanceService {
       geoStatus: geo.status,
       validationStatus,
       syncedAt: sync.syncedAt,
+      realHoursEnabled: flags.use_real_hours,
     });
     if (!written) {
       // Un autre check-in (ou une décision) est passé entre la lecture et l'écriture.
@@ -443,6 +444,9 @@ export class AttendanceService {
     }
 
     const flags = await this.repository.getSchoolFeatureFlags(context.schemaName);
+    // La règle « heures réelles » est celle du POINTAGE d'arrivée : activer ou désactiver
+    // l'option entre l'arrivée et la fin du cours ne change pas le régime de cette séance.
+    const realHoursEnabled = existing.real_hours_enabled ?? flags.use_real_hours;
 
     // Si la policy de l'école exige le scan QR de fin, le checkout API est bloqué
     // tant que room_scan_end_at n'est pas renseigné. Cela empêche de contourner
@@ -489,7 +493,7 @@ export class AttendanceService {
     // Heures courtes : retard ou départ anticipé au-delà de sa tolérance (même
     // règle que isBeyondCourseToleranceSql pour la file des validations).
     const needsValidation =
-      flags.use_real_hours &&
+      realHoursEnabled &&
       isBeyondCourseTolerance({
         checkedInAt,
         checkedOutAt,
@@ -500,7 +504,7 @@ export class AttendanceService {
       });
     const validationStatus = needsValidation ? 'pending' : 'not_required';
     const validatedHours =
-      flags.use_real_hours && validationStatus === 'not_required' ? fullHours : null;
+      realHoursEnabled && validationStatus === 'not_required' ? fullHours : null;
 
     await this.repository.checkOut({
       teacherId: teacher.id,
@@ -734,6 +738,7 @@ export class AttendanceService {
         const slotEnd = toSlotDateTime(date, schedule.slotEndTime);
         const tolerance = await this.repository.getTeacherLateToleranceMinutes();
         const status = calculateAttendanceStatus(scannedAt, slotStart, slotEnd, tolerance);
+        const flags = await this.repository.getSchoolFeatureFlags(context.schemaName);
 
         await this.repository.upsertCheckIn({
           teacherId: teacher.id,
@@ -744,6 +749,7 @@ export class AttendanceService {
           checkedInAt: toIso(scannedAt),
           ...(sync.needsReview ? { validationStatus: 'pending' as const } : {}),
           syncedAt: sync.syncedAt,
+          realHoursEnabled: flags.use_real_hours,
         });
       }
     } else {

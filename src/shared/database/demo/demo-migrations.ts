@@ -29,6 +29,11 @@ export function scopeDemoMigration(filename: string, content: string, schema: st
   // 0117 recopie dans public.tenants la tolérance réglée dans les règles de risque de l'école :
   // une démo neuve n'en a pas (colonne public créée par le lanceur principal), rien à recopier.
   if (filename === '0117_teacher_late_tolerance.sql') return [];
+  // 0118 reprend l'historique des pointages depuis le journal des réglages (table commune) :
+  // une démo neuve n'a aucun pointage, seule la colonne est créée (première instruction).
+  if (filename === '0118_attendance_real_hours_snapshot.sql') {
+    source = source.split('--> statement-breakpoint')[0] ?? '';
+  }
   return source.split('--> statement-breakpoint').flatMap((chunk) => {
     if (!globalLoop && !chunk.includes('"tenant"')) return [];
     if (/\bpublic\s*[".]|\bschool_%/.test(chunk)) throw new Error(`DEMO_UNSCOPED_SQL: ${filename}`);

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { attendanceHoursSql, countedAttendanceJoinSql, recomputeSalaryRecords } from '../../shared/salary/salary-recompute.js';
+import { attendanceHoursSql, countedAttendanceJoinSql, hoursAwaitingDecisionSql, recomputeSalaryRecords } from '../../shared/salary/salary-recompute.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { db as publicDb } from '../../shared/database/db.js';
@@ -61,6 +61,8 @@ type TeacherDailyRow = {
   hours_done: string | number;
   attendance_status: 'present' | 'absent' | 'late' | null;
   validation_status: 'not_required' | 'pending' | 'approved' | 'rejected' | null;
+  /** Heures pas encore décidées (valent 0 h en attendant la direction). */
+  awaiting_decision: boolean;
   checked_in_at: string | null;
   room_scan_end_at: string | null;
   late_minutes: number | null;
@@ -332,6 +334,7 @@ export class BillingRepository {
         at.checked_in_at::text,
         COALESCE(at.checked_out_at, at.room_scan_end_at)::text AS room_scan_end_at,
         (${attendanceHoursSql()})::numeric(8,2) AS hours_done,
+        (at.status IN ('present', 'late', 'excused') AND ${hoursAwaitingDecisionSql()}) AS awaiting_decision,
         at.late_minutes,
         at.room_mismatch,
         rollcall.has_rollcall

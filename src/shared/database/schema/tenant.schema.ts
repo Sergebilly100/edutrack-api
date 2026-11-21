@@ -1339,6 +1339,8 @@ export const attendancesTeacher = tenant.table(
     validatedBy: uuid('validated_by').references(() => users.id),
     validatedAt: timestamp('validated_at', { withTimezone: true, mode: 'date' }),
     validatedHours: numeric('validated_hours', { precision: 5, scale: 2 }),
+    /** Règle « heures réelles » en vigueur au pointage (null = inconnue : option actuelle de l'école). */
+    realHoursEnabled: boolean('real_hours_enabled'),
     markedBy: uuid('marked_by').references(() => users.id),
     syncedAt: timestamp('synced_at', { withTimezone: true, mode: 'date' }),
     note: text('note'),

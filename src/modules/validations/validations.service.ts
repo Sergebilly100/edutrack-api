@@ -1,5 +1,6 @@
 import { ValidationsRepository } from './validations.repository.js';
 import { emit } from '../../shared/events/event-bus.js';
+import { normalizeTeacherContract } from '../../shared/attendance/hours-impact.js';
 import type { BulkValidateAction, BulkValidateItem, BulkValidateResult, EndScanAction, MissingEndScanTeacher, PendingValidationCount, PendingValidationGroups, TeacherNotificationItem, ValidationHistoryPage } from './validations.types.js';
 
 export class ValidationModuleError extends Error {
@@ -106,6 +107,8 @@ export class ValidationsService {
       courseName: before.ctx.course_name,
       date: before.ctx.date,
       validatedHours: before.validatedHours,
+      plannedHours: Number(before.ctx.schedule_duration_minutes) / 60,
+      teacherType: normalizeTeacherContract(before.ctx.teacher_type),
       validatedBy: context.userId,
     });
 
@@ -164,6 +167,7 @@ export class ValidationsService {
       courseName: before.course_name,
       date: before.date,
       reason: input.reason,
+      teacherType: normalizeTeacherContract(before.teacher_type),
       validatedBy: context.userId,
     });
 
@@ -385,6 +389,7 @@ export class ValidationsService {
           teacherPhone: locked.teacher_phone,
           teacherEmail: locked.teacher_email,
           teacherName: locked.teacher_name,
+          teacherType: locked.teacher_type,
           courseName: locked.course_name,
           date: locked.date,
           reason: input.reason,

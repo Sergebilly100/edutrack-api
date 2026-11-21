@@ -11,6 +11,16 @@ import { sql } from 'drizzle-orm';
  * `s` = schedules.
  */
 
+/**
+ * Les « heures réelles » étaient-elles actives quand ce pointage a été fait ?
+ * Instantané mémorisé au pointage (`at.real_hours_enabled`) ; à défaut, option
+ * actuelle de l'école. Évite qu'activer ou désactiver l'option fasse
+ * réapparaître ou disparaître des cours déjà faits dans les validations.
+ *
+ * Attend une CTE `feature_flags` exposant `use_real_hours`.
+ */
+export const sessionRealHoursSql = sql`COALESCE(at.real_hours_enabled, COALESCE((SELECT use_real_hours FROM feature_flags), false))`;
+
 /** Pointage reçu plus de 2 h après la fin du cours (synchro tardive). */
 export const isLateSyncSql = sql`(
   at.synced_at IS NOT NULL

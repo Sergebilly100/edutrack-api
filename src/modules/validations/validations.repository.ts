@@ -14,9 +14,15 @@ import type {
   ValidationKind,
 } from './validations.types.js';
 
-import { formatDecimalHours } from "../../shared/utils/time.js";
 import { recomputeSalaryRecords } from '../../shared/salary/salary-recompute.js';
-import { isBeyondCourseToleranceSql, isLateSyncSql, isOffScheduleSql } from '../../shared/attendance/review-markers.js';
+import {
+  buildApprovedHoursMessage,
+  buildRejectedHoursMessage,
+  buildSanctionImpactSentence,
+  normalizeTeacherContract,
+  type TeacherContractType,
+} from '../../shared/attendance/hours-impact.js';
+import { isBeyondCourseToleranceSql, isLateSyncSql, isOffScheduleSql, sessionRealHoursSql } from '../../shared/attendance/review-markers.js';
 
 export type QueryExecutor = NodePgDatabase<Record<string, unknown>>;
 
@@ -28,6 +34,8 @@ type PendingValidationRow = {
   teacher_user_id: string;
   teacher_name: string;
   teacher_matricule: string | null;
+  /** Contrat : vacataire (payé à l'heure) ou permanent (salaire fixe). */
+  teacher_type: TeacherContractType;
   teacher_phone: string | null;
   teacher_email: string | null;
   course_name: string;
@@ -81,6 +89,7 @@ const mapPendingRow = (row: PendingValidationRow): PendingValidationItem => ({
   teacherId: row.teacher_id,
   teacherName: row.teacher_name,
   teacherMatricule: row.teacher_matricule,
+  teacherType: normalizeTeacherContract(row.teacher_type),
   courseName: row.course_name,
   className: row.class_name,
   date: row.date,
@@ -132,6 +141,7 @@ export class ValidationsRepository {
           u.id AS teacher_user_id,
           u.name AS teacher_name,
           t.matricule AS teacher_matricule,
+          t.type::text AS teacher_type,
           u.phone AS teacher_phone,
           u.email AS teacher_email,
           s.subject AS course_name,
@@ -144,7 +154,7 @@ export class ValidationsRepository {
           COALESCE(
             at.actual_minutes,
             CASE
-              WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
+              WHEN ${sessionRealHoursSql}
                 AND at.checked_in_at IS NOT NULL
                 AND at.room_scan_end_at IS NOT NULL
               THEN GREATEST(
@@ -161,7 +171,7 @@ export class ValidationsRepository {
           COALESCE(
             at.actual_minutes,
             CASE
-              WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
+              WHEN ${sessionRealHoursSql}
                 AND at.checked_in_at IS NOT NULL
                 AND at.room_scan_end_at IS NOT NULL
               THEN GREATEST(
@@ -193,7 +203,7 @@ export class ValidationsRepository {
             COALESCE(
               at.actual_minutes,
               CASE
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
+                WHEN ${sessionRealHoursSql}
                   AND at.checked_in_at IS NOT NULL
                   AND at.room_scan_end_at IS NOT NULL
                 THEN GREATEST(
@@ -229,6 +239,7 @@ export class ValidationsRepository {
         teacher_user_id::text AS teacher_user_id,
         teacher_name,
         teacher_matricule,
+        teacher_type,
         teacher_phone,
         teacher_email,
         course_name,
@@ -302,7 +313,7 @@ export class ValidationsRepository {
             COALESCE(
               at.actual_minutes,
               CASE
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
+                WHEN ${sessionRealHoursSql}
                   AND at.checked_in_at IS NOT NULL
                   AND at.room_scan_end_at IS NOT NULL
                 THEN GREATEST(
@@ -396,6 +407,7 @@ export class ValidationsRepository {
         u.id::text AS teacher_user_id,
         u.name AS teacher_name,
         t.matricule AS teacher_matricule,
+        t.type::text AS teacher_type,
         u.phone AS teacher_phone,
         u.email AS teacher_email,
         s.subject AS course_name,
@@ -408,7 +420,7 @@ export class ValidationsRepository {
         COALESCE(
           at.actual_minutes,
           CASE
-            WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
+            WHEN ${sessionRealHoursSql}
               AND at.checked_in_at IS NOT NULL
               AND at.room_scan_end_at IS NOT NULL
             THEN GREATEST(
@@ -429,7 +441,7 @@ export class ValidationsRepository {
           WHEN COALESCE(
             at.actual_minutes,
             CASE
-              WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
+              WHEN ${sessionRealHoursSql}
                 AND at.checked_in_at IS NOT NULL
                 AND at.room_scan_end_at IS NOT NULL
               THEN GREATEST(
@@ -452,7 +464,7 @@ export class ValidationsRepository {
             WHEN COALESCE(
               at.actual_minutes,
               CASE
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
+                WHEN ${sessionRealHoursSql}
                   AND at.checked_in_at IS NOT NULL
                   AND at.room_scan_end_at IS NOT NULL
                 THEN GREATEST(
@@ -534,7 +546,13 @@ export class ValidationsRepository {
     reason: string;
     validatedBy: string;
   }): Promise<void> {
-    const message = `Votre présence pour ${params.context.course_name} du ${params.context.date} n'a pas pu être validée. Motif : ${params.reason}`;
+    const contract = normalizeTeacherContract(params.context.teacher_type);
+    const message = buildRejectedHoursMessage({
+      contract,
+      courseName: params.context.course_name,
+      date: params.context.date,
+      reason: params.reason,
+    });
     await this.db.execute(sql`
       INSERT INTO notifications_log (
         type,
@@ -560,6 +578,7 @@ export class ValidationsRepository {
           courseName: params.context.course_name,
           date: params.context.date,
           reason: params.reason,
+          teacherType: contract,
           validatedBy: params.validatedBy,
         })}::jsonb
       )
@@ -571,11 +590,15 @@ export class ValidationsRepository {
     validatedHours: number;
     validatedBy: string;
   }): Promise<void> {
-    const validatedHoursLabel =
-      params.validatedHours > 0
-        ? `${formatDecimalHours(params.validatedHours)} validées`
-        : 'heures validées';
-    const message = `Votre présence pour ${params.context.course_name} du ${params.context.date} a été validée. ${validatedHoursLabel}.`;
+    const contract = normalizeTeacherContract(params.context.teacher_type);
+    const plannedHours = Number(params.context.schedule_duration_minutes) / 60;
+    const message = buildApprovedHoursMessage({
+      contract,
+      courseName: params.context.course_name,
+      date: params.context.date,
+      validatedHours: params.validatedHours,
+      plannedHours,
+    });
     await this.db.execute(sql`
       INSERT INTO notifications_log (
         type,
@@ -601,6 +624,8 @@ export class ValidationsRepository {
           courseName: params.context.course_name,
           date: params.context.date,
           validatedHours: params.validatedHours,
+          plannedHours: Math.round(plannedHours * 100) / 100,
+          teacherType: contract,
           validatedBy: params.validatedBy,
         })}::jsonb
       )
@@ -683,6 +708,7 @@ export class ValidationsRepository {
       teacher_id: string;
       teacher_name: string;
       teacher_matricule: string | null;
+      teacher_type: TeacherContractType;
       attendance_id: string;
       schedule_id: string;
       date: string;
@@ -723,6 +749,7 @@ export class ValidationsRepository {
         t.id::text AS teacher_id,
         u.name AS teacher_name,
         t.matricule AS teacher_matricule,
+        t.type::text AS teacher_type,
         at.id::text AS attendance_id,
         at.schedule_id::text AS schedule_id,
         at.date::text AS date,
@@ -797,6 +824,7 @@ export class ValidationsRepository {
           teacherId: row.teacher_id,
           teacherName: row.teacher_name,
           teacherMatricule: row.teacher_matricule,
+          teacherType: normalizeTeacherContract(row.teacher_type),
           hourlyRate: row.hourly_rate,
           missingEndScanCount: Number(row.missing_count),
           warningCount: Number(row.warning_count),
@@ -864,6 +892,7 @@ export class ValidationsRepository {
     teacher_id: string;
     teacher_user_id: string;
     teacher_name: string;
+    teacher_type: TeacherContractType;
     teacher_phone: string | null;
     teacher_email: string | null;
     course_name: string;
@@ -878,6 +907,7 @@ export class ValidationsRepository {
       teacher_id: string;
       teacher_user_id: string;
       teacher_name: string;
+      teacher_type: TeacherContractType;
       teacher_phone: string | null;
       teacher_email: string | null;
       course_name: string;
@@ -891,6 +921,7 @@ export class ValidationsRepository {
         t.id::text AS teacher_id,
         u.id::text AS teacher_user_id,
         u.name AS teacher_name,
+        t.type::text AS teacher_type,
         u.phone AS teacher_phone,
         u.email AS teacher_email,
         s.subject AS course_name,
@@ -1080,13 +1111,15 @@ export class ValidationsRepository {
     teacherPhone: string | null;
     teacherEmail: string | null;
     teacherName: string;
+    teacherType?: TeacherContractType;
     courseName: string;
     date: string;
     reason: string;
   }, tx?: QueryExecutor): Promise<void> {
     const isSanction = params.action === 'sanctioned';
+    const impact = buildSanctionImpactSentence(normalizeTeacherContract(params.teacherType));
     const message = isSanction
-      ? `Sanction pour absence de scan de fin - ${params.courseName} du ${params.date}. Motif : ${params.reason}. Présentez-vous à l'administration pour justification.`
+      ? `Sanction pour absence de scan de fin - ${params.courseName} du ${params.date}. Motif : ${params.reason}. ${impact} Présentez-vous à l'administration pour justification.`
       : `Avertissement pour absence de scan de fin - ${params.courseName} du ${params.date}. Motif : ${params.reason}. Rendez-vous à l'administration de l'établissement pour plus d'informations.`;
     await (tx ?? this.db).execute(sql`
       INSERT INTO notifications_log (
@@ -1218,6 +1251,7 @@ export class ValidationsRepository {
       teacher_id: string;
       teacher_name: string;
       teacher_matricule: string | null;
+      teacher_type: TeacherContractType;
       course_name: string;
       class_name: string;
       date: string;
@@ -1252,6 +1286,7 @@ export class ValidationsRepository {
           t.id::text AS teacher_id,
           u.name AS teacher_name,
           t.matricule AS teacher_matricule,
+          t.type::text AS teacher_type,
           s.subject AS course_name,
           c.name AS class_name,
           at.date,
@@ -1265,7 +1300,7 @@ export class ValidationsRepository {
           COALESCE(
             at.actual_minutes,
             CASE
-              WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
+              WHEN ${sessionRealHoursSql}
                 AND at.checked_in_at IS NOT NULL
                 AND at.room_scan_end_at IS NOT NULL
               THEN GREATEST(
@@ -1289,7 +1324,7 @@ export class ValidationsRepository {
             COALESCE(
               at.actual_minutes,
               CASE
-                WHEN COALESCE((SELECT use_real_hours FROM feature_flags), false)
+                WHEN ${sessionRealHoursSql}
                   AND at.checked_in_at IS NOT NULL
                   AND at.room_scan_end_at IS NOT NULL
                 THEN GREATEST(
@@ -1326,6 +1361,7 @@ export class ValidationsRepository {
         teacher_id,
         teacher_name,
         teacher_matricule,
+        teacher_type,
         course_name,
         class_name,
         date::text AS date,
@@ -1369,6 +1405,7 @@ export class ValidationsRepository {
         teacherId: row.teacher_id,
         teacherName: row.teacher_name,
         teacherMatricule: row.teacher_matricule,
+        teacherType: normalizeTeacherContract(row.teacher_type),
         courseName: row.course_name,
         className: row.class_name,
         date: row.date,

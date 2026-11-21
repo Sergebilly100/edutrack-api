@@ -1,6 +1,8 @@
 import { civilMonthSchema } from '../../shared/utils/date-validation.js';
 import { z } from 'zod';
 
+import type { TeacherContractType } from '../../shared/attendance/hours-impact.js';
+
 export const attendanceIdParamsSchema = z.object({
   attendanceId: z.string().uuid(),
 });
@@ -30,6 +32,8 @@ export type PendingValidationItem = {
   teacherId: string;
   teacherName: string;
   teacherMatricule: string | null;
+  /** Contrat : vacataire (payé à l'heure) ou permanent (salaire fixe, heures sans impact financier). */
+  teacherType: TeacherContractType;
   courseName: string;
   className: string;
   date: string;
@@ -139,6 +143,7 @@ export type ValidationHistoryItem = {
   teacherId: string;
   teacherName: string;
   teacherMatricule: string | null;
+  teacherType: TeacherContractType;
   courseName: string;
   className: string;
   date: string;
@@ -204,6 +209,7 @@ export type MissingEndScanTeacher = {
   teacherId: string;
   teacherName: string;
   teacherMatricule: string | null;
+  teacherType: TeacherContractType;
   hourlyRate: number | null;
   missingEndScanCount: number;
   warningCount: number;

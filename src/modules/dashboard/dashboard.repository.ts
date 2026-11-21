@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
 import { studentGradeRiskCtes } from '../../shared/database/student-grade-risk-query.js';
 import { computeStudentPresenceRates, courseNotHeldSql } from '../../shared/attendance/student-presence.js';
+import { attendanceHoursFromSlotSql } from '../../shared/salary/salary-recompute.js';
 import type { StudentAttendanceStats } from './dashboard.types.js';
 
 const monthToBounds = (month: string): { monthStart: string; monthEnd: string } => {
@@ -339,20 +340,15 @@ export function buildDashboardRepository(db: TenantDb) {
         INNER JOIN time_slots ts ON ts.id = s.time_slot_id
         WHERE u.is_active = true
       )
-      -- Heures effectuées : identiques à celles de l'Économie (getSalaryStatsForMonth)
-      -- pour que les cartes "Taux de présence profs" et "Économie du mois" présentent
-      -- le même nombre d'heures effectuées :
-      --   - approved → validated_hours (peut être < heures prévues)
-      --   - rejected → 0
-      --   - present/late/excused (sans validation finalisée) → heures pleines du créneau
+      -- Heures effectuées : règle unique de paie (shared/salary, attendanceHoursSql),
+      -- identique au salaire, au tableau de progression et à la carte « Économie du mois »
+      -- (getSalaryStatsForMonth). Seules les séances présent/en retard/excusé comptent.
       SELECT
         es.teacher_type,
         COALESCE(SUM(es.hours), 0)::numeric(8,2) AS planned_hours,
         COALESCE(SUM(
           CASE
-            WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
-            WHEN at.validation_status = 'rejected' THEN 0
-            WHEN at.status IN ('present', 'late', 'excused') THEN es.hours
+            WHEN at.status IN ('present', 'late', 'excused') THEN ${attendanceHoursFromSlotSql(sql`es.hours`)}
             ELSE 0
           END
         ), 0)::numeric(8,2) AS completed_hours
@@ -570,21 +566,19 @@ export function buildDashboardRepository(db: TenantDb) {
         WHERE t.type = 'vacataire'
           AND u.is_active = true
       )
-      -- Heures réellement comptabilisées pour le paiement :
-      --   - approved → validated_hours (peut être < hours prévues)
-      --   - rejected → 0
-      --   - present/late/excused (sans validation_status finale) → hours pleines
-      -- Heures économisées par l'école = hours prévues - hours payées,
-      -- ce qui inclut désormais la différence "approbation à heures réduites".
+      -- Heures réellement comptabilisées pour le paiement : règle unique de paie
+      -- (shared/salary, attendanceHoursSql) — validées par la direction, en revue → 0,
+      -- heures prévues avant l'activation des heures réelles, durée mesurée après.
+      -- Heures économisées par l'école = hours prévues - hours payées pour les cours
+      -- décidés (approbation à heures réduites, rejet, absence) ; un cours encore en
+      -- attente de décision n'est ni payé ni économisé.
       SELECT
         COALESCE(SUM(es.hours), 0)::numeric(8,2) AS monthly_total_hours,
         COALESCE(SUM(es.hours) FILTER (WHERE es.d <= ${periodEnd}::date), 0)::numeric(8,2) AS planned_hours_until_period_end,
         COALESCE(SUM(
           CASE
             WHEN es.d > ${periodEnd}::date THEN 0
-            WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0)
-            WHEN at.validation_status = 'rejected' THEN 0
-            WHEN at.status IN ('present', 'late', 'excused') THEN es.hours
+            WHEN at.status IN ('present', 'late', 'excused') THEN ${attendanceHoursFromSlotSql(sql`es.hours`)}
             ELSE 0
           END
         ), 0)::numeric(8,2) AS completed_hours_until_period_end,
@@ -592,9 +586,8 @@ export function buildDashboardRepository(db: TenantDb) {
         COALESCE(SUM(
           CASE
             WHEN es.d > ${periodEnd}::date THEN 0
-            WHEN at.validation_status = 'approved' THEN COALESCE(at.validated_hours, 0) * es.hourly_rate
-            WHEN at.validation_status = 'rejected' THEN 0
-            WHEN at.status IN ('present', 'late', 'excused') THEN es.hours * es.hourly_rate
+            WHEN at.status IN ('present', 'late', 'excused')
+              THEN (${attendanceHoursFromSlotSql(sql`es.hours`)}) * es.hourly_rate
             ELSE 0
           END
         ), 0)::numeric(12,2) AS to_pay_current_period,
