@@ -343,14 +343,14 @@ export class ReportCardsService {
   // periodCompleted remains a compatibility alias for the class-level result.
   /**
    * Bulletins de dernière période : toutes les décisions de fin d'année de la classe doivent être prises
-   * (décision de Serge, nov. 2026). Les périodes intermédiaires restent libres.
+   * (nov. 2026). Les périodes intermédiaires restent libres.
    */
   private async assertYearEndDecisionsTaken(classId: string, schoolYearId: string, gradingPeriodId: string): Promise<void> {
     if (!(await this.repository.isLastPeriodOfYear(schoolYearId, gradingPeriodId))) return;
     const undecided = await this.repository.listStudentsWithoutDecision(classId, gradingPeriodId, schoolYearId);
     if (undecided.length > 0) {
       throw new ReportCardsModuleError(
-        `Les décisions de fin d'année doivent être prises avant les bulletins de la dernière période. Sans décision : ${undecided.join(', ')}`,
+        `Les décisions de fin d'année pour tous les élèves de cette classe doivent être prises avant les bulletins de la dernière période.`,
         409,
         'YEAR_END_DECISIONS_PENDING'
       );

@@ -20,6 +20,7 @@ export type StudentAbsenceRow = {
   absenceRate: number | null;
   parentPhone: string | null;
   parentPhone2: string | null;
+  studentMatricule: string | null;
   smsSummary: 'all_sent' | 'partial' | 'none' | string;
 };
 
@@ -80,8 +81,7 @@ export const renderStudentAbsencesReport = async (
       { key: 'student', header: payload.studentLabel, weight: 3 },
       { key: 'absences', header: 'Absences', align: 'right', nowrap: true },
       { key: 'rate', header: 'Taux', align: 'right', nowrap: true },
-      { key: 'phone1', header: 'Téléphone 1', nowrap: true },
-      { key: 'phone2', header: 'Téléphone 2', nowrap: true },
+      { key: 'phone1', header: 'Contact Parent', nowrap: true },
       { key: 'sms', header: 'État SMS', nowrap: true },
     ];
     doc.sectionTitle(`Détail par ${payload.studentLabel.toLocaleLowerCase('fr-FR')}`);
@@ -91,11 +91,10 @@ export const renderStudentAbsencesReport = async (
       items: payload.rows.map((row) => ({
         kind: 'row' as const,
         cells: {
-          student: { text: row.studentName, sub: display(row.className), bold: true },
+          student: { text: row.studentName, sub: display((row.studentMatricule ?? '') + " - " + row.className), bold: true },
           absences: { text: String(row.absenceCount), bold: true },
           rate: formatRate(row.absenceRate),
           phone1: formatPhone(row.parentPhone),
-          phone2: formatPhone(row.parentPhone2),
           sms: { text: smsLabel(row.smsSummary), bold: row.smsSummary === 'none' || !(row.smsSummary in SMS_LABELS) },
         },
       })),

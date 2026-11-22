@@ -55,7 +55,7 @@ const missingReason = (row: DecisionRow): string => {
   const parts: string[] = [];
   if (row.missing_periods) parts.push(`moyenne générale manquante : ${row.missing_periods}`);
   if ((row.pending_subjects ?? 0) > 0) {
-    parts.push(`Moyenne(s) de ${row.pending_subjects} matière(s) de la dernière période non déclarée(s)`);
+    parts.push(`Moyenne(s) de ${row.pending_subjects} matière(s) de la dernière période en attente.`);
   }
   return parts.length > 0 ? parts.join(' · ') : 'aucune moyenne disponible';
 };

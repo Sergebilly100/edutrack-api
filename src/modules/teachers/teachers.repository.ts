@@ -344,7 +344,7 @@ export class TeachersRepository {
       this.db.execute(sql`
         ${TEACHER_SELECT}
         ${where}
-        ORDER BY t.created_at DESC
+        ORDER BY ${query.sort === 'name' ? sql`lower(u.name), t.id` : sql`t.created_at DESC`}
         LIMIT ${query.limit}
         OFFSET ${offset}
       `),

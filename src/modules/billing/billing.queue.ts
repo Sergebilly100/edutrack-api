@@ -420,6 +420,7 @@ export const processBillingPdfJob = async (
           absenceRate: row.absenceRate,
           parentPhone: row.parentPhone,
           parentPhone2: row.parentPhone2,
+          studentMatricule: row.studentMatricule,
           smsSummary: row.smsSummary,
         })),
       });

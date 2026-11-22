@@ -29,10 +29,11 @@ export const teachersListQuerySchema = z.object({
     }),
   subject: z.string().trim().min(1).max(100).optional(),
   search: z.string().trim().min(1).max(100).optional(),
+  sort: z.enum(['name']).optional(),
 });
 
 export const teachersExportQuerySchema = teachersListQuerySchema
-  .omit({ page: true, limit: true })
+  .omit({ page: true, limit: true, sort: true })
   .extend({ school_year_id: z.uuid().optional() });
 
 const teacherTypeSchema = z.enum(['vacataire', 'permanent']);

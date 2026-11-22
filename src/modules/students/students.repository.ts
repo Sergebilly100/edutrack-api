@@ -515,7 +515,9 @@ export class StudentsRepository {
         FROM students_with_class s
         LEFT JOIN classes c ON c.id = s.class_id
         ${where}
-        ORDER BY s.created_at DESC
+        ORDER BY ${query.sort === 'name'
+          ? sql`lower(s.last_name), lower(s.first_name), s.id`
+          : sql`s.created_at DESC`}
         LIMIT ${query.limit}
         OFFSET ${offset}
       `),
@@ -571,7 +573,9 @@ export class StudentsRepository {
           s.parent_phone_2, s.notes, s.is_active, s.is_assigned,
           s.lifecycle_status, s.created_at
         ${source}
-        ORDER BY s.created_at DESC, s.id DESC
+        ORDER BY ${query.sort === 'name'
+          ? sql`lower(s.last_name), lower(s.first_name), s.id`
+          : sql`s.created_at DESC, s.id DESC`}
         LIMIT ${query.limit} OFFSET ${offset}
       `),
       this.db.execute(sql`SELECT COUNT(*) AS total ${source}`),

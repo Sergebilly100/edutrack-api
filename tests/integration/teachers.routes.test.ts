@@ -82,6 +82,24 @@ describe('teachers integration (real db)', () => {
       });
     });
 
+    it('ordonne les professeurs par nom quand le tri est demandé', async () => {
+      const headers = await getAuthHeaders('director');
+      await seedTeacher({ last_name: 'Zulu-SORT' });
+      await seedTeacher({ last_name: 'Alpha-SORT' });
+      await seedTeacher({ last_name: 'Bravo-SORT' });
+
+      const response = await request()
+        .get('/api/v1/teachers?search=SORT&sort=name&page=1&limit=100')
+        .set(headers);
+
+      expect(response.status).toBe(200);
+      expect(response.body.data.map((teacher: { name: string }) => teacher.name)).toEqual([
+        expect.stringMatching(/^Alpha-SORT /),
+        expect.stringMatching(/^Bravo-SORT /),
+        expect.stringMatching(/^Zulu-SORT /),
+      ]);
+    });
+
     it('filtre par type vacataire', async () => {
       const headers = await getAuthHeaders('director');
 

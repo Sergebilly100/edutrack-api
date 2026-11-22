@@ -39,10 +39,11 @@ export const studentsListQuerySchema = z.object({
       return value === 'true';
     }),
   search: z.string().trim().min(1).max(100).optional(),
+  sort: z.enum(['name']).optional(),
 });
 
 export const studentsExportQuerySchema = studentsListQuerySchema
-  .omit({ page: true, limit: true, include_blocked_reenrollments: true, include_pending_enrollments: true })
+  .omit({ page: true, limit: true, include_blocked_reenrollments: true, include_pending_enrollments: true, sort: true })
   .extend({ enrollment_status: z.enum(['pending_cashier', 'pending_dossier', 'confirmed', 'blocked_unpaid']).optional() });
 
 export const createStudentBodySchema = z.object({

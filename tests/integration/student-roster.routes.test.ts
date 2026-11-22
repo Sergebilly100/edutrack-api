@@ -67,6 +67,33 @@ describe('school roster and reusable profiles', () => {
     expect(secondPage.body.pagination.total).toBe(1);
   });
 
+  it('orders the student directories by last name when requested', async () => {
+    const sortedStudents = await Promise.all([
+      ['Zulu', 'Aminata', 'SORT-ZULU'],
+      ['Alpha', 'Binta', 'SORT-ALPHA'],
+      ['Bravo', 'Cédric', 'SORT-BRAVO'],
+    ].map(async ([lastName, firstName, matricule]) => {
+      const studentId = (await queryTenant<{ id: string }>(`INSERT INTO students (class_id,first_name,last_name,matricule)
+        VALUES ($1,$2,$3,$4) RETURNING id`, [classId, firstName, lastName, matricule]))[0]!.id;
+      await queryTenant(`INSERT INTO enrollments (student_id,class_id,school_year_id,type,status)
+        VALUES ($1,$2,$3,'new_registration','confirmed')`, [studentId, classId, yearId]);
+      return studentId;
+    }));
+
+    const activeDirectory = await request().get(`/api/v1/students?class_id=${classId}&search=SORT-&sort=name&limit=20`).set(headers);
+    expect(activeDirectory.status).toBe(200);
+    expect(activeDirectory.body.data.map((student: { lastName: string }) => student.lastName)).toEqual(['Alpha', 'Bravo', 'Zulu']);
+
+    const historyDirectory = await request().get(`/api/v1/students/history-directory?school_year_id=${yearId}&search=SORT-&sort=name&limit=20`).set(headers);
+    expect(historyDirectory.status).toBe(200);
+    expect(historyDirectory.body.data.map((student: { id: string }) => student.id)).toEqual([
+      sortedStudents[1], sortedStudents[2], sortedStudents[0],
+    ]);
+
+    await queryTenant('DELETE FROM enrollments WHERE student_id = ANY($1::uuid[])', [sortedStudents]);
+    await queryTenant('DELETE FROM students WHERE id = ANY($1::uuid[])', [sortedStudents]);
+  });
+
   it('reserves the school profile for a confirmed enrollment in the active year', async () => {
     const confirmed = await request().get(`/api/v1/students/${students.get('confirmed')}/school-profile`).set(headers);
     expect(confirmed.status).toBe(200);
