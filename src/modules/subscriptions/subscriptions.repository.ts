@@ -175,8 +175,6 @@ export type ParentAlertContactRow = {
   priority?: number;
 };
 
-/** Taux de commission IvoirEdu par défaut quand l'école n'a aucun réglage enregistré (même valeur que l'affichage). */
-const DEFAULT_COMMISSION_PCT = 15;
 
 const firstDayOfMonth = (month: string): string => `${month}-01`;
 const lastDayOfMonth = (month: string): string => {
@@ -1479,7 +1477,7 @@ export class SubscriptionsRepository {
       WHERE tenant_id = ${params.tenantId}::uuid
       LIMIT 1
     `);
-    const fallbackPct = rateResult.rows[0] ? Number(rateResult.rows[0].pct) : DEFAULT_COMMISSION_PCT;
+    const fallbackPct = rateResult.rows[0] ? Number(rateResult.rows[0].pct) : 0;
     const result = await this.tenantDb.execute<{ total: string | number }>(sql`
       SELECT COALESCE(SUM(
         COALESCE(

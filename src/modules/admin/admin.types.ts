@@ -91,7 +91,8 @@ export const updateSchoolDirectorBodySchema = z
   );
 
 export const smsFeatureActivateBodySchema = z.object({
-  commission_pct: z.coerce.number().min(0).max(100),
+  /** Absent : taux déjà défini pour l'école, sinon `DEFAULT_COMMISSION_PCT_AT_ACTIVATION`. */
+  commission_pct: z.coerce.number().min(0).max(100).optional(),
 });
 
 export const smsFeatureConfigBodySchema = z

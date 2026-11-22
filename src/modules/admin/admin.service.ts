@@ -35,6 +35,7 @@ import {
   type UpdateSchoolConfigBody,
   AdminModuleError,
 } from './admin.types.js';
+import { DEFAULT_COMMISSION_PCT_AT_ACTIVATION } from '../../shared/constants/commission.js';
 import { withTenantSchema, type TenantDb } from '../../shared/database/db.js';
 import { CHURN_WINDOW_MS, getCachedTenantChurnIds } from './admin.tenant-churn.js';
 import { logger, logSwallowed } from '../../shared/observability/logger.js';
@@ -268,7 +269,6 @@ type SchoolDirectorUpdateRow = {
 
 type DirectorInsertRow = { id: string };
 
-const EDUTRACK_COMMISSION_PCT = 15;
 const SCHEMA_NAME_REGEX = /^[a-z][a-z0-9_]{2,63}$/;
 const TENANT_METRICS_CONCURRENCY = 10;
 export { ensureAdminPublicInfrastructure };
@@ -2872,7 +2872,7 @@ const ensureSchoolSmsFeatureMonetizationColumn = async (publicDb: TenantDb): Pro
 export const activateSchoolSmsFeature = async (
   publicDb: TenantDb,
   tenantId: string,
-  payload: { commission_pct: number },
+  payload: { commission_pct?: number },
   adminId?: string
 ): Promise<{ is_enabled: boolean; commission_pct: number; activated_at: string }> => {
   await ensureAdminPublicInfrastructure(publicDb);
@@ -2886,11 +2886,16 @@ export const activateSchoolSmsFeature = async (
     INSERT INTO public.school_sms_features (
       tenant_id, is_enabled, commission_pct, activated_at, activated_by, updated_at
     )
-    VALUES (${tenantId}::uuid, true, ${payload.commission_pct}, NOW(), ${adminId ?? null}::uuid, NOW())
+    VALUES (${tenantId}::uuid, true, ${payload.commission_pct ?? DEFAULT_COMMISSION_PCT_AT_ACTIVATION}, NOW(), ${adminId ?? null}::uuid, NOW())
     ON CONFLICT (tenant_id)
     DO UPDATE SET
       is_enabled = true,
-      commission_pct = EXCLUDED.commission_pct,
+      -- Taux fourni > taux déjà défini (> 0) > taux par défaut à l'activation. 0 = jamais défini (valeur de départ).
+      commission_pct = CASE
+        WHEN ${payload.commission_pct !== undefined} THEN ${payload.commission_pct ?? 0}
+        WHEN public.school_sms_features.commission_pct > 0 THEN public.school_sms_features.commission_pct
+        ELSE ${DEFAULT_COMMISSION_PCT_AT_ACTIVATION}
+      END,
       activated_at = NOW(),
       activated_by = EXCLUDED.activated_by,
       updated_at = NOW()
@@ -3571,7 +3576,7 @@ export const getSmsFeatureGlobalStats = async (
 > => {
   const rows = await publicDb.execute<{ tenant_id: string; school_name: string; schema_name: string; commission_pct: string | number }>(sql`
     SELECT t.id::text AS tenant_id, t.name AS school_name, t.schema_name,
-           COALESCE(f.commission_pct, ${EDUTRACK_COMMISSION_PCT}) AS commission_pct
+           f.commission_pct AS commission_pct
     FROM public.tenants t
     INNER JOIN public.school_sms_features f ON f.tenant_id = t.id
     WHERE f.is_enabled = true

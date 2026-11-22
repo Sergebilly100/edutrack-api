@@ -50,7 +50,7 @@ export function buildSubscriptionsRevenueRepository(db: TenantDb) {
     const collectionRate = expectedAmount > 0 ? (collectedAmount / expectedAmount) * 100 : 0;
 
     // Récupérer ou créer le reversement du mois
-    let reversal = await db
+    const reversal = await db
       .select()
       .from(subscriptionReversals)
       .where(
@@ -61,33 +61,8 @@ export function buildSubscriptionsRevenueRepository(db: TenantDb) {
       )
       .limit(1);
 
-    // Créer le reversement s'il n'existe pas
-    if (reversal.length === 0 && collectedAmount > 0) {
-      const commissionRate = 10; // Défaut, à récupérer depuis tenant_settings si besoin
-      const schoolGain = collectedAmount * (1 - commissionRate / 100);
-
-      await db.insert(subscriptionReversals).values({
-        tenantId,
-        month,
-        amountCollected: collectedAmount.toString(),
-        commissionRate: commissionRate.toString(),
-        schoolGain: schoolGain.toString(),
-      });
-
-      reversal = await db
-        .select()
-        .from(subscriptionReversals)
-        .where(
-          and(
-            eq(subscriptionReversals.tenantId, tenantId),
-            eq(subscriptionReversals.month, month)
-          )
-        )
-        .limit(1);
-    }
-
     const reversalRecord = reversal[0];
-    const commissionRate = reversalRecord ? parseFloat(reversalRecord.commissionRate ?? '10') : 10;
+    const commissionRate = reversalRecord ? parseFloat(reversalRecord.commissionRate ?? '0') : 0;
     const edutrackCommission = collectedAmount * (commissionRate / 100);
     const schoolGain = collectedAmount - edutrackCommission;
 

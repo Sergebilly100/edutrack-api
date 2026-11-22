@@ -58,7 +58,6 @@ const executorRows = <T>(result: unknown): T[] =>
   typeof result === 'object' && result !== null && 'rows' in result
     ? (((result as { rows?: T[] }).rows ?? []))
     : [];
-const EDUTRACK_COMMISSION_PCT = 15;
 
 /**
  * Rappel envoyé 7 jours avant l'échéance. Décision C45 : le renouvellement est
@@ -657,7 +656,7 @@ export class SubscriptionsService {
     return {
       is_enabled: feature?.is_enabled ?? false,
       monetize_parent_alerts: feature?.monetize_parent_alerts ?? false,
-      commission_pct: Number(feature?.commission_pct ?? EDUTRACK_COMMISSION_PCT),
+      commission_pct: Number(feature?.commission_pct ?? 0),
       sms_unit_price_fcfa: feature?.sms_unit_price_fcfa ?? null,
       mandatory_at_enrollment: feature?.mandatory_at_enrollment ?? false,
       imposed_duration_months: feature?.imposed_duration_months ?? null,
@@ -700,7 +699,7 @@ export class SubscriptionsService {
     return {
       is_enabled: feature.is_enabled,
       monetize_parent_alerts: feature.monetize_parent_alerts,
-      commission_pct: Number(feature.commission_pct ?? EDUTRACK_COMMISSION_PCT),
+      commission_pct: Number(feature.commission_pct),
       sms_unit_price_fcfa: feature.sms_unit_price_fcfa,
       mandatory_at_enrollment: feature.mandatory_at_enrollment,
       imposed_duration_months: feature.imposed_duration_months,
@@ -790,7 +789,7 @@ export class SubscriptionsService {
       amountFcfa: required && durationMonths
         ? calculateImposedParentAlertsAmount(monthlyPriceFcfa, durationMonths)
         : 0,
-      platformSharePct: Number(feature?.commission_pct ?? EDUTRACK_COMMISSION_PCT),
+      platformSharePct: Number(feature?.commission_pct ?? 0),
       showOnSchoolReceipt: feature?.show_on_school_receipt ?? false,
       studentName: student?.student_name ?? null,
       parentId: student?.parent_id ?? null,
@@ -929,7 +928,7 @@ export class SubscriptionsService {
     }
     const feature = await this.repository.getSmsFeatureByTenantId(tenantId);
     const summary = await this.repository.getRevenueSummary({ tenantId, month: targetMonth });
-    const commissionPct = Number(feature?.commission_pct ?? EDUTRACK_COMMISSION_PCT);
+    const commissionPct = Number(feature?.commission_pct ?? 0);
     const due = summary.commission_due_fcfa;
     return {
       month: targetMonth,
