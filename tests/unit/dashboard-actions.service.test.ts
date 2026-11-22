@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { DashboardActionsRepository } from '../../src/modules/dashboard-actions/dashboard-actions.repository.js';
-import { DashboardActionsService, describeClaimAwaitingDirection, reportCardsBlockedHref } from '../../src/modules/dashboard-actions/dashboard-actions.service.js';
+import { DashboardActionsService, describeClaimAwaitingDirection, describeRoomQrScanAlert, DIRECTOR_ONLY_ACTION_TYPES, reportCardsBlockedHref } from '../../src/modules/dashboard-actions/dashboard-actions.service.js';
 
 const build = (riskCounts: Record<string, number>) => {
   const replaceType = vi.fn().mockResolvedValue(undefined);
@@ -12,9 +12,10 @@ const build = (riskCounts: Record<string, number>) => {
     listBlockedClasses: vi.fn().mockResolvedValue([{ classId: 'c1', className: '6ème A', periodLabel: 'Trimestre 2', gradingPeriodId: 'p1', schoolYearId: 'y1', incomplete: 1 }]),
     listHighSpontaneousGrades: vi.fn().mockResolvedValue([]),
     listClaimsAwaitingDirection: vi.fn().mockResolvedValue([]),
+    listRoomsWithQrScanAlert: vi.fn().mockResolvedValue([]),
     listOpen: vi.fn().mockResolvedValue([{ id: 'i1', type: 'report_cards_blocked', referenceId: 'c1', priority: 'medium', message: 'm', generatedAt: '2026-11-19 10:00:00+00' }]),
   };
-  return { service: new DashboardActionsService(repository as unknown as DashboardActionsRepository), replaceType };
+  return { service: new DashboardActionsService(repository as unknown as DashboardActionsRepository), replaceType, repository };
 };
 const messagesOf = (replaceType: ReturnType<typeof vi.fn>) =>
   replaceType.mock.calls.flatMap(([, items]) => (items as Array<{ message?: string }>).map((item) => item.message ?? ''));
@@ -190,3 +191,44 @@ describe('liens des alertes (notifications et actions prioritaires)', () => {
       .toBe('/academic/report-cards?schoolYearId=y&classId=c&gradingPeriodId=p');
   });
 });
+
+describe('QR de salle à régénérer', () => {
+  it('une action par salle au seuil de scans, réservée à la direction', async () => {
+    const { service, replaceType, repository } = build({});
+    repository.listRoomsWithQrScanAlert.mockResolvedValue([
+      { roomId: 'r1', roomName: 'Salle 101', scansCount: 2600 },
+      { roomId: 'r2', roomName: 'Salle 202', scansCount: 2500 },
+    ]);
+
+    await service.generateAll({});
+
+    expect(repository.listRoomsWithQrScanAlert).toHaveBeenCalledWith(2500);
+    expect(itemsByTypeAndRef(replaceType).get('room_qr_regenerate')).toEqual([
+      { referenceId: 'r1', priority: 'medium', message: describeRoomQrScanAlert({ roomId: 'r1', roomName: 'Salle 101', scansCount: 2600 }) },
+      { referenceId: 'r2', priority: 'medium', message: describeRoomQrScanAlert({ roomId: 'r2', roomName: 'Salle 202', scansCount: 2500 }) },
+    ]);
+    expect(DIRECTOR_ONLY_ACTION_TYPES).toContain('room_qr_regenerate');
+  });
+
+  it('aucune salle au seuil : liste vide (l\'action existante est donc clôturée)', async () => {
+    const { service, replaceType } = build({});
+    await service.generateAll({});
+    expect(itemsByTypeAndRef(replaceType).get('room_qr_regenerate')).toEqual([]);
+  });
+
+  it('message en français clair avec le nombre de scans', () => {
+    const message = describeRoomQrScanAlert({ roomId: 'r1', roomName: 'Salle 101', scansCount: 2600 });
+    expect(message).toMatch(/^Le QR de la salle Salle 101 a été scanné 2.600 fois : régénérez-le puis imprimez le nouveau code\.$/);
+  });
+
+  it('une source en erreur est isolée : les autres types sont recalculés', async () => {
+    const { service, repository } = build({});
+    repository.listRoomsWithQrScanAlert.mockRejectedValue(new Error('boom'));
+    const result = await service.generateAll({});
+    expect(result.failed).toContain('room_qr_regenerate');
+    expect(result.failed).not.toContain('student_at_risk');
+  });
+});
+
+const itemsByTypeAndRef = (replaceType: ReturnType<typeof vi.fn>) =>
+  new Map(replaceType.mock.calls.map(([type, items]) => [type as string, items as Array<{ referenceId: string | null; priority: string; message: string }>]));

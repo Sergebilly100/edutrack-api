@@ -1,6 +1,7 @@
+import { ROOM_QR_SCAN_ALERT_THRESHOLD } from '../../shared/constants/index.js';
 import { logger } from '../../shared/observability/logger.js';
 import { DashboardActionsRepository } from './dashboard-actions.repository.js';
-import type { ActionItemPriority, ClaimAwaitingDirection, SpontaneousGradeAlert } from './dashboard-actions.repository.js';
+import type { ActionItemPriority, ClaimAwaitingDirection, RoomQrScanAlert, SpontaneousGradeAlert } from './dashboard-actions.repository.js';
 
 /** Résultats des sources, injectés depuis le point de composition. */
 export type MigratedSources = {
@@ -33,7 +34,7 @@ export type ConfigSources = {
 
 /** Types réservés au directeur (configuration et décisions de conduite). */
 export const DIRECTOR_ONLY_ACTION_TYPES: readonly string[] = [
-  'conduct_decision_pending', 'spontaneous_grade_high', 'config_active_year', 'config_school_info', 'config_levels', 'config_subjects',
+  'conduct_decision_pending', 'spontaneous_grade_high', 'room_qr_regenerate', 'config_active_year', 'config_school_info', 'config_levels', 'config_subjects',
   'config_rooms', 'config_fees', 'config_required_documents', 'config_schedule', 'config_grading_periods',
   'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
 ];
@@ -99,6 +100,11 @@ export const reportCardsBlockedHref = (row: { classId: string; gradingPeriodId: 
   const params = new URLSearchParams({ schoolYearId: row.schoolYearId, classId: row.classId, gradingPeriodId: row.gradingPeriodId });
   return `/academic/report-cards?${params.toString()}`;
 };
+
+/** Ce que la direction doit faire pour un QR de salle très scanné, en une phrase. */
+export const describeRoomQrScanAlert = (alert: RoomQrScanAlert): string =>
+  `Le QR de la salle ${alert.roomName} a été scanné ${alert.scansCount.toLocaleString('fr-FR')} fois : `
+  + 'régénérez-le puis imprimez le nouveau code.';
 
 /** Ce que la direction doit faire pour une réclamation de bulletin, en une phrase. */
 export const describeClaimAwaitingDirection = (claim: ClaimAwaitingDirection): string => {
@@ -215,6 +221,15 @@ export class DashboardActionsService {
         referenceId: grade.evaluationId,
         priority: 'medium' as ActionItemPriority,
         message: describeSpontaneousGrade(grade),
+      })));
+
+    // QR de salle scanné un très grand nombre de fois : régénération conseillée (un élément par salle,
+    // il disparaît tout seul quand le QR est régénéré car le compteur repart à 0).
+    await sync('room_qr_regenerate', async () =>
+      (await this.repository.listRoomsWithQrScanAlert(ROOM_QR_SCAN_ALERT_THRESHOLD)).map((alert) => ({
+        referenceId: alert.roomId,
+        priority: 'medium' as ActionItemPriority,
+        message: describeRoomQrScanAlert(alert),
       })));
 
     await sync('payment_reminder_needed', async () => []);

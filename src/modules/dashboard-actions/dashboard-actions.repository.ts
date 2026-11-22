@@ -31,6 +31,7 @@ export type ActionItemType =
   | 'commission_overdue'
   | 'conduct_decision_pending'
   | 'spontaneous_grade_high'
+  | 'room_qr_regenerate'
   | 'config_active_year'
   | 'config_school_info'
   | 'config_levels'
@@ -62,8 +63,25 @@ export type SpontaneousGradeAlert = {
   teacherName: string;
 };
 
+export type RoomQrScanAlert = { roomId: string; roomName: string; scansCount: number };
+
 export class DashboardActionsRepository {
   constructor(readonly db: TenantDb) {}
+
+  /** Salles actives dont le QR a atteint `threshold` scans : régénération conseillée (rooms.qr_scan_count). */
+  async listRoomsWithQrScanAlert(threshold: number): Promise<RoomQrScanAlert[]> {
+    const result = await this.db.execute(sql`
+      SELECT id::text AS room_id, name AS room_name, qr_scan_count AS scans_count
+      FROM rooms
+      WHERE is_active = true AND qr_scan_count >= ${threshold}
+      ORDER BY qr_scan_count DESC, name ASC
+    `);
+    return getRows<{ room_id: string; room_name: string; scans_count: number | string }>(result).map((row) => ({
+      roomId: row.room_id,
+      roomName: row.room_name,
+      scansCount: Number(row.scans_count),
+    }));
+  }
 
   /**
    * Audit F-T7-30 (décision Serge) : aucune limite sur les points spontanés,
