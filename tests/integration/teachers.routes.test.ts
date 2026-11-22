@@ -152,6 +152,37 @@ describe('teachers integration (real db)', () => {
       ]);
     });
 
+    it('expose la photo de profil enregistrée par le prof dans la liste et le détail', async () => {
+      const directorHeaders = await getAuthHeaders('director');
+      const teacherHeaders = await getAuthHeaders('teacher');
+      const { teacherId } = getSeedContext();
+      const photo = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+
+      const update = await request().patch('/api/v1/auth/me').set(teacherHeaders).send({ profilePhotoUrl: photo });
+      expect(update.status).toBe(200);
+
+      const detail = await request().get(`/api/v1/teachers/${teacherId}`).set(directorHeaders);
+      expect(detail.status).toBe(200);
+      expect(detail.body.profile_photo_url).toBe(photo);
+
+      const list = await request().get('/api/v1/teachers?page=1&limit=200').set(directorHeaders);
+      expect(list.status).toBe(200);
+      const listed = (list.body.data as Array<{ id: string; profile_photo_url: string | null }>).find(
+        (teacher) => teacher.id === teacherId
+      );
+      expect(listed?.profile_photo_url).toBe(photo);
+    });
+
+    it('renvoie profile_photo_url null pour un prof sans photo', async () => {
+      const headers = await getAuthHeaders('director');
+      const { teacherId } = await seedTeacher({ last_name: 'SansPhoto' });
+
+      const response = await request().get(`/api/v1/teachers/${teacherId}`).set(headers);
+
+      expect(response.status).toBe(200);
+      expect(response.body.profile_photo_url).toBeNull();
+    });
+
     it('retourne 404 si prof introuvable', async () => {
       const headers = await getAuthHeaders('director');
 

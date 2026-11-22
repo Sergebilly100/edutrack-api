@@ -77,6 +77,7 @@ type TeacherDTO = {
   birth_place: string | null;
   phone: string | null;
   email: string | null;
+  profile_photo_url: string | null;
   type: 'vacataire' | 'permanent';
   subjects: string[];
   hourly_rate: number | null;
@@ -110,6 +111,7 @@ const toDTO = (row: {
   birth_place: string | null;
   phone: string | null;
   email: string | null;
+  profile_photo_url?: string | null;
   type: 'vacataire' | 'permanent';
   subjects: string[];
   hourly_rate: number | null;
@@ -141,6 +143,7 @@ const toDTO = (row: {
   birth_place: row.birth_place,
   phone: row.phone,
   email: row.email,
+  profile_photo_url: row.profile_photo_url ?? null,
   type: row.type,
   subjects: row.subjects,
   hourly_rate: row.hourly_rate,

@@ -113,6 +113,21 @@ describe('teachers.service', () => {
       expect(result.type).toBe('vacataire');
     });
 
+    it('expose la photo de profil du compte utilisateur, ou null si absente', async () => {
+      repository.getTeacherById.mockResolvedValueOnce({
+        ...baseTeacher,
+        profile_photo_url: 'data:image/jpeg;base64,AAAA',
+      });
+      await expect(service.getTeacherById('teacher-1')).resolves.toMatchObject({
+        profile_photo_url: 'data:image/jpeg;base64,AAAA',
+      });
+
+      repository.getTeacherById.mockResolvedValueOnce(baseTeacher);
+      await expect(service.getTeacherById('teacher-1')).resolves.toMatchObject({
+        profile_photo_url: null,
+      });
+    });
+
     it('leve TEACHER_NOT_FOUND si absent', async () => {
       repository.getTeacherById.mockResolvedValue(null);
 

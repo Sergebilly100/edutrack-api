@@ -43,6 +43,7 @@ type TeacherRow = {
   birth_place: string | null;
   phone: string | null;
   email: string | null;
+  profile_photo_url: string | null;
   type: 'vacataire' | 'permanent';
   subjects: string[];
   hourly_rate: number | null;
@@ -179,6 +180,7 @@ const TEACHER_SELECT = sql`
     t.birth_place,
     u.phone,
     u.email,
+    u.profile_photo_url,
     t.type::text                                                              AS type,
     t.subjects,
     t.hourly_rate,
