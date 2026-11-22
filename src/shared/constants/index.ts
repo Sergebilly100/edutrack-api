@@ -74,3 +74,6 @@ export const QR_SCAN_TYPE = {
   END: 'end',
 } as const;
 export type QRScanTypeValue = (typeof QR_SCAN_TYPE)[keyof typeof QR_SCAN_TYPE];
+
+/** Nombre de scans d'un QR de salle à partir duquel sa régénération est conseillée. */
+export const ROOM_QR_SCAN_ALERT_THRESHOLD = 2500;

@@ -579,6 +579,15 @@ export class AttendanceRepository {
     `);
   }
 
+  /** Compte un scan du QR de la salle (suivi d'usure du QR, cf. rooms.qr_scan_count). */
+  async incrementRoomQrScanCount(roomId: string): Promise<void> {
+    await this.db.execute(sql`
+      UPDATE rooms
+      SET qr_scan_count = qr_scan_count + 1
+      WHERE id = ${roomId}
+    `);
+  }
+
   async getStartScanRoomToken(params: {
     teacherId: string;
     scheduleId: string;

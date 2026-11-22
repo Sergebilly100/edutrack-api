@@ -645,6 +645,9 @@ export class AttendanceService {
       scannedAtIso: toIso(scannedAt),
     });
 
+    // Chaque scan d'un QR reconnu compte pour son suivi d'usure (alerte de régénération).
+    await this.repository.incrementRoomQrScanCount(scannedRoom.id);
+
     if (roomMismatch && plannedValidation.alertType) {
       emitTeacherQrAlert({
         tenantId: context.schemaName,

@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 
+import { ROOM_QR_SCAN_ALERT_THRESHOLD } from '../../shared/constants/index.js';
 import { emit } from '../../shared/events/event-bus.js';
-import type { RoomEntity, RoomItem } from './rooms.types.js';
+import type { RoomEntity, RoomItem, RoomStatsRow } from './rooms.types.js';
 import { RoomsRepository, mapRoomStats } from './rooms.repository.js';
 
 export class RoomsModuleError extends Error {
@@ -18,6 +19,22 @@ export class RoomsModuleError extends Error {
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
 
 const generateQrToken = (): string => randomBytes(32).toString('hex');
+
+/** Régénération du QR conseillée dès que le seuil de scans est atteint. */
+export const isQrScanAlert = (scansCount: number): boolean =>
+  scansCount >= ROOM_QR_SCAN_ALERT_THRESHOLD;
+
+const toRoomItem = (row: RoomStatsRow): RoomItem => {
+  const room = mapRoomStats(row);
+  return {
+    ...room,
+    stats: {
+      ...room.stats,
+      scansAlertThreshold: ROOM_QR_SCAN_ALERT_THRESHOLD,
+      scansAlert: isQrScanAlert(room.stats.scansCount),
+    },
+  };
+};
 
 type PublicRoom = Omit<RoomEntity, 'qrToken'>;
 
@@ -64,7 +81,7 @@ export class RoomsService {
 
   async listActiveRooms(): Promise<{ rooms: RoomItem[] }> {
     const rows = await this.repository.listActiveRoomsWithStats(todayIso());
-    return { rooms: rows.map(mapRoomStats) };
+    return { rooms: rows.map(toRoomItem) };
   }
 
   async createRoom(input: {

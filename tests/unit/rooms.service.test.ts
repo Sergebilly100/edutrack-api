@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { RoomsModuleError, RoomsService } from '../../src/modules/rooms/rooms.service.js';
+import { isQrScanAlert, RoomsModuleError, RoomsService } from '../../src/modules/rooms/rooms.service.js';
 import type { RoomsRepository } from '../../src/modules/rooms/rooms.repository.js';
 
 const baseRoom = {
@@ -197,6 +197,46 @@ describe('rooms.service', () => {
       message: 'Room is used in schedule slots and cannot be deleted',
       statusCode: 409,
       code: 'ROOM_HAS_SCHEDULES',
+    });
+  });
+
+  describe('suivi des scans du QR', () => {
+    const statsRow = (scansCount: number) => ({
+      id: 'room-1',
+      name: 'Salle A1',
+      building: null,
+      capacity: 40,
+      latitude: null,
+      longitude: null,
+      geo_radius: 100,
+      is_active: true,
+      created_at: new Date('2026-04-14T00:00:00.000Z'),
+      weekly_schedules_count: '3',
+      scans_count: String(scansCount),
+    });
+
+    it('isQrScanAlert -> faux sous le seuil, vrai dès 2500 scans', () => {
+      expect(isQrScanAlert(0)).toBe(false);
+      expect(isQrScanAlert(2499)).toBe(false);
+      expect(isQrScanAlert(2500)).toBe(true);
+      expect(isQrScanAlert(4000)).toBe(true);
+    });
+
+    it('listActiveRooms -> expose scansCount, seuil et alerte par salle', async () => {
+      mockRepo.listActiveRoomsWithStats.mockResolvedValue([
+        statsRow(120),
+        { ...statsRow(2600), id: 'room-2', name: 'Salle B2' },
+      ]);
+
+      const { rooms } = await service.listActiveRooms();
+
+      expect(rooms[0]?.stats).toEqual({
+        weeklySchedulesCount: 3,
+        scansCount: 120,
+        scansAlertThreshold: 2500,
+        scansAlert: false,
+      });
+      expect(rooms[1]?.stats).toMatchObject({ scansCount: 2600, scansAlert: true });
     });
   });
 });

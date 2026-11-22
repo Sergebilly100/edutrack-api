@@ -77,15 +77,7 @@ export class RoomsRepository {
         r.is_active,
         r.created_at,
         COUNT(DISTINCT s.id) AS weekly_schedules_count,
-        COUNT(DISTINCT at.id) FILTER (
-          WHERE at.room_scan_start_at IS NOT NULL
-            AND (
-              ap.id IS NULL OR (
-                at.date >= ap.valid_from
-                AND at.date <= ap.valid_to
-              )
-            )
-        ) AS scans_count
+        r.qr_scan_count AS scans_count
       FROM rooms r
       LEFT JOIN active_period ap ON true
       LEFT JOIN schedules s
@@ -94,10 +86,8 @@ export class RoomsRepository {
        AND (s.start_date IS NULL OR s.start_date <= ${date}::date)
        AND (s.end_date IS NULL OR s.end_date > ${date}::date)
        AND s.schedule_period_id = ap.id
-      LEFT JOIN attendances_teacher at
-        ON at.room_scanned_id = r.id
       WHERE r.is_active = true
-      GROUP BY r.id, r.name, r.building, r.capacity, r.latitude, r.longitude, r.geo_radius, r.is_active, r.created_at, ap.id, ap.valid_from, ap.valid_to
+      GROUP BY r.id, r.name, r.building, r.capacity, r.latitude, r.longitude, r.geo_radius, r.is_active, r.created_at, r.qr_scan_count
       ORDER BY r.name ASC
     `);
 
@@ -240,7 +230,7 @@ export class RoomsRepository {
 
     const result = await this.db.execute<RoomEntityRow>(sql`
       UPDATE rooms
-      SET qr_token = ${qrToken}
+      SET qr_token = ${qrToken}, qr_scan_count = 0
       WHERE id = ${roomId}
       RETURNING id, name, qr_token, building, capacity, latitude, longitude, geo_radius, is_active, created_at
     `);

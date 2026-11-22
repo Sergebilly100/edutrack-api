@@ -75,6 +75,7 @@ export type RoomStatsRow = {
   is_active: boolean;
   created_at: Date;
   weekly_schedules_count: string | number;
+  /** Scans du QR courant de la salle (colonne rooms.qr_scan_count). */
   scans_count: string | number;
 };
 
@@ -90,7 +91,12 @@ export type RoomItem = {
   createdAt: string;
   stats: {
     weeklySchedulesCount: number;
+    /** Scans du QR courant (remis à 0 à la régénération du QR). */
     scansCount: number;
+    /** Seuil de scans à partir duquel la régénération du QR est conseillée. */
+    scansAlertThreshold: number;
+    /** true quand scansCount a atteint le seuil : régénération conseillée. */
+    scansAlert: boolean;
   };
 };
 

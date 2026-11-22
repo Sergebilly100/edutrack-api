@@ -795,6 +795,8 @@ export const rooms = tenant.table(
     id: uuid('id').defaultRandom().primaryKey(),
     name: varchar('name', { length: 100 }).notNull(),
     qrToken: varchar('qr_token', { length: 64 }).notNull().unique(),
+    // Scans du QR courant (début/fin de cours) ; remis à 0 à la régénération du QR.
+    qrScanCount: integer('qr_scan_count').notNull().default(0),
     building: varchar('building', { length: 100 }),
     capacity: integer('capacity'),
     latitude: numeric('latitude', { precision: 10, scale: 7 }),

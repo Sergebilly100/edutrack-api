@@ -95,6 +95,7 @@ const repository = {
   findRoomByToken: vi.fn(),
   ensureAttendanceRecord: vi.fn(),
   recordQrScan: vi.fn(),
+  incrementRoomQrScanCount: vi.fn(),
   getStartScanRoomToken: vi.fn(),
   listActiveAttendanceForTeacher: vi.fn(),
   listMissingQrScans: vi.fn(),
@@ -304,6 +305,9 @@ describe('attendance.service', () => {
         qrAlertSent: true,
       })
     );
+    // Le scan compte pour le QR de la salle réellement scannée (pas celle de l'EDT).
+    expect(repository.incrementRoomQrScanCount).toHaveBeenCalledTimes(1);
+    expect(repository.incrementRoomQrScanCount).toHaveBeenCalledWith('room-2');
     expect(eventMocks.emitTeacherQrAlert).toHaveBeenCalledWith(
       expect.objectContaining({
         schemaName: 'school_sainte_marie',
