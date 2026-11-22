@@ -1,66 +1,68 @@
-# Dependencies
-node_modules
+# ── Dépendances ─────────────────────────────────────────────────────────
+node_modules/
 
-# Build output
-dist
+# ── Build ───────────────────────────────────────────────────────────────
+dist/
+*.tsbuildinfo
 
-# Environment variables
+# ── Environnement et secrets : jamais commités, seuls les exemples le sont ─
 .env
-.env.local
-.env.*.local
+.env.*
 !.env.example
 !.env.test.example
-
-# Config files
-config.*
+config.env
 config.env.*
 
-# Private keys
+# ── Clés et certificats ─────────────────────────────────────────────────
 *.pem
 *.key
 *.p12
 *.pfx
 
-# Logs
+# ── Dumps et bases locales ──────────────────────────────────────────────
+*.dump
+*.sql.gz
+*.bak
+pgdata/
+
+# ── Journaux ────────────────────────────────────────────────────────────
 *.log
+logs/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
 
-# OS files
-.DS_Store
-Thumbs.db
-
-# IDE
-.vscode/*
-!.vscode/settings.json
-.idea/
-
-# Test coverage
+# ── Tests et qualité ────────────────────────────────────────────────────
 coverage/
-
-# Temporary files
-*.tmp
-.tmp/
-
-# Database migrations backup
-src/shared/database/migrations_backup/
-
-# Exports temporaires
-exports/*.pdf
-exports/*.xlsx
-tmp/*.pdf
-tmp/*.xlsx
-
-# Scripts
-scripts/
-
-# Tests are versioned; keep local manual experiments and output private.
+.nyc_output/
+.vitest-cache/
+test-results/
+# Essais manuels locaux (les tests, eux, sont versionnés)
 tests/manual/
 tests/.env*
 
-# Template xls (dossier racine uniquement : src/shared/pdf/templates/ est du code versionné, audit F-T7-11)
-/templates/
-# Configuration Alloy de déploiement (utilisée par ansible/update-alloy.yml) : reste hors dépôt
-# tant que son versionnement n'est pas décidé (dépôt public).
-ansible/templates/
+# ── Temporaire et sorties locales ───────────────────────────────────────
+# .tmp/ contient aussi les identifiants des démos (.tmp/demos) : ne jamais le versionner
+.tmp/
+tmp/
+*.tmp
+exports/*.pdf
+exports/*.xlsx
+
+# ── Ancienne sauvegarde des migrations (conservée en local, hors dépôt) ─
+src/shared/database/migrations_backup/
+
+# ── Système et éditeurs ─────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+
+# NE PAS ignorer (versionnés, utilisés au déploiement) :
+#   scripts/             outils d'exploitation et d'audit
+#   templates/           modèles d'import .xlsx, copiés dans l'image Docker
+#   ansible/scripts/ et ansible/templates/   utilisés par la tâche CI update-alloy

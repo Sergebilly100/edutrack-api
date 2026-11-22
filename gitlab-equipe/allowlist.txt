@@ -1,0 +1,15 @@
+# Fichiers envoyés au dépôt GitLab de l'équipe (un chemin ou une exclusion « :! » par ligne).
+# Le .gitignore de l'équipe est ajouté par le script (gitlab-equipe/gitignore.equipe) : ne pas le lister ici.
+src
+templates
+ansible
+Dockerfile
+.dockerignore
+.gitlab-ci.yml
+package.json
+package-lock.json
+tsconfig.json
+.eslintrc.json
+drizzle.config.ts
+README.md
+docker-compose.yml

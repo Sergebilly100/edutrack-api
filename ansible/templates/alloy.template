@@ -1,0 +1,127 @@
+livedebugging {
+  enabled = true
+}
+
+// ========================================
+// LOGS DOCKER (stdout/stderr des services)
+// ========================================
+// Générés automatiquement par le script update-alloy-config.sh
+// Les blocs local.file_match et discovery.relabel seront injectés ici
+// par le script à partir des dossiers trouvés dans /var/log/apps/
+
+// ###DOCKER_FILE_MATCH_PLACEHOLDER###
+
+// ###DOCKER_DISCOVERY_PLACEHOLDER###
+
+// Lecture des logs Docker
+loki.source.file "docker_all_logs" {
+  targets       = discovery.relabel.docker_targets.output
+  tail_from_end = true
+  forward_to    = [loki.process.docker_pipeline.receiver]
+}
+
+// Pipeline de traitement des logs Docker (format json-file)
+loki.process "docker_pipeline" {
+  forward_to = [loki.write.loki_endpoint.receiver]
+
+  // Parser le format json-file de Docker : {"log":"...\n","stream":"stdout","time":"..."}
+  stage.json {
+    expressions = {
+      log    = "log",
+      stream = "stream",
+      time   = "time",
+    }
+  }
+
+  // Utiliser le timestamp Docker
+  stage.timestamp {
+    source = "time"
+    format = "RFC3339Nano"
+  }
+
+  // Ajouter le stream comme label
+  stage.labels {
+    values = {
+      stream = "stream",
+    }
+  }
+
+  // Détecter la sévérité depuis le contenu du log uvicorn/python
+  stage.regex {
+    source     = "log"
+    expression = "(?i)(?P<severity>ERROR|WARNING|WARN|INFO|DEBUG|CRITICAL)"
+  }
+
+  stage.labels {
+    values = {
+      severity = "severity",
+    }
+  }
+
+  // Remplacer la ligne de log par le contenu extrait (sans le wrapper JSON Docker)
+  stage.output {
+    source = "log"
+  }
+}
+
+// ========================================
+// ENVOI VERS LOKI
+// ========================================
+
+loki.write "loki_endpoint" {
+  endpoint {
+    url = "http://10.0.0.2:3100/loki/api/v1/push"
+
+    batch_wait = "1s"
+    batch_size = "100KB"
+  }
+}
+
+// ========================================
+// MÉTRIQUES (node_exporter)
+// ========================================
+
+discovery.relabel "integrations_node_exporter" {
+  targets = prometheus.exporter.unix.integrations_node_exporter.targets
+
+  rule {
+    target_label = "instance"
+    replacement  = constants.hostname
+  }
+
+  rule {
+    target_label = "job"
+    replacement  = "integrations/node_exporter"
+  }
+}
+
+prometheus.exporter.unix "integrations_node_exporter" {
+  disable_collectors = ["ipvs", "btrfs", "infiniband", "xfs", "zfs"]
+  enable_collectors  = ["meminfo"]
+
+  filesystem {
+    fs_types_exclude     = "^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|tmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs)$"
+    mount_points_exclude = "^/(dev|proc|run/credentials/.+|sys|var/lib/docker/.+)($|/)"
+    mount_timeout        = "5s"
+  }
+
+  netclass {
+    ignored_devices = "^(veth.*|cali.*|[a-f0-9]{15})$"
+  }
+
+  netdev {
+    device_exclude = "^(veth.*|cali.*|[a-f0-9]{15})$"
+  }
+}
+
+prometheus.scrape "integrations_node_exporter" {
+  scrape_interval = "15s"
+  targets    = discovery.relabel.integrations_node_exporter.output
+  forward_to = [prometheus.remote_write.local.receiver]
+}
+
+prometheus.remote_write "local" {
+  endpoint {
+    url = "http://10.0.0.2:9090/api/v1/write"
+  }
+}

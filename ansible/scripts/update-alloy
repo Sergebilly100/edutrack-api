@@ -1,0 +1,220 @@
+#!/bin/bash
+# ============================================================
+# update-alloy-config.sh
+# Génère dynamiquement la config Alloy à partir des dossiers
+# de logs trouvés dans le répertoire spécifié.
+#
+# Usage:
+#   ./update-alloy-config.sh -l /var/log/apps
+#   ./update-alloy-config.sh -l /var/log/apps --dry-run
+#   ./update-alloy-config.sh -l /var/log/apps --restart
+#   ./update-alloy-config.sh -l /var/log/apps -t ./alloy.conf -o /etc/alloy/config.alloy --restart
+#
+# Structure attendue du dossier de logs :
+#   {logs_dir}/{environnement}/{app_name}/stdout.log
+# ============================================================
+set -euo pipefail
+
+# ----- Valeurs par défaut -----
+LOGS_BASE_DIR=""
+ALLOY_TEMPLATE="/etc/alloy/alloy.template"
+ALLOY_CONFIG="/etc/alloy/config.alloy"
+BACKUP_DIR="/etc/alloy/backups"
+DRY_RUN=false
+RESTART=false
+
+# ----- Parsing des arguments -----
+usage() {
+  cat <<EOF
+Usage: $0 -l <logs_dir> [options]
+
+Options:
+  -l, --logs-dir <path>     (obligatoire) Chemin du dossier de logs (ex: /var/log/apps)
+  -t, --template <path>     Chemin du template Alloy (défaut: /etc/alloy/alloy.template)
+  -o, --output <path>       Chemin de sortie de la config (défaut: /etc/alloy/config.alloy)
+  --dry-run                 Affiche la config générée sans l'appliquer
+  --restart                 Redémarre le service Alloy après mise à jour
+  -h, --help                Affiche cette aide
+EOF
+  exit 1
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -l|--logs-dir)
+      LOGS_BASE_DIR="$2"; shift 2 ;;
+    -t|--template)
+      ALLOY_TEMPLATE="$2"; shift 2 ;;
+    -o|--output)
+      ALLOY_CONFIG="$2"; shift 2 ;;
+    --dry-run)
+      DRY_RUN=true; shift ;;
+    --restart)
+      RESTART=true; shift ;;
+    -h|--help)
+      usage ;;
+    *)
+      echo "Option inconnue: $1"; usage ;;
+  esac
+done
+
+# ----- Vérifications -----
+if [ -z "$LOGS_BASE_DIR" ]; then
+  echo "ERREUR: Le chemin du dossier de logs est obligatoire (-l)."
+  echo ""
+  usage
+fi
+
+if [ ! -d "$LOGS_BASE_DIR" ]; then
+  echo "ERREUR: Le dossier ${LOGS_BASE_DIR} n'existe pas."
+  exit 1
+fi
+
+if [ ! -f "$ALLOY_TEMPLATE" ]; then
+  echo "ERREUR: Le template ${ALLOY_TEMPLATE} n'existe pas."
+  exit 1
+fi
+
+# ----- Découverte des apps -----
+echo "=== Scan de ${LOGS_BASE_DIR} ==="
+
+FILE_MATCH_BLOCKS=""
+CONCAT_TARGETS=""
+APP_COUNT=0
+LOG_COUNT=0
+
+for env_dir in "${LOGS_BASE_DIR}"/*/; do
+  [ ! -d "$env_dir" ] && continue
+  environ=$(basename "$env_dir")
+
+  for app_dir in "${env_dir}"/*/; do
+    [ ! -d "$app_dir" ] && continue
+    app_name=$(basename "$app_dir")
+
+    # Chercher tous les fichiers *.log dans le dossier (symlinks inclus)
+    shopt -s nullglob
+    log_files=("${app_dir}"*.log)
+    shopt -u nullglob
+
+    if [ ${#log_files[@]} -eq 0 ]; then
+      echo "  [SKIP] ${environ}/${app_name} - aucun fichier .log"
+      continue
+    fi
+
+    APP_COUNT=$((APP_COUNT + 1))
+
+    # Extraire le nom du service (ex: ivoireassurance-auth-service -> auth-service)
+    service_name=$(echo "$app_name" | sed 's/^[^-]*-//')
+
+    for log_file in "${log_files[@]}"; do
+      log_basename=$(basename "$log_file" .log)
+      echo "  [OK]   ${environ}/${app_name}/${log_basename}.log"
+      LOG_COUNT=$((LOG_COUNT + 1))
+
+      # Créer un identifiant unique : app + logname + env (remplacer les - par _)
+      block_id=$(echo "${app_name}_${log_basename}_${environ}" | tr '-' '_')
+
+      # Générer le bloc local.file_match
+      FILE_MATCH_BLOCKS+="
+// ${app_name} - ${log_basename} (${environ})
+local.file_match \"log_${block_id}\" {
+  path_targets = [
+    {
+      __path__      = \"${log_file}\",
+      service       = \"${service_name}\",
+      service_name  = \"${app_name}\",
+      log_type      = \"${log_basename}\",
+      environment   = \"${environ}\",
+    },
+  ]
+  sync_period = \"5s\"
+}
+"
+
+      # Ajouter au concat (virgule finale obligatoire en HCL)
+      CONCAT_TARGETS+="
+    local.file_match.log_${block_id}.targets,"
+
+    done
+  done
+done
+
+if [ "$LOG_COUNT" -eq 0 ]; then
+  echo ""
+  echo "ERREUR: Aucun fichier .log trouvé dans ${LOGS_BASE_DIR}"
+  exit 1
+fi
+
+echo ""
+echo "=== ${APP_COUNT} application(s), ${LOG_COUNT} fichier(s) log détecté(s) ==="
+
+# ----- Générer le bloc discovery.relabel -----
+DISCOVERY_BLOCK="
+// Combiner tous les targets (${APP_COUNT} apps, ${LOG_COUNT} logs)
+discovery.relabel \"docker_targets\" {
+  targets = concat(${CONCAT_TARGETS}
+  )
+}"
+
+# ----- Assembler la config finale -----
+TMP_DIR=$(mktemp -d)
+trap "rm -rf ${TMP_DIR}" EXIT
+
+# Écrire les blocs générés dans des fichiers temporaires
+echo "$FILE_MATCH_BLOCKS" > "${TMP_DIR}/file_match.txt"
+echo "$DISCOVERY_BLOCK" > "${TMP_DIR}/discovery.txt"
+
+# Remplacer les placeholders dans le template
+awk -v file_match="${TMP_DIR}/file_match.txt" \
+    -v discovery="${TMP_DIR}/discovery.txt" \
+'{
+  if ($0 ~ /###DOCKER_FILE_MATCH_PLACEHOLDER###/) {
+    while ((getline line < file_match) > 0) print line
+    close(file_match)
+    next
+  }
+  if ($0 ~ /###DOCKER_DISCOVERY_PLACEHOLDER###/) {
+    while ((getline line < discovery) > 0) print line
+    close(discovery)
+    next
+  }
+  print
+}' "$ALLOY_TEMPLATE" > "${TMP_DIR}/config.alloy"
+
+CONFIG=$(cat "${TMP_DIR}/config.alloy")
+
+# ----- Appliquer ou afficher -----
+if [ "$DRY_RUN" = true ]; then
+  echo ""
+  echo "=== CONFIG GÉNÉRÉE (dry-run) ==="
+  echo "$CONFIG"
+  exit 0
+fi
+
+# Backup de l'ancienne config
+if [ -f "$ALLOY_CONFIG" ]; then
+  mkdir -p "$BACKUP_DIR"
+  BACKUP_FILE="${BACKUP_DIR}/config.alloy.$(date +%Y%m%d_%H%M%S).bak"
+  cp "$ALLOY_CONFIG" "$BACKUP_FILE"
+  echo "Backup: ${BACKUP_FILE}"
+fi
+
+# Écrire la nouvelle config
+mkdir -p "$(dirname "$ALLOY_CONFIG")"
+echo "$CONFIG" > "$ALLOY_CONFIG"
+echo "Config écrite: ${ALLOY_CONFIG}"
+
+# Redémarrer Alloy si demandé
+if [ "$RESTART" = true ]; then
+  echo "Redémarrage d'Alloy..."
+  if systemctl is-active --quiet alloy; then
+    systemctl restart alloy
+    echo "Alloy redémarré avec succès."
+  else
+    echo "ATTENTION: Le service Alloy n'est pas actif. Démarrage..."
+    systemctl start alloy
+  fi
+fi
+
+echo ""
+echo "=== Terminé ==="
