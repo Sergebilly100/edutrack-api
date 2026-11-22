@@ -136,7 +136,6 @@ export class EnrollmentsService {
         schoolReceiptReference: string;
         parentAlerts?: {
           amountFcfa: number;
-          minimumTuitionAmount: number;
           showOnSchoolReceipt: boolean;
           createSubscription: (
             executor: TenantSqlExecutor,
@@ -181,7 +180,7 @@ export class EnrollmentsService {
       }>;
       listReEnrollmentBalances?(schoolYearId: string): Promise<Map<string, number | null>>;
       getEnrollmentPaymentPreview(studentId: string, schoolYearId: string): Promise<{
-        remainingDue: number; firstTuitionInstallment: number; currency: string; totalDue: number; confirmedPaid: number;
+        remainingDue: number; firstTuitionInstallment: number; customMinimumAmount?: number | null; currency: string; totalDue: number; confirmedPaid: number;
       }>;
     },
     private readonly parentAlerts?: Pick<SubscriptionsService, 'getEnrollmentAlertRequirement' | 'prepareEnrollmentAlertSubscription'>,
@@ -435,6 +434,8 @@ export class EnrollmentsService {
       totalDue: status.totalDue ?? status.remainingDue,
       confirmedPaid: status.confirmedPaid ?? 0,
       firstTuitionInstallment,
+      /** Minimum fixé avec la remise / l'échéancier (null = première échéance du plan). */
+      customMinimumAmount: preview?.customMinimumAmount ?? null,
       parentAlerts: parentAlerts ? {
         required: parentAlerts.required,
         monthlyPriceFcfa: parentAlerts.monthlyPriceFcfa,
@@ -631,7 +632,6 @@ export class EnrollmentsService {
     }
     let parentAlertsPayment: {
       amountFcfa: number;
-      minimumTuitionAmount: number;
       showOnSchoolReceipt: boolean;
       createSubscription: (
         executor: TenantSqlExecutor,
@@ -654,10 +654,6 @@ export class EnrollmentsService {
         userId
       );
       if (prepared.requirement.required) {
-        const preview = await this.finance.getEnrollmentPaymentPreview(
-          current.student_id,
-          current.school_year_id
-        );
         if (!prepared.createSubscription) {
           throw new EnrollmentsModuleError(
             'Parent alerts subscription could not be prepared',
@@ -667,7 +663,6 @@ export class EnrollmentsService {
         }
         parentAlertsPayment = {
           amountFcfa: prepared.requirement.amountFcfa,
-          minimumTuitionAmount: preview.firstTuitionInstallment,
           showOnSchoolReceipt: prepared.requirement.showOnSchoolReceipt,
           createSubscription: prepared.createSubscription,
         };

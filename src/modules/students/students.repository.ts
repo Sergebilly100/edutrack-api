@@ -71,6 +71,7 @@ type StudentRow = {
   payment_school_year_id?: string;
   payment_school_year_label?: string;
   blocked_re_enrollment?: boolean;
+  pending_enrollment?: boolean;
 };
 
 type TotalRow = { total: string | number };
@@ -258,6 +259,7 @@ const mapStudent = (row: StudentRow): StudentRecord => ({
     paymentSchoolYearId: row.payment_school_year_id,
     paymentSchoolYearLabel: row.payment_school_year_label,
     blockedReEnrollment: row.blocked_re_enrollment === true,
+    pendingEnrollment: row.pending_enrollment === true,
   } : {}),
 });
 
@@ -586,7 +588,7 @@ export class StudentsRepository {
     const classId = query.class_id ?? null;
     const levelId = query.level_id ?? null;
     const filters = sql`
-      ${confirmedSchoolStudent(sql`s.id`, sql`eligible.payment_school_year_id`, sql`c.id`)}
+      (eligible.pending_enrollment OR ${confirmedSchoolStudent(sql`s.id`, sql`eligible.payment_school_year_id`, sql`c.id`)})
       AND (${classId}::uuid IS NULL OR c.id = ${classId}::uuid)
       AND (${levelId}::uuid IS NULL OR c.level_id = ${levelId}::uuid)
       AND (${search}::text IS NULL OR s.first_name ILIKE ${search} OR s.last_name ILIKE ${search}
@@ -598,7 +600,7 @@ export class StudentsRepository {
     const membership = sql`
       FROM (
         SELECT s.id AS student_id, enrollment.class_id, ${schoolYearId}::uuid AS payment_school_year_id,
-          false AS blocked_re_enrollment
+          false AS blocked_re_enrollment, false AS pending_enrollment
         FROM students s
         INNER JOIN LATERAL (
           SELECT e.class_id FROM enrollments e
@@ -609,7 +611,7 @@ export class StudentsRepository {
         ) enrollment ON true
         ${query.include_blocked_reenrollments ? sql`
           UNION ALL
-          SELECT blocked.student_id, previous.class_id, previous.school_year_id, true
+          SELECT blocked.student_id, previous.class_id, previous.school_year_id, true, false
           FROM enrollments blocked
           INNER JOIN school_years target_year ON target_year.id = blocked.school_year_id
           INNER JOIN LATERAL (
@@ -631,6 +633,14 @@ export class StudentsRepository {
                 AND current_enrollment.status = 'confirmed'
             )
         ` : sql``}
+        ${query.include_pending_enrollments ? sql`
+          UNION ALL
+          SELECT pending.student_id, pending.class_id, pending.school_year_id, false, true
+          FROM enrollments pending
+          INNER JOIN school_years pending_year ON pending_year.id = pending.school_year_id AND pending_year.status = 'active'
+          WHERE pending.school_year_id = ${schoolYearId}::uuid
+            AND pending.status IN ('pending_cashier', 'pending_dossier')
+        ` : sql``}
       ) eligible
       INNER JOIN students s ON s.id = eligible.student_id AND s.is_active = true
       INNER JOIN classes c ON c.id = eligible.class_id AND c.is_active = true
@@ -645,7 +655,7 @@ export class StudentsRepository {
           s.parent_email, s.parent_name_2, s.parent_phone_2, s.notes, s.is_active,
           s.is_assigned, s.lifecycle_status, s.created_at,
           eligible.payment_school_year_id::text, payment_year.label AS payment_school_year_label,
-          eligible.blocked_re_enrollment
+          eligible.blocked_re_enrollment, eligible.pending_enrollment
         ${membership}
         ORDER BY s.created_at DESC LIMIT ${query.limit} OFFSET ${(query.page - 1) * query.limit}
       `),

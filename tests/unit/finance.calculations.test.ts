@@ -6,6 +6,7 @@ import {
   canCancelPayment,
   isValidCumulativeSchedule,
   amountFromCumulativeStep,
+  resolveEnrollmentTuitionMinimum,
   resolveIndividualFinancialStatus,
   resolveFinancialStanding,
   toCumulativeScheduleSteps,
@@ -154,5 +155,27 @@ describe('bornes des calculs de scolarité', () => {
     it('refuse un échéancier qui n\'atteint pas le total', () => {
       expect(isValidCumulativeSchedule(ok, 300000)).toBe(false);
     });
+  });
+});
+
+describe('resolveEnrollmentTuitionMinimum', () => {
+  it('sans minimum personnalisé : première échéance du plan', () => {
+    expect(resolveEnrollmentTuitionMinimum({ remainingDue: 300_000, customMinimumAmount: null, registrationAmount: 100_000 })).toBe(100_000);
+  });
+
+  it('le minimum personnalisé remplace celui du plan, à la baisse comme à la hausse', () => {
+    expect(resolveEnrollmentTuitionMinimum({ remainingDue: 300_000, customMinimumAmount: 25_000, registrationAmount: 100_000 })).toBe(25_000);
+    expect(resolveEnrollmentTuitionMinimum({ remainingDue: 300_000, customMinimumAmount: 150_000, registrationAmount: 100_000 })).toBe(150_000);
+  });
+
+  it('ne dépasse jamais le reste dû (remise qui fait passer le dû sous le minimum du plan)', () => {
+    expect(resolveEnrollmentTuitionMinimum({ remainingDue: 60_000, customMinimumAmount: null, registrationAmount: 100_000 })).toBe(60_000);
+    expect(resolveEnrollmentTuitionMinimum({ remainingDue: 60_000, customMinimumAmount: 80_000, registrationAmount: 100_000 })).toBe(60_000);
+  });
+
+  it('borne exacte et valeurs dégénérées : égalité conservée, jamais négatif', () => {
+    expect(resolveEnrollmentTuitionMinimum({ remainingDue: 100_000, customMinimumAmount: 100_000, registrationAmount: 0 })).toBe(100_000);
+    expect(resolveEnrollmentTuitionMinimum({ remainingDue: 0, customMinimumAmount: null, registrationAmount: 100_000 })).toBe(0);
+    expect(resolveEnrollmentTuitionMinimum({ remainingDue: 100_000, customMinimumAmount: null, registrationAmount: -5 })).toBe(0);
   });
 });

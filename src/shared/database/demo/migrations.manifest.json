@@ -121,5 +121,7 @@
   "0116_late_arrival_tolerance.sql": "d57201892bc567fd86065d881be81bf676a2e28bfdc9c574e84e6663967927a4",
   "0117_teacher_late_tolerance.sql": "19bfbbd9e53a33fb9d867096da8be94e61f36829d568f99494c2a59f35d6f5b9",
   "0118_attendance_real_hours_snapshot.sql": "a806e586948f1dfea89580814be6af9f8c5a5527827532a3c1e58254e1156932",
-  "0119_salary_record_contract_type.sql": "0adeb6539bf3e39a6d4cde014b835553a7dc06ddcc0b517d2d2db43101c7add6"
+  "0119_salary_record_contract_type.sql": "0adeb6539bf3e39a6d4cde014b835553a7dc06ddcc0b517d2d2db43101c7add6",
+  "0120_documents_updated_at.sql": "9126c6e629e632e82795a1958e9755cf376735edf5cce5c28083d554aa76d3bc",
+  "0121_enrollment_custom_minimum.sql": "626417f28326765013d67176484107b3a33e02925b4020a612a0014bbca0c49b"
 }

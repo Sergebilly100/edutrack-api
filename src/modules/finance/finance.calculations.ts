@@ -111,3 +111,17 @@ export const resolveFinancialStanding = (
 
 export const canCancelPayment = (status: PaymentStatus): boolean =>
   status === 'confirmed';
+
+/**
+ * Part de scolarité à verser pour confirmer une inscription : le minimum personnalisé fixé avec la remise
+ * ou l'échéancier s'il existe, sinon la première échéance du plan (frais d'inscription). Jamais plus que
+ * le reste dû (sinon l'inscription ne pourrait pas être confirmée), jamais négatif.
+ */
+export const resolveEnrollmentTuitionMinimum = (input: {
+  remainingDue: number;
+  customMinimumAmount: number | null;
+  registrationAmount: number;
+}): number => {
+  const configured = input.customMinimumAmount ?? input.registrationAmount;
+  return Math.round(Math.min(Math.max(0, input.remainingDue), Math.max(0, configured)) * 100) / 100;
+};

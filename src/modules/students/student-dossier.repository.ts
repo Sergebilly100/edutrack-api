@@ -138,10 +138,12 @@ export class StudentDossierRepository {
           AND (${teacherId}::uuid IS NULL)
 
         UNION ALL
-        SELECT sd.created_at::date,
+        -- Date de la dernière action sur la pièce (ajout ou remplacement) : updated_at est réécrit par
+        -- chaque envoi de fichier ; created_at ne datait que la création de la ligne à l'inscription.
+        SELECT sd.updated_at::date,
                'document',
                COALESCE(rdt.name, 'Document'),
-               CASE WHEN sd.file_url IS NOT NULL THEN 'fourni' ELSE 'manquant' END,
+               CASE sd.status::text WHEN 'provided' THEN 'fourni' WHEN 'to_renew' THEN 'à renouveler' ELSE 'manquant' END,
                NULL::text,
                NULL::integer, NULL::integer, NULL::boolean
         FROM student_documents sd
@@ -151,7 +153,8 @@ export class StudentDossierRepository {
           AND (${teacherId}::uuid IS NULL)
 
         UNION ALL
-        SELECT d.created_at::date,
+        -- updated_at suit l'ajout puis chaque remplacement du fichier (migration 0120).
+        SELECT d.updated_at::date,
                'document',
                d.name,
                'fourni',

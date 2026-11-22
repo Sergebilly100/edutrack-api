@@ -88,6 +88,8 @@ export type AmountDueContext = {
   plan_id: string;
   plan_total_amount: string | number;
   registration_amount: string | number;
+  /** Minimum personnalisé de l'inscription en attente (null = première échéance du plan). */
+  custom_minimum_amount: string | number | null;
   currency: string;
   override_total_amount: string | number | null;
   discount_amount: string | number | null;
@@ -163,12 +165,12 @@ export class FinanceRepository {
     const payment = input.payment ?? 'all';
     const paymentMatches = sql`(${payment}::text = 'all' OR (${payment}::text = 'late' AND sfs.status = 'late') OR (${payment}::text = 'up_to_date' AND sfs.status IS DISTINCT FROM 'late'))`;
     const overrideRows = input.kind === 'overrides' ? await this.db.execute(sql`
-      SELECT o.id::text AS id, 'override'::text AS kind, o.status, s.id::text AS student_id, o.school_year_id::text AS school_year_id, c.id::text AS class_id, l.id::text AS level_id, format_person_name(s.first_name, s.last_name) AS student_name, s.matricule, c.name AS class_name, l.name AS level_name, o.discount_amount, o.override_total_amount, tp.total_amount AS plan_total_amount, COALESCE(sfs.total_paid,0) AS total_paid, GREATEST(COALESCE(sfs.total_due_year,0) - COALESCE(sfs.total_paid,0), 0) AS remaining_due, sfs.status AS financial_status, o.created_at, o.withdrawn_at, o.granted_by_user_id::text AS actor_id, grantor.name AS created_by_name, 0::numeric AS active_discount_amount, COUNT(*) OVER()::int AS total_count
-      FROM student_tuition_overrides o JOIN students s ON s.id=o.student_id JOIN enrollments e ON e.student_id=s.id AND e.school_year_id=o.school_year_id AND e.status='confirmed' JOIN classes c ON c.id=e.class_id JOIN levels l ON l.id=c.level_id LEFT JOIN tuition_plans tp ON tp.level_id=c.level_id AND tp.school_year_id=o.school_year_id LEFT JOIN student_financial_status sfs ON sfs.student_id=s.id AND sfs.school_year_id=o.school_year_id LEFT JOIN users grantor ON grantor.id=o.granted_by_user_id
+      SELECT o.id::text AS id, 'override'::text AS kind, o.status, s.id::text AS student_id, o.school_year_id::text AS school_year_id, c.id::text AS class_id, l.id::text AS level_id, format_person_name(s.first_name, s.last_name) AS student_name, s.matricule, e.status AS enrollment_status, c.name AS class_name, l.name AS level_name, o.discount_amount, o.override_total_amount, tp.total_amount AS plan_total_amount, COALESCE(sfs.total_paid,0) AS total_paid, GREATEST(COALESCE(sfs.total_due_year,0) - COALESCE(sfs.total_paid,0), 0) AS remaining_due, sfs.status AS financial_status, o.created_at, o.withdrawn_at, o.granted_by_user_id::text AS actor_id, grantor.name AS created_by_name, 0::numeric AS active_discount_amount, COUNT(*) OVER()::int AS total_count
+      FROM student_tuition_overrides o JOIN students s ON s.id=o.student_id JOIN enrollments e ON e.student_id=s.id AND e.school_year_id=o.school_year_id AND e.status IN ('confirmed','pending_cashier','pending_dossier') JOIN classes c ON c.id=e.class_id JOIN levels l ON l.id=c.level_id LEFT JOIN tuition_plans tp ON tp.level_id=c.level_id AND tp.school_year_id=o.school_year_id LEFT JOIN student_financial_status sfs ON sfs.student_id=s.id AND sfs.school_year_id=o.school_year_id LEFT JOIN users grantor ON grantor.id=o.granted_by_user_id
       WHERE o.school_year_id=${input.schoolYearId}::uuid AND ${paymentMatches} AND (${input.status}='all' OR o.status=${input.status}) AND (${studentId}::uuid IS NULL OR o.student_id=${studentId}::uuid) AND (${classId}::uuid IS NULL OR c.id=${classId}::uuid) AND (${levelId}::uuid IS NULL OR l.id=${levelId}::uuid) AND (${from}::date IS NULL OR o.created_at::date >= ${from}::date) AND (${to}::date IS NULL OR o.created_at::date <= ${to}::date) AND (${search}::text IS NULL OR ${foldedHaystackMatches(search)}) ORDER BY o.created_at DESC LIMIT ${input.limit} OFFSET ${offset}`) : { rows: [] };
     const scheduleRows = input.kind === 'schedules' ? await this.db.execute(sql`
-      SELECT a.id::text AS id, 'schedule'::text AS kind, a.status, s.id::text AS student_id, a.school_year_id::text AS school_year_id, c.id::text AS class_id, l.id::text AS level_id, format_person_name(s.first_name, s.last_name) AS student_name, s.matricule, c.name AS class_name, l.name AS level_name, NULL::numeric AS discount_amount, NULL::numeric AS override_total_amount, COALESCE(sfs.total_due_year,0) AS plan_total_amount, COALESCE(sfs.total_paid,0) AS total_paid, GREATEST(COALESCE(sfs.total_due_year,0) - COALESCE(sfs.total_paid,0), 0) AS remaining_due, sfs.status AS financial_status, a.created_at, a.closed_at AS withdrawn_at, a.updated_by_user_id::text AS actor_id, creator.name AS created_by_name, COALESCE(discount.discount_amount, 0) AS active_discount_amount, schedule.step_count, schedule.schedule_total_amount, schedule.next_due_date, COUNT(*) OVER()::int AS total_count
-      FROM student_tuition_schedule_agreements a JOIN students s ON s.id=a.student_id JOIN enrollments e ON e.student_id=s.id AND e.school_year_id=a.school_year_id AND e.status='confirmed' JOIN classes c ON c.id=e.class_id JOIN levels l ON l.id=c.level_id LEFT JOIN student_financial_status sfs ON sfs.student_id=s.id AND sfs.school_year_id=a.school_year_id LEFT JOIN users creator ON creator.id=a.created_by_user_id LEFT JOIN student_tuition_overrides discount ON discount.student_id=a.student_id AND discount.school_year_id=a.school_year_id AND discount.status='active' AND discount.discount_amount IS NOT NULL
+      SELECT a.id::text AS id, 'schedule'::text AS kind, a.status, s.id::text AS student_id, a.school_year_id::text AS school_year_id, c.id::text AS class_id, l.id::text AS level_id, format_person_name(s.first_name, s.last_name) AS student_name, s.matricule, e.status AS enrollment_status, c.name AS class_name, l.name AS level_name, NULL::numeric AS discount_amount, NULL::numeric AS override_total_amount, COALESCE(sfs.total_due_year,0) AS plan_total_amount, COALESCE(sfs.total_paid,0) AS total_paid, GREATEST(COALESCE(sfs.total_due_year,0) - COALESCE(sfs.total_paid,0), 0) AS remaining_due, sfs.status AS financial_status, a.created_at, a.closed_at AS withdrawn_at, a.updated_by_user_id::text AS actor_id, creator.name AS created_by_name, COALESCE(discount.discount_amount, 0) AS active_discount_amount, schedule.step_count, schedule.schedule_total_amount, schedule.next_due_date, COUNT(*) OVER()::int AS total_count
+      FROM student_tuition_schedule_agreements a JOIN students s ON s.id=a.student_id JOIN enrollments e ON e.student_id=s.id AND e.school_year_id=a.school_year_id AND e.status IN ('confirmed','pending_cashier','pending_dossier') JOIN classes c ON c.id=e.class_id JOIN levels l ON l.id=c.level_id LEFT JOIN student_financial_status sfs ON sfs.student_id=s.id AND sfs.school_year_id=a.school_year_id LEFT JOIN users creator ON creator.id=a.created_by_user_id LEFT JOIN student_tuition_overrides discount ON discount.student_id=a.student_id AND discount.school_year_id=a.school_year_id AND discount.status='active' AND discount.discount_amount IS NOT NULL
       LEFT JOIN LATERAL (
         SELECT COUNT(*)::int AS step_count, COALESCE(MAX(step.cumulative_amount_expected), 0) AS schedule_total_amount,
           MIN(step.due_date) FILTER (WHERE step.due_date >= CURRENT_DATE)::text AS next_due_date
@@ -184,13 +186,13 @@ export class FinanceRepository {
     const result = kind === 'overrides'
       ? await this.db.execute(sql`
           SELECT o.id::text AS id, 'override'::text AS kind, o.status, o.reason, o.withdrawal_reason, o.created_at, o.withdrawn_at, o.discount_amount, o.override_total_amount, o.student_id::text AS student_id, o.school_year_id::text AS school_year_id, grantor.name AS created_by_name, 0::numeric AS active_discount_amount,
-            format_person_name(s.first_name, s.last_name) AS student_name, s.matricule, c.name AS class_name, l.name AS level_name, COALESCE(tp.total_amount, 0) AS plan_total_amount, COALESCE(sfs.total_paid, 0) AS total_paid, GREATEST(COALESCE(sfs.total_due_year,0) - COALESCE(sfs.total_paid,0), 0) AS remaining_due, sfs.status AS financial_status
-          FROM student_tuition_overrides o JOIN students s ON s.id=o.student_id JOIN enrollments e ON e.student_id=s.id AND e.school_year_id=o.school_year_id AND e.status='confirmed' JOIN classes c ON c.id=e.class_id JOIN levels l ON l.id=c.level_id LEFT JOIN tuition_plans tp ON tp.level_id=c.level_id AND tp.school_year_id=o.school_year_id LEFT JOIN student_financial_status sfs ON sfs.student_id=o.student_id AND sfs.school_year_id=o.school_year_id LEFT JOIN users grantor ON grantor.id=o.granted_by_user_id
+            format_person_name(s.first_name, s.last_name) AS student_name, s.matricule, e.status AS enrollment_status, c.name AS class_name, l.name AS level_name, COALESCE(tp.total_amount, 0) AS plan_total_amount, COALESCE(sfs.total_paid, 0) AS total_paid, GREATEST(COALESCE(sfs.total_due_year,0) - COALESCE(sfs.total_paid,0), 0) AS remaining_due, sfs.status AS financial_status
+          FROM student_tuition_overrides o JOIN students s ON s.id=o.student_id JOIN enrollments e ON e.student_id=s.id AND e.school_year_id=o.school_year_id AND e.status IN ('confirmed','pending_cashier','pending_dossier') JOIN classes c ON c.id=e.class_id JOIN levels l ON l.id=c.level_id LEFT JOIN tuition_plans tp ON tp.level_id=c.level_id AND tp.school_year_id=o.school_year_id LEFT JOIN student_financial_status sfs ON sfs.student_id=o.student_id AND sfs.school_year_id=o.school_year_id LEFT JOIN users grantor ON grantor.id=o.granted_by_user_id
           WHERE o.id=${agreementId}::uuid LIMIT 1`)
       : await this.db.execute(sql`
           SELECT a.id::text AS id, 'schedule'::text AS kind, a.status, a.reason, a.closure_reason AS withdrawal_reason, a.created_at, a.closed_at AS withdrawn_at, NULL::numeric AS discount_amount, NULL::numeric AS override_total_amount, a.student_id::text AS student_id, a.school_year_id::text AS school_year_id, creator.name AS created_by_name, COALESCE(discount.discount_amount, 0) AS active_discount_amount,
-            format_person_name(s.first_name, s.last_name) AS student_name, s.matricule, c.name AS class_name, l.name AS level_name, COALESCE(sfs.total_due_year, 0) AS plan_total_amount, COALESCE(sfs.total_paid, 0) AS total_paid, GREATEST(COALESCE(sfs.total_due_year,0) - COALESCE(sfs.total_paid,0), 0) AS remaining_due, sfs.status AS financial_status, schedule.schedule_steps
-          FROM student_tuition_schedule_agreements a JOIN students s ON s.id=a.student_id JOIN enrollments e ON e.student_id=s.id AND e.school_year_id=a.school_year_id AND e.status='confirmed' JOIN classes c ON c.id=e.class_id JOIN levels l ON l.id=c.level_id LEFT JOIN student_financial_status sfs ON sfs.student_id=a.student_id AND sfs.school_year_id=a.school_year_id LEFT JOIN users creator ON creator.id=a.created_by_user_id LEFT JOIN student_tuition_overrides discount ON discount.student_id=a.student_id AND discount.school_year_id=a.school_year_id AND discount.status='active' AND discount.discount_amount IS NOT NULL
+            format_person_name(s.first_name, s.last_name) AS student_name, s.matricule, e.status AS enrollment_status, c.name AS class_name, l.name AS level_name, COALESCE(sfs.total_due_year, 0) AS plan_total_amount, COALESCE(sfs.total_paid, 0) AS total_paid, GREATEST(COALESCE(sfs.total_due_year,0) - COALESCE(sfs.total_paid,0), 0) AS remaining_due, sfs.status AS financial_status, schedule.schedule_steps
+          FROM student_tuition_schedule_agreements a JOIN students s ON s.id=a.student_id JOIN enrollments e ON e.student_id=s.id AND e.school_year_id=a.school_year_id AND e.status IN ('confirmed','pending_cashier','pending_dossier') JOIN classes c ON c.id=e.class_id JOIN levels l ON l.id=c.level_id LEFT JOIN student_financial_status sfs ON sfs.student_id=a.student_id AND sfs.school_year_id=a.school_year_id LEFT JOIN users creator ON creator.id=a.created_by_user_id LEFT JOIN student_tuition_overrides discount ON discount.student_id=a.student_id AND discount.school_year_id=a.school_year_id AND discount.status='active' AND discount.discount_amount IS NOT NULL
           LEFT JOIN LATERAL (
             SELECT COALESCE(json_agg(json_build_object('dueDate', step.due_date::text, 'cumulativeAmountExpected', step.cumulative_amount_expected) ORDER BY step.due_date), '[]'::json) AS schedule_steps
             FROM student_tuition_schedule_steps step WHERE step.agreement_id=a.id
@@ -294,6 +296,35 @@ export class FinanceRepository {
     return rows<{ eligible: boolean }>(result)[0]?.eligible === true;
   }
 
+  /** Inscription en attente de caisse (année ouverte, classe active) : permet d'accorder remise / échéancier avant la caisse. */
+  async hasPendingEnrollment(studentId: string, schoolYearId: string): Promise<boolean> {
+    const result = await this.db.execute<{ eligible: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1 FROM enrollments e
+        INNER JOIN students s ON s.id = e.student_id AND s.is_active = true
+        INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = e.school_year_id AND c.is_active = true
+        INNER JOIN school_years sy ON sy.id = e.school_year_id AND sy.status = 'active'
+        WHERE e.student_id = ${studentId}::uuid
+          AND e.school_year_id = ${schoolYearId}::uuid
+          AND e.status IN ('pending_cashier', 'pending_dossier')
+      ) AS eligible
+    `);
+    return rows<{ eligible: boolean }>(result)[0]?.eligible === true;
+  }
+
+  /** Fixe (ou efface avec null) le minimum personnalisé d'une inscription encore en attente. */
+  async setEnrollmentCustomMinimum(studentId: string, schoolYearId: string, amount: number | null): Promise<boolean> {
+    const result = await this.db.execute<{ id: string }>(sql`
+      UPDATE enrollments
+      SET custom_minimum_amount = ${amount}, updated_at = NOW()
+      WHERE student_id = ${studentId}::uuid
+        AND school_year_id = ${schoolYearId}::uuid
+        AND status IN ('pending_cashier', 'pending_dossier')
+      RETURNING id::text
+    `);
+    return rows<{ id: string }>(result).length > 0;
+  }
+
   async getAmountDueContext(studentId: string, schoolYearId: string, allowPending = false, allowHistorical = false): Promise<AmountDueContext | null> {
     const result = await this.db.execute<AmountDueContext>(sql`
       SELECT
@@ -306,6 +337,7 @@ export class FinanceRepository {
         tp.id::text AS plan_id,
         tp.total_amount AS plan_total_amount,
         tp.registration_amount,
+        e.custom_minimum_amount,
         tp.currency,
         sto.override_total_amount,
         sto.discount_amount

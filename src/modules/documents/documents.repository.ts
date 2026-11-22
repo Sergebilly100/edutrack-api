@@ -113,7 +113,7 @@ export class DocumentsRepository {
   }): Promise<DocumentRow | null> {
     const result = await this.tenantDb.execute(sql`
       UPDATE documents
-      SET name = ${input.name}, r2_key = ${input.r2Key}
+      SET name = ${input.name}, r2_key = ${input.r2Key}, updated_at = NOW()
       WHERE id = ${input.documentId}
       RETURNING id, entity_type, entity_id, type, name, r2_key, uploaded_by, created_at
     `);

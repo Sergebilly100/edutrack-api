@@ -678,6 +678,7 @@ export default async function financeController(
         schoolYearId: body.schoolYearId,
         reason: body.reason,
         installments: body.installments,
+        enrollmentMinimumAmount: body.enrollmentMinimumAmount,
         actorUserId: request.user!.userId,
         actorRole: request.claims!.role,
       })));

@@ -9,6 +9,7 @@ import {
   calculateStudentTotalDue,
   canCancelPayment,
   isValidCumulativeSchedule,
+  resolveEnrollmentTuitionMinimum,
   resolveIndividualFinancialStatus,
   toCumulativeScheduleSteps,
 } from './finance.calculations.js';
@@ -176,6 +177,51 @@ export class FinanceService {
     return this.amountDueWith(this.repository, studentId, schoolYearId);
   }
 
+  /**
+   * Remise et échéancier peuvent être accordés dès l'inscription en attente de caisse (l'élève négocie
+   * avant de payer). Le reste du module garde `getAmountDue` : une inscription non confirmée n'entre
+   * jamais dans les agrégats financiers.
+   */
+  async getAmountDueForAgreement(studentId: string, schoolYearId: string) {
+    if (await this.repository.hasConfirmedEnrollment(studentId, schoolYearId)) {
+      return this.amountDueWith(this.repository, studentId, schoolYearId);
+    }
+    if (!(await this.repository.hasPendingEnrollment(studentId, schoolYearId))) {
+      throw new FinanceModuleError('A confirmed enrollment is required for this school year', 409, 'CONFIRMED_ENROLLMENT_REQUIRED');
+    }
+    return this.amountDueWith(this.repository, studentId, schoolYearId, true);
+  }
+
+  /**
+   * Applique le minimum personnalisé demandé avec un accord. Absent : rien ne change. Hors inscription en
+   * attente : refusé (la confirmation a déjà eu lieu, le minimum ne sert plus). Plafonné au reste de
+   * scolarité après l'accord : exiger plus que le dû bloquerait la confirmation.
+   */
+  private async applyEnrollmentMinimum(
+    repository: FinanceRepository,
+    input: { studentId: string; schoolYearId: string; enrollmentMinimumAmount?: number | null },
+    remainingTuitionAfterAgreement: number
+  ): Promise<void> {
+    if (input.enrollmentMinimumAmount === undefined) return;
+    const pending = await repository.hasPendingEnrollment(input.studentId, input.schoolYearId);
+    if (!pending && input.enrollmentMinimumAmount === null) return;
+    if (!pending) {
+      throw new FinanceModuleError(
+        'Le montant minimum à l’inscription ne concerne que les inscriptions en attente de caisse.',
+        409,
+        'ENROLLMENT_MINIMUM_NOT_APPLICABLE'
+      );
+    }
+    if (input.enrollmentMinimumAmount !== null && input.enrollmentMinimumAmount > remainingTuitionAfterAgreement) {
+      throw new FinanceModuleError(
+        `Le montant minimum à l’inscription ne peut pas dépasser le reste de scolarité (${remainingTuitionAfterAgreement} FCFA).`,
+        400,
+        'ENROLLMENT_MINIMUM_EXCEEDS_DUE'
+      );
+    }
+    await repository.setEnrollmentCustomMinimum(input.studentId, input.schoolYearId, input.enrollmentMinimumAmount);
+  }
+
   /** Preview for the enrollment confirmation screen; never contributes to aggregate finance. */
   async getEnrollmentPaymentPreview(studentId: string, schoolYearId: string) {
     const due = await this.amountDueWith(this.repository, studentId, schoolYearId, true);
@@ -187,10 +233,12 @@ export class FinanceService {
     });
     return {
       remainingDue: status.remainingDue,
-      firstTuitionInstallment: Math.min(
-        status.remainingDue,
-        Math.max(0, FinanceRepository.toNumber(due.registration_amount))
-      ),
+      firstTuitionInstallment: resolveEnrollmentTuitionMinimum({
+        remainingDue: status.remainingDue,
+        customMinimumAmount: due.custom_minimum_amount === null ? null : FinanceRepository.toNumber(due.custom_minimum_amount),
+        registrationAmount: FinanceRepository.toNumber(due.registration_amount),
+      }),
+      customMinimumAmount: due.custom_minimum_amount === null ? null : FinanceRepository.toNumber(due.custom_minimum_amount),
       totalDue: due.totalDue,
       confirmedPaid,
       currency: due.currency,
@@ -615,7 +663,6 @@ export class FinanceService {
     schoolReceiptReference: string;
     parentAlerts?: {
       amountFcfa: number;
-      minimumTuitionAmount: number;
       showOnSchoolReceipt: boolean;
       createSubscription: (
         executor: TenantSqlExecutor,
@@ -660,12 +707,15 @@ export class FinanceService {
         );
       }
       const amount = Math.round(input.amount * 100) / 100;
-      const minimumTuitionAmount = Math.min(
+      // Minimum de scolarité : celui fixé avec la remise / l'échéancier, sinon la première échéance du plan.
+      // Contrôlé pour toutes les écoles, avec ou sans abonnement Alertes Parents imposé.
+      const minimumTuitionAmount = resolveEnrollmentTuitionMinimum({
         remainingDue,
-        Math.max(0, input.parentAlerts?.minimumTuitionAmount ?? 0)
-      );
+        customMinimumAmount: due.custom_minimum_amount === null ? null : FinanceRepository.toNumber(due.custom_minimum_amount),
+        registrationAmount: FinanceRepository.toNumber(due.registration_amount),
+      });
       const minimumCombinedAmount = calculateEnrollmentMinimum(minimumTuitionAmount, alertsAmount);
-      if (input.parentAlerts && amount < minimumCombinedAmount) {
+      if (amount < minimumCombinedAmount) {
         throw new FinanceModuleError(
           `The minimum amount required to confirm enrollment is ${minimumCombinedAmount} FCFA`,
           400,
@@ -774,6 +824,7 @@ export class FinanceService {
     schoolYearId: string;
     overrideTotalAmount?: number;
     discountAmount?: number;
+    enrollmentMinimumAmount?: number | null;
     reason: string;
     grantedByUserId: string;
     actorRole: string;
@@ -781,7 +832,7 @@ export class FinanceService {
     try {
       return await this.repository.db.transaction(async (tx) => {
         const repository = new FinanceRepository(tx as FinanceDb);
-        const context = await new FinanceService(repository).getAmountDue(input.studentId, input.schoolYearId);
+        const context = await new FinanceService(repository).getAmountDueForAgreement(input.studentId, input.schoolYearId);
         if (input.discountAmount !== undefined && input.discountAmount > context.planTotalAmount) {
           throw new FinanceModuleError(
             'Discount cannot exceed the tuition plan amount', 400, 'DISCOUNT_EXCEEDS_TUITION'
@@ -807,6 +858,7 @@ export class FinanceService {
             'STUDENT_SCHEDULE_TOTAL_MISMATCH'
           );
         }
+        await this.applyEnrollmentMinimum(repository, input, Math.max(0, adjustedTuitionAmount - confirmedPaid));
         const override = await repository.createTuitionOverride(input);
         const overrideId = (override as { id: string }).id;
         // `createTuitionOverride` renvoie la ligne brute (student_id…) : le journal lit l'ajustement
@@ -845,6 +897,7 @@ export class FinanceService {
     schoolYearId: string;
     overrideTotalAmount?: number;
     discountAmount?: number;
+    enrollmentMinimumAmount?: number | null;
     reason: string;
     grantedByUserId: string;
     actorRole: string;
@@ -856,7 +909,7 @@ export class FinanceService {
       if (!current) {
         throw new FinanceModuleError('Aucun ajustement actif à modifier pour cet élève.', 404, 'TUITION_OVERRIDE_NOT_FOUND');
       }
-      const context = await service.getAmountDue(input.studentId, input.schoolYearId);
+      const context = await service.getAmountDueForAgreement(input.studentId, input.schoolYearId);
       if (input.discountAmount !== undefined && input.discountAmount > context.planTotalAmount) {
         throw new FinanceModuleError('La remise ne peut pas dépasser le montant du plan de scolarité.', 400, 'DISCOUNT_EXCEEDS_TUITION');
       }
@@ -869,6 +922,7 @@ export class FinanceService {
       if (schedule && !isValidCumulativeSchedule(schedule.scheduleSteps, adjustedTuitionAmount)) {
         throw new FinanceModuleError('Modifiez ou réinitialisez d’abord l’échéancier négocié : son total ne correspondrait plus à cet ajustement.', 409, 'STUDENT_SCHEDULE_TOTAL_MISMATCH');
       }
+      await this.applyEnrollmentMinimum(repository, input, Math.max(0, adjustedTuitionAmount - confirmedPaid));
       const closureReason = `Remplacé : ${input.reason}`;
       const withdrawn = await repository.withdrawTuitionOverride(current.id, input.grantedByUserId, closureReason);
       if (!withdrawn) throw new FinanceModuleError('Cet ajustement a été modifié entre-temps. Actualisez le registre.', 409, 'TUITION_OVERRIDE_CONCURRENT_UPDATE');
@@ -891,7 +945,7 @@ export class FinanceService {
   async previewTuitionOverrideWithdrawal(studentId: string, schoolYearId: string) {
     const activeOverride = await this.repository.getActiveTuitionOverride(studentId, schoolYearId);
     if (!activeOverride) throw new FinanceModuleError('Aucun ajustement actif à retirer pour cet élève.', 404, 'TUITION_OVERRIDE_NOT_FOUND');
-    const current = await this.getAmountDue(studentId, schoolYearId);
+    const current = await this.getAmountDueForAgreement(studentId, schoolYearId);
     const restoredTuitionAmount = current.planTotalAmount;
     const restoredTotalAmount = calculateStudentTotalDue({ planTotalAmount: restoredTuitionAmount });
     const confirmedPaid = await this.repository.getConfirmedPaid(studentId, schoolYearId);
@@ -924,7 +978,7 @@ export class FinanceService {
   }
 
   async getStudentTuitionSchedule(studentId: string, schoolYearId: string, includeReason = true) {
-    const due = await this.getAmountDue(studentId, schoolYearId);
+    const due = await this.getAmountDueForAgreement(studentId, schoolYearId);
     const agreement = await this.repository.getStudentTuitionScheduleAgreement(studentId, schoolYearId);
     const confirmedPaid = await this.repository.getConfirmedPaid(studentId, schoolYearId);
     const remainingToPlan = Math.max(0, Math.round((due.tuitionDue - confirmedPaid) * 100) / 100);
@@ -948,13 +1002,14 @@ export class FinanceService {
     actorUserId: string;
     actorRole: string;
     installments: Array<{ dueDate: string; amount: number }>;
+    enrollmentMinimumAmount?: number | null;
     /** Used only by the atomic C46 withdrawal flow, before the override is archived. */
     targetTuitionAmount?: number;
   }) {
     try {
       return await this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
-      const due = await new FinanceService(repository).getAmountDue(input.studentId, input.schoolYearId);
+      const due = await new FinanceService(repository).getAmountDueForAgreement(input.studentId, input.schoolYearId);
       const schoolYear = await repository.getSchoolYearDateRange(input.schoolYearId);
       if (!schoolYear) throw new FinanceModuleError('Année scolaire introuvable.', 404, 'SCHOOL_YEAR_NOT_FOUND');
       const tuitionAmount = input.targetTuitionAmount ?? due.tuitionDue;
@@ -997,6 +1052,7 @@ export class FinanceService {
         );
       }
       const previous = await repository.getStudentTuitionScheduleAgreement(input.studentId, input.schoolYearId);
+      await this.applyEnrollmentMinimum(repository, input, remainingToPlan);
       const agreement = await repository.replaceStudentTuitionSchedule({
         ...input,
         scheduleSteps,
@@ -1029,7 +1085,7 @@ export class FinanceService {
   }) {
     return this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
-      await new FinanceService(repository).getAmountDue(input.studentId, input.schoolYearId);
+      await new FinanceService(repository).getAmountDueForAgreement(input.studentId, input.schoolYearId);
       const deletedAgreement = await repository.deleteStudentTuitionSchedule(input.studentId, input.schoolYearId, input.actorUserId, input.reason);
       if (deletedAgreement) {
         await repository.recordStudentTuitionScheduleAudit({

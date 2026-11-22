@@ -27,6 +27,8 @@ export const studentsListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(20),
   school_year_id: z.uuid().optional(),
   include_blocked_reenrollments: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
+  /** Profils financiers : ajoute les élèves dont l'inscription attend la caisse (remise / échéancier avant paiement). */
+  include_pending_enrollments: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
   class_id: z.uuid().optional(),
   level_id: z.uuid().optional(),
   is_active: z
@@ -40,7 +42,7 @@ export const studentsListQuerySchema = z.object({
 });
 
 export const studentsExportQuerySchema = studentsListQuerySchema
-  .omit({ page: true, limit: true, include_blocked_reenrollments: true })
+  .omit({ page: true, limit: true, include_blocked_reenrollments: true, include_pending_enrollments: true })
   .extend({ enrollment_status: z.enum(['pending_cashier', 'pending_dossier', 'confirmed', 'blocked_unpaid']).optional() });
 
 export const createStudentBodySchema = z.object({
@@ -175,6 +177,8 @@ export type StudentRecord = {
   paymentSchoolYearId?: string;
   paymentSchoolYearLabel?: string;
   blockedReEnrollment?: boolean;
+  /** Inscription en attente de caisse pour l'année demandée (profils financiers uniquement). */
+  pendingEnrollment?: boolean;
 };
 
 export type StudentRecentAbsence = {

@@ -491,10 +491,14 @@ export const enrollments = tenant.table(
     confirmedByUserId: uuid('confirmed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
     // null = non renseigné (inscriptions antérieures à 0099).
     isRepeating: boolean('is_repeating'),
+    // Minimum personnalisé à verser pour confirmer l'inscription (remise / échéancier accordés avant la
+    // caisse). null = première échéance du plan de frais.
+    customMinimumAmount: numeric('custom_minimum_amount', { precision: 12, scale: 2 }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
   },
   (table) => ({
+    enrollmentsCustomMinimumPositive: check('enrollments_custom_minimum_positive', sql`${table.customMinimumAmount} IS NULL OR ${table.customMinimumAmount} > 0`),
     enrollmentsStudentYearUnique: unique('enrollments_student_year_unique').on(
       table.studentId,
       table.schoolYearId
@@ -1513,6 +1517,9 @@ export const documents = tenant.table(
       .notNull()
       .references(() => users.id),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .defaultNow(),
   },

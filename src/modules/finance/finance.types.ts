@@ -132,11 +132,18 @@ export const cancelPaymentBodySchema = z.object({
   reason: z.string().trim().min(1, 'Cancellation reason is required').max(1_000),
 }).strict();
 
+/**
+ * Minimum à verser pour confirmer une inscription en attente de caisse, à la place de la première
+ * échéance du plan. Absent = inchangé ; null = retour au minimum du plan. Refusé si l'inscription est déjà confirmée.
+ */
+export const enrollmentMinimumAmountSchema = positiveMoneySchema.nullable().optional();
+
 export const grantTuitionOverrideBodySchema = z.object({
   studentId: uuidSchema,
   schoolYearId: uuidSchema,
   overrideTotalAmount: moneySchema.optional(),
   discountAmount: moneySchema.optional(),
+  enrollmentMinimumAmount: enrollmentMinimumAmountSchema,
   reason: z.string().trim().min(1).max(1_000),
 }).strict().superRefine((value, context) => {
   const count = Number(value.overrideTotalAmount !== undefined) + Number(value.discountAmount !== undefined);
@@ -183,6 +190,7 @@ export type TuitionPlanCopyInput = z.infer<typeof tuitionPlanCopyBodySchema>;
 export const upsertStudentTuitionScheduleBodySchema = z.object({
   schoolYearId: uuidSchema,
   reason: z.string().trim().min(1, 'Le motif de l’accord est obligatoire').max(1_000),
+  enrollmentMinimumAmount: enrollmentMinimumAmountSchema,
   installments: z.array(z.object({
     dueDate: civilDateSchema,
     amount: positiveMoneySchema,
