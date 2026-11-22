@@ -4,6 +4,7 @@ import type { QueryResult, QueryResultRow } from 'pg';
 
 import type { PermissionKey } from '../../shared/types/index.js';
 import { logSwallowed } from '../../shared/observability/logger.js';
+import { SMS_MODE_SQL, type SchoolSmsMode } from '../../shared/utils/school-plan.js';
 
 type QueryExecutor = NodePgDatabase<Record<string, unknown>>;
 
@@ -30,7 +31,7 @@ type AssignmentCountRow = {
 type SchoolConfigRow = {
   name: string;
   subdomain: string;
-  plan: 'essential' | 'pro' | 'establishment';
+  sms_mode: SchoolSmsMode;
   city: string | null;
   address: string | null;
   teaching_type: string | null;
@@ -167,24 +168,24 @@ export class PermissionsRepository {
       SELECT
         tenants.name,
         tenants.subdomain,
-        tenants.plan,
+        ${SMS_MODE_SQL} AS sms_mode,
         tenants.city,
         tenants.address,
         tenants.teaching_type,
         tenants.max_users,
         tenants.max_admin_positions,
         COALESCE(tenants.can_edit_sms_template, false) AS can_edit_sms_template,
-        COALESCE(features.is_enabled, false) AS sms_enabled,
-        COALESCE(features.monetize_parent_alerts, false) AS monetize_parent_alerts,
+        COALESCE(f.is_enabled, false) AS sms_enabled,
+        COALESCE(f.monetize_parent_alerts, false) AS monetize_parent_alerts,
         COALESCE(tenants.allow_teacher_qr_skip, false) AS allow_teacher_qr_skip,
         COALESCE(tenants.teacher_late_tolerance_minutes, 15)::int AS teacher_late_tolerance_minutes,
         tenants.evaluation_grace_days,
         tenants.evaluation_late_days,
         tenants.logo_url,
         tenants.active_school_year
-        , COALESCE(features.student_assignment_enabled, false) AS student_assignment_enabled
+        , COALESCE(f.student_assignment_enabled, false) AS student_assignment_enabled
       FROM public.tenants tenants
-      LEFT JOIN public.school_sms_features features ON features.tenant_id = tenants.id
+      LEFT JOIN public.school_sms_features f ON f.tenant_id = tenants.id
       WHERE tenants.schema_name = ${schemaName}
       LIMIT 1
     `);

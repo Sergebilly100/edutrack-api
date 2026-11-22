@@ -1,12 +1,18 @@
 import { civilDateSchema, civilMonthSchema, orderedDateRange } from '../../shared/utils/date-validation.js';
 import { z } from 'zod';
+import type { SchoolPlanView } from './admin.school-plan.js';
+import {
+  SCHOOL_BILLING_CYCLES,
+  SCHOOL_PLAN_LIMITS,
+  SCHOOL_SMS_MODES,
+  type SchoolBillingCycle,
+  type SchoolSmsMode,
+} from '../../shared/utils/school-plan.js';
 
-const TENANT_PLAN_VALUES = ['essential', 'pro', 'establishment'] as const;
 const TENANT_STATUS_VALUES = ['trial', 'active', 'suspended', 'cancelled'] as const;
 const TEACHING_TYPE_VALUES = ['primaire', 'secondaire', 'superieur', 'mixte'] as const;
 const SMS_PROVIDER_VALUES = ['mock', 'infobip', 'africas_talking', 'twilio', 'smsmode', 'custom'] as const;
 
-export type TenantPlan = (typeof TENANT_PLAN_VALUES)[number];
 export type TenantStatus = (typeof TENANT_STATUS_VALUES)[number];
 export type TeachingType = (typeof TEACHING_TYPE_VALUES)[number];
 export type SmsProvider = (typeof SMS_PROVIDER_VALUES)[number];
@@ -14,13 +20,33 @@ export type SmsProvider = (typeof SMS_PROVIDER_VALUES)[number];
 export const listTenantsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(200).default(25),
-  plan: z.enum(TENANT_PLAN_VALUES).optional(),
+  sms_mode: z.enum(SCHOOL_SMS_MODES).optional(),
   status: z.enum(TENANT_STATUS_VALUES).optional(),
   churnRisk: z
     .union([z.boolean(), z.coerce.number().int().min(0).max(1), z.enum(['true', 'false'])])
     .transform((value) => (value === 'true' ? true : value === 'false' ? false : Boolean(value)))
     .optional(),
 });
+
+/**
+ * Plan personnalisé d'une école (étape 2 de la création, puis modification dans Facturation).
+ * La commission n'est exigée qu'en mode « abonnement » ; elle vaut 0 dans les autres modes.
+ */
+export const schoolPlanConfigSchema = z
+  .object({
+    amount_fcfa: z.coerce.number().int().min(0).max(SCHOOL_PLAN_LIMITS.maxAmountFcfa),
+    billing_cycle: z.enum(SCHOOL_BILLING_CYCLES),
+    max_teachers: z.coerce.number().int().min(1).max(SCHOOL_PLAN_LIMITS.maxTeachers),
+    max_staff: z.coerce.number().int().min(1).max(SCHOOL_PLAN_LIMITS.maxStaff),
+    sms_mode: z.enum(SCHOOL_SMS_MODES),
+    commission_pct: z.coerce.number().min(0).max(100).optional(),
+  })
+  .refine((value) => value.sms_mode !== 'subscription' || value.commission_pct !== undefined, {
+    message: 'La commission est requise quand les SMS passent par abonnement',
+    path: ['commission_pct'],
+  });
+
+export type SchoolPlanConfigBody = z.infer<typeof schoolPlanConfigSchema>;
 
 export const createSchoolBodySchema = z.object({
   name: z.string().trim().min(2).max(255),
@@ -42,8 +68,8 @@ export const createSchoolBodySchema = z.object({
     .regex(/^\d{2}\/\d{4} - \d{2}\/\d{4}$/, {
       message: 'Format attendu : MM/YYYY - MM/YYYY (ex: 09/2025 - 06/2026)',
     }),
-  plan: z.enum(TENANT_PLAN_VALUES).default('essential'),
-  monetizeParentAlerts: z.boolean().default(false),
+  // Étape 2 : plan personnalisé (remplace le plan catalogue et monetizeParentAlerts).
+  plan_config: schoolPlanConfigSchema,
   midYearOnboarding: z.boolean().default(false),
 });
 
@@ -90,24 +116,16 @@ export const updateSchoolDirectorBodySchema = z
     }
   );
 
-export const smsFeatureActivateBodySchema = z.object({
-  /** Absent : taux déjà défini pour l'école, sinon `DEFAULT_COMMISSION_PCT_AT_ACTIVATION`. */
-  commission_pct: z.coerce.number().min(0).max(100).optional(),
-});
-
+// Mode SMS et commission : plan de l'école (PUT /admin/schools/:tenantId/plan).
 export const smsFeatureConfigBodySchema = z
   .object({
-    commission_pct: z.coerce.number().min(0).max(100).optional(),
     sms_cap_per_student: z.coerce.number().int().min(0).max(10000).optional(),
-    monetizeParentAlerts: z.boolean().optional(),
     useRealHours: z.boolean().optional(),
     geoCheckEnabled: z.boolean().optional(),
   })
   .refine(
     (value) =>
-      value.commission_pct !== undefined ||
       value.sms_cap_per_student !== undefined ||
-      value.monetizeParentAlerts !== undefined ||
       value.useRealHours !== undefined ||
       value.geoCheckEnabled !== undefined,
     {
@@ -130,16 +148,15 @@ export const smsFeatureCommissionPaymentBodySchema = z.object({
 export const listSchoolsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(200).default(25),
-  plan: z.enum(TENANT_PLAN_VALUES).optional(),
+  sms_mode: z.enum(SCHOOL_SMS_MODES).optional(),
   status: z.enum(TENANT_STATUS_VALUES).optional(),
   search: z.string().trim().max(255).optional(),
 });
 
 export const updateSchoolConfigBodySchema = z
   .object({
+    // Quotas profs / staff : plan de l'école (PUT /admin/schools/:tenantId/plan).
     name: z.string().trim().min(2).max(255).optional(),
-    max_admin_positions: z.coerce.number().int().min(1).max(50).optional(),
-    max_users: z.coerce.number().int().min(1).max(500).optional(),
     max_sms_per_month: z.coerce.number().int().min(0).max(200000).optional(),
     city: z.string().trim().min(1).max(120).optional(),
     address: z.string().trim().min(3).max(255).optional(),
@@ -156,14 +173,11 @@ export const updateSchoolConfigBodySchema = z
       })
       .optional(),
     logo_url: z.string().trim().max(2_000_000).nullable().optional(),
-    plan: z.enum(TENANT_PLAN_VALUES).optional(),
     status: z.enum(TENANT_STATUS_VALUES).optional(),
   })
   .refine(
     (value) =>
       value.name !== undefined ||
-      value.max_admin_positions !== undefined ||
-      value.max_users !== undefined ||
       value.max_sms_per_month !== undefined ||
       value.city !== undefined ||
       value.address !== undefined ||
@@ -174,7 +188,6 @@ export const updateSchoolConfigBodySchema = z
       value.can_export_data !== undefined ||
       value.active_school_year !== undefined ||
       value.logo_url !== undefined ||
-      value.plan !== undefined ||
       value.status !== undefined,
     {
       message: 'At least one field must be provided',
@@ -182,13 +195,6 @@ export const updateSchoolConfigBodySchema = z
   );
 
 export type ListTenantsQuery = z.infer<typeof listTenantsQuerySchema>;
-export const updateSchoolSubscriptionBodySchema = z.object({
-  mrr_fcfa: z.coerce.number().int().min(0).optional(),
-  billing_cycle: z.enum(['monthly', 'annual']).optional(),
-}).refine((d) => d.mrr_fcfa !== undefined || d.billing_cycle !== undefined, {
-  message: 'At least one of mrr_fcfa or billing_cycle must be provided',
-});
-export type UpdateSchoolSubscriptionBody = z.infer<typeof updateSchoolSubscriptionBodySchema>;
 
 export type CreateSchoolBody = z.infer<typeof createSchoolBodySchema>;
 export type ListSchoolsQuery = z.infer<typeof listSchoolsQuerySchema>;
@@ -200,7 +206,7 @@ export type TenantListItem = {
   name: string;
   subdomain: string;
   schemaName: string;
-  plan: TenantPlan;
+  smsMode: SchoolSmsMode;
   status: TenantStatus;
   activeUsers48h: number;
   activeTeachers: number;
@@ -253,7 +259,7 @@ export type SchoolListItem = {
   tenantId: string;
   name: string;
   city: string | null;
-  plan: TenantPlan;
+  smsMode: SchoolSmsMode;
   status: TenantStatus;
   nbUsers: number;
   lastConnection: string | null;
@@ -276,7 +282,6 @@ export type SchoolDetailsResult = {
     name: string;
     subdomain: string;
     schemaName: string;
-    plan: TenantPlan;
     status: TenantStatus;
     city: string | null;
     address: string | null;
@@ -301,11 +306,11 @@ export type SchoolDetailsResult = {
     studentsCount: number;
     attendanceRecords30d: number;
     mrrFcfa: number;
-    planMonthlyPriceFcfa: number;
+    amountPerPeriodFcfa: number;
     subscriptionStartedAt: string | null;
     currentPeriodStart: string | null;
     currentPeriodEnd: string | null;
-    billingCycle: 'monthly' | 'annual' | null;
+    billingCycle: SchoolBillingCycle | null;
     paidCurrentPeriodFcfa: number;
     remainingCurrentPeriodFcfa: number;
     nextDueDate: string | null;
@@ -316,6 +321,7 @@ export type SchoolDetailsResult = {
     date: string;
     uniqueUsers: number;
   }>;
+  plan: SchoolPlanView;
 };
 
 export type SchoolPaymentReminderResult = {
@@ -331,8 +337,8 @@ export type AdminMetricsResult = {
     date: string;
     uniqueUsers: number;
   }>;
-  schoolsByPlan: Array<{
-    plan: TenantPlan;
+  schoolsBySmsMode: Array<{
+    smsMode: SchoolSmsMode;
     count: number;
   }>;
 };
@@ -364,10 +370,11 @@ export type RevenueSummaryResult = {
   schools: Array<{
     tenantId: string;
     school: string;
-    plan: TenantPlan;
+    smsMode: SchoolSmsMode;
     status: TenantStatus;
     mrrFcfa: number;
-    planPriceFcfa: number;
+    billingCycle: SchoolBillingCycle;
+    amountPerPeriodFcfa: number;
     effectiveMrr: number;
     collectedThisYearFcfa: number;
     overdueMonths: number;
@@ -402,6 +409,7 @@ export type SmsDashboardResult = {
   bySchool: Array<{
     tenantId: string;
     school: string;
+    smsMode: SchoolSmsMode;
     sent: number;
     quota: number;
     usedPct: number;
@@ -475,31 +483,10 @@ export const smsPlatformAuditQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
 
-export const planParamsSchema = z.object({
-  plan: z.enum(TENANT_PLAN_VALUES),
-});
-
-export const updatePlanCatalogBodySchema = z
-  .object({
-    monthly_price_fcfa: z.coerce.number().int().min(0).max(100_000_000).optional(),
-    max_users: z.coerce.number().int().min(1).max(5000).optional(),
-    max_admin_positions: z.coerce.number().int().min(1).max(500).optional(),
-  })
-  .refine(
-    (value) =>
-      value.monthly_price_fcfa !== undefined ||
-      value.max_users !== undefined ||
-      value.max_admin_positions !== undefined,
-    {
-      message: 'At least one field must be provided',
-    }
-  );
-
 export type UpdateSmsTemplateBody = z.infer<typeof updateSmsTemplateBodySchema>;
 export type MaintenanceConfigBody = z.infer<typeof maintenanceConfigSchema>;
 export type UpdateSmsPlatformConfigBody = z.infer<typeof updateSmsPlatformConfigBodySchema>;
 export type SmsPlatformAuditQuery = z.infer<typeof smsPlatformAuditQuerySchema>;
-export type UpdatePlanCatalogBody = z.infer<typeof updatePlanCatalogBodySchema>;
 
 export type SchoolUserItem = {
   id: string;
@@ -517,14 +504,6 @@ export type SchoolUsersResult = {
   director: SchoolUserItem | null;
   staff: SchoolUserItem[];
   teachers: SchoolUserItem[];
-};
-
-export type PlanCatalogItem = {
-  plan: TenantPlan;
-  monthlyPriceFcfa: number;
-  maxUsers: number;
-  maxAdminPositions: number;
-  updatedAt: string;
 };
 
 export type SmsPlatformConfigResult = {

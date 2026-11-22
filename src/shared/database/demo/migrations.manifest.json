@@ -124,5 +124,6 @@
   "0119_salary_record_contract_type.sql": "0adeb6539bf3e39a6d4cde014b835553a7dc06ddcc0b517d2d2db43101c7add6",
   "0120_documents_updated_at.sql": "9126c6e629e632e82795a1958e9755cf376735edf5cce5c28083d554aa76d3bc",
   "0121_enrollment_custom_minimum.sql": "626417f28326765013d67176484107b3a33e02925b4020a612a0014bbca0c49b",
-  "0122_room_qr_scan_count.sql": "a4dbd4181174027cb5ce4876961731e82ae49b22f41bafb921b46f93440f68ec"
+  "0122_room_qr_scan_count.sql": "a4dbd4181174027cb5ce4876961731e82ae49b22f41bafb921b46f93440f68ec",
+  "0123_school_custom_plan.sql": "dd31fca57e0e8e3a989a027710db333b21406de8fe7ca1114c8fde74015ce800"
 }

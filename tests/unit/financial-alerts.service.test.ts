@@ -51,6 +51,7 @@ describe('orchestration indépendante des canaux de relance', () => {
       wasReminderSentRecently: vi.fn().mockResolvedValue(false),
       insertInAppPaymentReminder: vi.fn().mockResolvedValue(1),
       insertAlertLog: vi.fn().mockResolvedValue(undefined),
+      isSmsSendingEnabled: vi.fn().mockResolvedValue(true),
     };
     const queue = { add: vi.fn().mockResolvedValue({ id: 'queued' }) };
     return { db, reminder, repository, queue, service: new FinancialAlertsService(repository as unknown as FinancialAlertsRepository, queue) };
@@ -72,6 +73,18 @@ describe('orchestration indépendante des canaux de relance', () => {
     expect(await f.service.runDailyOnDb(f.db, 'school_qa')).toEqual({ sentCount: 0, skippedCount: 0 });
     expect(f.queue.add).not.toHaveBeenCalled();
     expect(f.repository.insertAlertLog).toHaveBeenCalledWith(expect.objectContaining({ channel: 'sms', status: 'failed' }));
+  });
+
+  it('plan 1 (SMS désactivés) : aucun SMS en file, canal SMS noté en échec, in-app livré', async () => {
+    const f = fixture();
+    f.repository.isSmsSendingEnabled.mockResolvedValue(false);
+    expect(await f.service.runDailyOnDb(f.db, 'school_qa')).toEqual({ sentCount: 1, skippedCount: 0 });
+    expect(f.repository.isSmsSendingEnabled).toHaveBeenCalledWith('school_qa');
+    expect(f.queue.add).not.toHaveBeenCalled();
+    expect(f.repository.insertAlertLog.mock.calls.map(([log]) => ({ channel: log.channel, status: log.status, message: log.message }))).toEqual([
+      { channel: 'in_app', status: 'sent', message: expect.any(String) },
+      { channel: 'sms', status: 'failed', message: 'SMS désactivés par le plan de l’école' },
+    ]);
   });
 
   it('ne redépose aucun des canaux déjà livrés récemment', async () => {

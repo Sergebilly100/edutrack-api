@@ -11,6 +11,7 @@ import { logger } from '../../shared/observability/logger.js';
 import { listOperationalTenantSchemas } from '../../shared/queue/tenant-dispatch.js';
 import { processInBatches } from '../../shared/utils/batch-process.js';
 import { workerRunOptions } from '../../shared/queue/process-role.js';
+import { billingCycleMonthsSql } from '../../shared/utils/school-plan.js';
 
 const MAINTENANCE_TENANT_BATCH_SIZE = Number(process.env.SUBSCRIPTION_MAINTENANCE_BATCH_SIZE ?? 5);
 
@@ -49,7 +50,9 @@ export const createSubscriptionMaintenanceWorker = (
           END,
           current_period_end = CASE
             WHEN s.current_period_end <= expired_trials.trial_ends_at
-              THEN expired_trials.trial_ends_at + INTERVAL '1 month'
+              -- Une période du plan (mois, trimestre, semestre ou année).
+              THEN expired_trials.trial_ends_at
+                + make_interval(months => ${billingCycleMonthsSql(sql`s.billing_cycle`)})
             ELSE s.current_period_end
           END
         FROM expired_trials

@@ -19,7 +19,8 @@ import { logger, logSwallowed } from '../../shared/observability/logger.js';
 export const NOTIFICATIONS_QUEUE_NAME = 'notifications-sms';
 
 export type SmsResult = {
-  status: 'sent' | 'failed';
+  /** `skipped` : SMS retenu par le plan de l'école (plan 1), jamais retenté. */
+  status: 'sent' | 'failed' | 'skipped';
   providerRef?: string;
   errorMessage?: string;
   /**
@@ -524,6 +525,10 @@ export const processNotificationJob = async (
             logSwallowed('notifications.send', error);
             result = { status: 'failed' };
           }
+          if (result.status === 'skipped') {
+            await deps.repository.updateNotificationLogStatus(tx, { queueRef: data.queueRef, status: 'skipped_feature_disabled' });
+            return false;
+          }
           if (result.status !== 'sent') {
             if (attempt >= maxAttempts) {
               await deps.repository.updateNotificationLogStatus(tx, { queueRef: data.queueRef, status: 'failed' });
@@ -560,6 +565,10 @@ export const processNotificationJob = async (
               schemaName: data.schemaName,
             });
 
+        if (smsResult.status === 'skipped') {
+          await deps.repository.updateNotificationLogStatus(tenantDb, { queueRef: data.queueRef, status: 'skipped_feature_disabled' });
+          return;
+        }
         if (smsResult.status !== 'sent') {
           await deps.repository.updateNotificationLogStatus(tenantDb, { queueRef: data.queueRef, status: 'failed' });
           if (smsResult.retryable && attempt < maxAttempts) {

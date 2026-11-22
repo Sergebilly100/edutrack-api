@@ -202,7 +202,7 @@ describe('C8 super administrator school recovery', () => {
     expect(await queryTenant('SELECT id FROM payments WHERE student_id = $1', [profiles[0].id])).toHaveLength(1);
   });
   it('accepts a mapping author from another school and replays the platform-author migration safely', async () => {
-    const created = await request().post('/api/v1/admin/schools').set(admin).send({ name: `C8 cible ${suffix}`, subdomain: `c8-target-${suffix}`, city: 'Abidjan', address: 'Cocody', teaching_type: 'secondaire', director_name: 'Directrice cible', director_phone: '2250700009944', active_school_year: '09/2026 - 06/2027', plan: 'pro', midYearOnboarding: true });
+    const created = await request().post('/api/v1/admin/schools').set(admin).send({ name: `C8 cible ${suffix}`, subdomain: `c8-target-${suffix}`, city: 'Abidjan', address: 'Cocody', teaching_type: 'secondaire', director_name: 'Directrice cible', director_phone: '2250700009944', active_school_year: '09/2026 - 06/2027', plan_config: { amount_fcfa: 30000, billing_cycle: 'monthly', max_teachers: 20, max_staff: 5, sms_mode: 'free' }, midYearOnboarding: true });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
     await save('students', created.body.tenantId);
     const profile = await request().get(`${base('students', created.body.tenantId)}/profile`).set(admin);

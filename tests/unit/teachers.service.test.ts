@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const usersLimit = vi.hoisted(() => ({
+  lockTeacherQuota: vi.fn().mockResolvedValue({ activeTeachers: 0, maxUsers: 1000 }),
+}));
+
 vi.mock('../../src/shared/utils/users-limit.js', () => ({
   getMaxUsersBySchemaName: vi.fn().mockResolvedValue(1000),
+  lockTeacherQuota: usersLimit.lockTeacherQuota,
 }));
 
 import { TeachersModuleError, TeachersService } from '../../src/modules/teachers/teachers.service.js';
@@ -481,4 +486,36 @@ it('C10 never fails a successful assignment update because the homeroom reminder
   const result = await new TeachersService(repository as never).updateTeacher('teacher-1', { teaching_assignments: [{ subject_id: 'subject', class_id: 'class' }] });
   expect(result.id).toBe('teacher-1');
   expect(result.classes_without_homeroom_teacher).toEqual([]);
+});
+
+describe('plan de l’école : réactivation d’un professeur', () => {
+  const reactivate = async (quota: { activeTeachers: number; maxUsers: number }) => {
+    usersLimit.lockTeacherQuota.mockResolvedValueOnce(quota);
+    repository.getTeacherById.mockResolvedValue({ ...baseTeacher, is_active: false });
+    repository.updateTeacher.mockImplementationOnce(async (_id, _input, _actor, validate) => {
+      await validate({ ...repository, executor: 'tx' }, { ...baseTeacher, is_active: false });
+      return { ...baseTeacher, is_active: true };
+    });
+    return new TeachersService(repository as never).updateTeacher('teacher-1', { is_active: true });
+  };
+
+  it('refuse la réactivation quand le quota de professeurs est atteint (PLAN_LIMIT_REACHED)', async () => {
+    await expect(reactivate({ activeTeachers: 10, maxUsers: 10 })).rejects.toMatchObject({ code: 'PLAN_LIMIT_REACHED', statusCode: 403 });
+    expect(usersLimit.lockTeacherQuota).toHaveBeenLastCalledWith('tx');
+  });
+
+  it('accepte la réactivation sous le quota', async () => {
+    await expect(reactivate({ activeTeachers: 9, maxUsers: 10 })).resolves.toMatchObject({ is_active: true });
+  });
+
+  it('ne compte pas le quota pour une simple modification d’un professeur déjà actif', async () => {
+    usersLimit.lockTeacherQuota.mockClear();
+    repository.getTeacherById.mockResolvedValue(baseTeacher);
+    repository.updateTeacher.mockImplementationOnce(async (_id, _input, _actor, validate) => {
+      await validate({ ...repository, executor: 'tx' }, baseTeacher);
+      return baseTeacher;
+    });
+    await new TeachersService(repository as never).updateTeacher('teacher-1', { is_active: true, phone: '2250701234568' });
+    expect(usersLimit.lockTeacherQuota).not.toHaveBeenCalled();
+  });
 });

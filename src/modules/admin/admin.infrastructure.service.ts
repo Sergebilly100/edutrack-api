@@ -93,33 +93,13 @@ export const ensureAdminPublicInfrastructure = async (publicDb: TenantDb): Promi
     WHERE NOT EXISTS (SELECT 1 FROM public.app_settings);
   `));
 
+  // Plan personnalisé par école (migration 0123), garanti ici comme les autres colonnes
+  // de la console : public.plan_catalog (ancien catalogue Essential / Pro / Establishment)
+  // n'est plus créé ni lu.
   await publicDb.execute(sql.raw(`
-    CREATE TABLE IF NOT EXISTS public.plan_catalog (
-      plan tenant_plan PRIMARY KEY,
-      monthly_price_fcfa integer NOT NULL DEFAULT 0,
-      annual_price_fcfa integer NOT NULL DEFAULT 0,
-      default_billing_cycle billing_cycle NOT NULL DEFAULT 'monthly',
-      max_users integer NOT NULL DEFAULT 10,
-      max_admin_positions integer NOT NULL DEFAULT 5,
-      max_sms_per_month integer NOT NULL DEFAULT 2000,
-      updated_at timestamptz NOT NULL DEFAULT now()
-    );
-  `));
-
-  await publicDb.execute(sql.raw(`
-    INSERT INTO public.plan_catalog (
-      plan,
-      monthly_price_fcfa,
-      annual_price_fcfa,
-      default_billing_cycle,
-      max_users,
-      max_admin_positions,
-      max_sms_per_month
-    )
-    VALUES
-      ('essential', 15000, 162000, 'monthly', 5, 5, 2000),
-      ('pro', 30000, 324000, 'monthly', 20, 15, 6000),
-      ('establishment', 50000, 540000, 'monthly', 50, 30, 12000)
-    ON CONFLICT (plan) DO NOTHING;
+    ALTER TYPE public.billing_cycle ADD VALUE IF NOT EXISTS 'quarterly';
+    ALTER TYPE public.billing_cycle ADD VALUE IF NOT EXISTS 'semiannual';
+    ALTER TABLE public.subscriptions ADD COLUMN IF NOT EXISTS amount_per_period_fcfa integer;
+    ALTER TABLE public.school_sms_features ADD COLUMN IF NOT EXISTS sms_enabled boolean NOT NULL DEFAULT true;
   `));
 };

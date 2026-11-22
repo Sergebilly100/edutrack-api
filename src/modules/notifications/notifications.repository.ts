@@ -102,7 +102,7 @@ export type NotificationsRepository = {
     tenantDb: TenantDbLike,
     params: {
       queueRef: string;
-      status: 'queued' | 'sent' | 'failed' | 'delivered';
+      status: 'queued' | 'sent' | 'failed' | 'delivered' | 'skipped_feature_disabled';
       providerRef?: string;
       sentAt?: Date;
     }

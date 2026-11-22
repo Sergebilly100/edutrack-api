@@ -96,7 +96,7 @@ export class PermissionsService {
   async getCatalogue(schemaName: string) {
     const config = await this.requireSchoolConfig(schemaName);
     return buildPermissionCatalogue({
-      canEditSmsTemplate: config.can_edit_sms_template,
+      canEditSmsTemplate: config.can_edit_sms_template && config.sms_mode !== 'disabled',
       smsEnabled: config.sms_enabled,
       monetizeParentAlerts: config.monetize_parent_alerts,
     });
@@ -173,7 +173,7 @@ export class PermissionsService {
       school: {
         name: schoolConfig.name,
         subdomain: schoolConfig.subdomain,
-        plan: schoolConfig.plan,
+        smsMode: schoolConfig.sms_mode,
         city: schoolConfig.city ?? '',
         address: schoolConfig.address ?? '',
         teachingType: schoolConfig.teaching_type ?? 'general',
@@ -611,7 +611,8 @@ export const resolveEffectivePermissions = async (
   }
 
   const schoolConfig = await repository.getSchoolConfigBySchemaName(claims.schemaName);
-  const canEditSmsTemplate = schoolConfig?.can_edit_sms_template ?? false;
+  // Plan 1 (aucun SMS) : les modèles SMS n'ont plus d'objet, le droit n'est pas accordé.
+  const canEditSmsTemplate = (schoolConfig?.can_edit_sms_template ?? false) && schoolConfig?.sms_mode !== 'disabled';
   const monetizeParentAlerts = schoolConfig?.monetize_parent_alerts ?? false;
 
   if (claims.role === 'director') {

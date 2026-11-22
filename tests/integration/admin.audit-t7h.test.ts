@@ -7,7 +7,7 @@
  * - F-T7-34 : une suspension envoyée avec un changement de plan prend effet immédiatement.
  * - F-T7-35 : créer une école avec un sous-domaine déjà pris ne touche pas l'école existante.
  * - F-T7-36 : le directeur créé par le super-admin doit changer son mot de passe initial.
- * - F-T7-37 : l'import de professeurs respecte la limite du plan ; un changement de plan applique ses limites.
+ * - F-T7-37 : l'import de professeurs respecte la limite du plan ; les quotas sont portés par le plan de l'école.
  * - F-T7-38 : export complet des données d'une école ; le journal d'accès ne bloque plus la suppression.
  * - F-T7-39 : une action réservée au directeur n'est close que par lui.
  */
@@ -51,7 +51,7 @@ const schoolBody = (subdomain: string) => ({
   director_name: 'Directeur Audit',
   director_phone: `225${String(Date.now()).slice(-10)}`,
   active_school_year: '09/2026 - 06/2027',
-  plan: 'essential',
+  plan_config: { amount_fcfa: 30000, billing_cycle: 'monthly', max_teachers: 20, max_staff: 5, sms_mode: 'free' },
 });
 
 afterAll(async () => {
@@ -97,7 +97,7 @@ describe('F-T7-34 - routes héritées /admin/tenants et suspension', () => {
     expect((await request().get('/api/v1/permissions/me').set(director)).status).toBe(200);
 
     const patch = await request().patch(`/api/v1/admin/schools/${tenantId}/config`)
-      .set(await superAdminHeaders(tenantId)).send({ plan: 'essential', status: 'suspended' });
+      .set(await superAdminHeaders(tenantId)).send({ status: 'suspended' });
     expect(patch.status).toBe(200);
     try {
       const response = await request().get('/api/v1/permissions/me').set(director);
@@ -200,23 +200,23 @@ describe('F-T7-37 - limite du plan et import de professeurs', () => {
   });
 });
 
-describe('F-T7-37 - changement de plan', () => {
-  it('applique les limites du catalogue, sauf valeur saisie dans la même requête', async () => {
+describe('F-T7-37 - quotas portés par le plan de l’école (plan personnalisé, nov. 2026)', () => {
+  it('la configuration ne modifie plus les quotas ; seul PUT /plan les écrit', async () => {
     const tenantId = await ensureTenantRow({ maxUsers: 999 });
     const admin = await superAdminHeaders(tenantId);
-    const first = await request().patch(`/api/v1/admin/schools/${tenantId}/config`).set(admin).send({ plan: 'establishment' });
-    expect(first.status, JSON.stringify(first.body)).toBe(200);
-    const [catalog] = await queryPublic<{ max_users: number; max_admin_positions: number }>(
-      `SELECT max_users, max_admin_positions FROM public.plan_catalog WHERE plan = 'establishment'`
-    );
+    const config = await request().patch(`/api/v1/admin/schools/${tenantId}/config`).set(admin).send({ name: 'Audit T7h', max_users: 77 });
+    expect(config.status, JSON.stringify(config.body)).toBe(200);
+    const [unchanged] = await queryPublic<{ max_users: number }>(`SELECT max_users FROM public.tenants WHERE id = $1`, [tenantId]);
+    expect(unchanged!.max_users).toBe(999);
+
+    const plan = await request().put(`/api/v1/admin/schools/${tenantId}/plan`).set(admin).send({
+      amount_fcfa: 0, billing_cycle: 'monthly', max_teachers: 77, max_staff: 9, sms_mode: 'free',
+    });
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
     const [tenant] = await queryPublic<{ max_users: number; max_admin_positions: number }>(
       `SELECT max_users, max_admin_positions FROM public.tenants WHERE id = $1`, [tenantId]
     );
-    expect(tenant).toEqual(catalog);
-
-    await request().patch(`/api/v1/admin/schools/${tenantId}/config`).set(admin).send({ plan: 'essential', max_users: 77 });
-    const [manual] = await queryPublic<{ max_users: number }>(`SELECT max_users FROM public.tenants WHERE id = $1`, [tenantId]);
-    expect(manual!.max_users).toBe(77);
+    expect(tenant).toEqual({ max_users: 77, max_admin_positions: 9 });
   });
 });
 

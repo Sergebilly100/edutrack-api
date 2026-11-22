@@ -78,7 +78,7 @@ describe('mid-year onboarding flag (8a)', () => {
         director_name: 'Directrice Reprise',
         director_phone: '2250700000001',
         active_school_year: '09/2090 - 06/2091',
-        plan: 'pro',
+        plan_config: { amount_fcfa: 30000, billing_cycle: 'monthly', max_teachers: 20, max_staff: 5, sms_mode: 'free' },
         midYearOnboarding: true,
       });
     expect(response.status, JSON.stringify(response.body)).toBe(201);

@@ -1,6 +1,9 @@
 import { logger as appLogger } from '../../shared/observability/logger.js';
 import { withTenantSchema } from '../../shared/database/db.js';
 import { FinancialAlertsRepository, type FinancialAlertRule } from './financial-alerts.repository.js';
+import { SMS_DISABLED_BY_PLAN_MESSAGE } from '../../shared/utils/school-sms-gate.js';
+
+class SmsDisabledByPlanError extends Error {}
 
 type SmsQueueHandle = {
   add: (
@@ -53,6 +56,8 @@ export class FinancialAlertsService {
     if (!yearId) return { sentCount: 0, skippedCount: 0 };
 
     const due = await repository.listDueReminders(yearId);
+    // Plan 1 : le canal SMS est noté en échec au lieu d'être mis en file (aucun SMS ne part).
+    const smsAllowed = await repository.isSmsSendingEnabled(schemaName);
     let sentCount = 0;
     let skippedCount = 0;
     for (const reminder of due) {
@@ -76,6 +81,7 @@ export class FinancialAlertsService {
             });
             if (recipientCount === 0) throw new Error('Aucun compte parent actif lié à cet élève');
           } else {
+            if (!smsAllowed) throw new SmsDisabledByPlanError();
             if (!this.smsQueue || !reminder.parentPhone) throw new Error('Canal SMS indisponible');
             const queueRef = `fin-alert-${reminder.ruleId}-${reminder.studentId}-${Date.now()}`;
             await this.smsQueue.add('send-sms', {
@@ -89,14 +95,16 @@ export class FinancialAlertsService {
             channel, status: 'sent', message,
           });
           delivered = true;
-        } catch {
+        } catch (error) {
           // Aucun nom, numéro ou message fournisseur dans les logs applicatifs.
           appLogger.warn({ studentId: reminder.studentId, ruleId: reminder.ruleId, channel }, '[financial-alerts] canal indisponible');
           await repository.insertAlertLog({
             studentId: reminder.studentId, ruleId: reminder.ruleId,
             channel, status: 'failed', message: channel === 'in_app'
               ? 'Relance in-app non remise à un compte parent actif'
-              : 'Relance SMS non mise en file',
+              : error instanceof SmsDisabledByPlanError
+                ? SMS_DISABLED_BY_PLAN_MESSAGE
+                : 'Relance SMS non mise en file',
           }).catch(() => undefined);
         }
       }

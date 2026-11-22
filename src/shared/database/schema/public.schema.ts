@@ -44,7 +44,8 @@ export const subscriptionStatusEnum = pgEnum('subscription_status', [
   'cancelled',
 ]);
 
-export const billingCycleEnum = pgEnum('billing_cycle', ['monthly', 'annual']);
+// Périodicité du montant négocié (plan personnalisé, migration 0123).
+export const billingCycleEnum = pgEnum('billing_cycle', ['monthly', 'quarterly', 'semiannual', 'annual']);
 
 export const paymentProviderEnum = pgEnum('payment_provider', [
   'mtn_momo',
@@ -100,7 +101,10 @@ export const subscriptions = pgTable('subscriptions', {
     .notNull()
     .references(() => tenants.id, { onDelete: 'cascade' }),
   status: subscriptionStatusEnum('status').notNull(),
+  // Équivalent mensuel du montant négocié (amount_per_period_fcfa / nb de mois de la période).
   mrrFcfa: integer('mrr_fcfa').notNull().default(0),
+  // Montant négocié versé à chaque période (migration 0123).
+  amountPerPeriodFcfa: integer('amount_per_period_fcfa'),
   billingCycle: billingCycleEnum('billing_cycle').notNull().default('monthly'),
   currentPeriodStart: timestamp('current_period_start', {
     withTimezone: true,
@@ -183,6 +187,8 @@ export const schoolSmsFeatures = pgTable(
       .references(() => tenants.id, { onDelete: 'cascade' }),
     isEnabled: boolean('is_enabled').notNull().default(false),
     monetizeParentAlerts: boolean('monetize_parent_alerts').notNull().default(false),
+    // false = plan 1 : aucun SMS ne part pour l'école (portail parent ouvert), migration 0123.
+    smsEnabled: boolean('sms_enabled').notNull().default(true),
     commissionPct: numeric('commission_pct', { precision: 5, scale: 2 }).notNull().default('0'),
     smsCapPerStudent: integer('sms_cap_per_student').notNull().default(60),
     smsUnitPriceFcfa: integer('sms_unit_price_fcfa'),

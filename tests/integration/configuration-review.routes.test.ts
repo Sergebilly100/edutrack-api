@@ -159,7 +159,7 @@ describe('configuration: adresse et contrats API', () => {
       const response = await request().post('/api/v1/admin/schools').set(headers).send({
         name: 'École revue adresse', subdomain, city: 'Abidjan', address: 'Rue des écoles, Cocody',
         teaching_type: 'secondaire', director_name: 'Direction revue', director_phone: '2250709998888',
-        active_school_year: '09/2026 - 06/2027', plan: 'pro',
+        active_school_year: '09/2026 - 06/2027', plan_config: { amount_fcfa: 30000, billing_cycle: 'monthly', max_teachers: 20, max_staff: 5, sms_mode: 'free' },
       });
       expect(response.status).toBe(201);
       const details = await request().get(`/api/v1/admin/schools/${response.body.tenantId}`).set(headers);

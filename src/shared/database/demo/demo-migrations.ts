@@ -29,6 +29,9 @@ export function scopeDemoMigration(filename: string, content: string, schema: st
   // 0117 recopie dans public.tenants la tolérance réglée dans les règles de risque de l'école :
   // une démo neuve n'en a pas (colonne public créée par le lanceur principal), rien à recopier.
   if (filename === '0117_teacher_late_tolerance.sql') return [];
+  // 0123 (plan personnalisé) ne touche que des tables communes (colonnes créées par le lanceur
+  // principal) et reprend l'école en cours depuis public.tenants : une démo neuve n'y figure pas.
+  if (filename === '0123_school_custom_plan.sql') return [];
   // 0118 reprend l'historique des pointages depuis le journal des réglages (table commune) :
   // une démo neuve n'a aucun pointage, seule la colonne est créée (première instruction).
   if (filename === '0118_attendance_real_hours_snapshot.sql') {

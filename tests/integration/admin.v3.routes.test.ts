@@ -17,8 +17,7 @@ const mocks = vi.hoisted(() => ({
   listSmsTemplates: vi.fn(),
   upsertSmsTemplate: vi.fn(),
   deleteTenantSmsTemplate: vi.fn(),
-  activateSchoolSmsFeature: vi.fn(),
-  deactivateSchoolSmsFeature: vi.fn(),
+  updateSchoolPlan: vi.fn(),
   updateSchoolSmsFeatureConfig: vi.fn(),
   syncSchoolSmsCommission: vi.fn(),
   recordSchoolCommissionReceived: vi.fn(),
@@ -49,14 +48,17 @@ vi.mock('../../src/modules/admin/admin.service.js', async () => {
     listSmsTemplates: mocks.listSmsTemplates,
     upsertSmsTemplate: mocks.upsertSmsTemplate,
     deleteTenantSmsTemplate: mocks.deleteTenantSmsTemplate,
-    activateSchoolSmsFeature: mocks.activateSchoolSmsFeature,
-    deactivateSchoolSmsFeature: mocks.deactivateSchoolSmsFeature,
     updateSchoolSmsFeatureConfig: mocks.updateSchoolSmsFeatureConfig,
     syncSchoolSmsCommission: mocks.syncSchoolSmsCommission,
     recordSchoolCommissionReceived: mocks.recordSchoolCommissionReceived,
     getSchoolSmsFeatureStats: mocks.getSchoolSmsFeatureStats,
     getSmsFeatureGlobalStats: mocks.getSmsFeatureGlobalStats,
   };
+});
+
+vi.mock('../../src/modules/admin/admin.school-plan.js', async () => {
+  const actual = await vi.importActual('../../src/modules/admin/admin.school-plan.js');
+  return { ...actual, updateSchoolPlan: mocks.updateSchoolPlan };
 });
 
 vi.mock('../../src/shared/middleware/tenant.middleware.js', async () => {
@@ -153,12 +155,6 @@ beforeEach(() => {
   mocks.listSmsTemplates.mockResolvedValue([]);
   mocks.upsertSmsTemplate.mockResolvedValue(undefined);
   mocks.deleteTenantSmsTemplate.mockResolvedValue(undefined);
-  mocks.activateSchoolSmsFeature.mockResolvedValue({
-    is_enabled: true,
-    commission_pct: 15,
-    activated_at: '2026-04-29T00:00:00.000Z',
-  });
-  mocks.deactivateSchoolSmsFeature.mockResolvedValue({ is_enabled: false });
   mocks.updateSchoolSmsFeatureConfig.mockResolvedValue({
     is_enabled: true,
     commission_pct: 15,
@@ -223,13 +219,19 @@ describe('admin V3 routes', () => {
         director_phone: '2250700000001',
         director_email: 'directeur@test.ci',
         active_school_year: '09/2025 - 06/2026',
-        plan: 'pro',
+        plan_config: {
+          amount_fcfa: 450000, billing_cycle: 'quarterly', max_teachers: 35, max_staff: 4,
+          sms_mode: 'subscription', commission_pct: 20,
+        },
       },
     });
 
     expect(response.statusCode).toBe(201);
     expect(mocks.createSchool).toHaveBeenCalledTimes(1);
-    expect(mocks.createSchool.mock.calls[0]?.[1]).toMatchObject({ address: 'Rue des écoles, Cocody' });
+    expect(mocks.createSchool.mock.calls[0]?.[1]).toMatchObject({
+      address: 'Rue des écoles, Cocody',
+      plan_config: { amount_fcfa: 450000, billing_cycle: 'quarterly', sms_mode: 'subscription', commission_pct: 20 },
+    });
     expect(response.json().tenantId).toBe(TENANT_ID);
     await app.close();
   });
@@ -240,7 +242,7 @@ describe('admin V3 routes', () => {
       activeSchools: 1,
       mrrTotalFcfa: 120000,
       dauLast7d: [{ date: '2026-04-15', uniqueUsers: 12 }],
-      schoolsByPlan: [{ plan: 'pro', count: 1 }],
+      schoolsBySmsMode: [{ smsMode: 'free', count: 1 }],
     });
 
     const app = await buildApp();
@@ -462,30 +464,53 @@ describe('admin V3 routes', () => {
     await app.close();
   });
 
-  it('POST /api/v1/admin/schools/:tenantId/sms-feature/activate active la feature SMS', async () => {
+  it('POST /api/v1/admin/schools refuse une création sans plan (étape 2) ou plan 3 sans commission', async () => {
     const app = await buildApp();
-    const response = await app.inject({
-      method: 'POST',
-      url: `/api/v1/admin/schools/${TENANT_ID}/sms-feature/activate`,
-      payload: { commission_pct: 15 },
+    const school = {
+      name: 'Lycée Test', subdomain: 'lycee-test', city: 'Abidjan', address: 'Rue des écoles, Cocody',
+      teaching_type: 'secondaire', director_name: 'Directeur Test', director_phone: '2250700000001',
+      active_school_year: '09/2025 - 06/2026',
+    };
+    const withoutPlan = await app.inject({ method: 'POST', url: '/api/v1/admin/schools', payload: school });
+    expect(withoutPlan.statusCode).toBe(400);
+    const withoutCommission = await app.inject({
+      method: 'POST', url: '/api/v1/admin/schools',
+      payload: { ...school, plan_config: { amount_fcfa: 1, billing_cycle: 'monthly', max_teachers: 1, max_staff: 1, sms_mode: 'subscription' } },
     });
-
-    expect(response.statusCode).toBe(200);
-    expect(mocks.activateSchoolSmsFeature).toHaveBeenCalledTimes(1);
-    expect(response.json().is_enabled).toBe(true);
+    expect(withoutCommission.statusCode).toBe(400);
+    expect(mocks.createSchool).not.toHaveBeenCalled();
     await app.close();
   });
 
-  it('POST /api/v1/admin/schools/:tenantId/sms-feature/deactivate désactive la feature SMS', async () => {
+  it('PUT /api/v1/admin/schools/:tenantId/plan enregistre le plan personnalisé', async () => {
+    mocks.updateSchoolPlan.mockResolvedValue({ planNumber: 2, smsMode: 'free' });
     const app = await buildApp();
     const response = await app.inject({
-      method: 'POST',
-      url: `/api/v1/admin/schools/${TENANT_ID}/sms-feature/deactivate`,
+      method: 'PUT',
+      url: `/api/v1/admin/schools/${TENANT_ID}/plan`,
+      payload: { amount_fcfa: 600000, billing_cycle: 'annual', max_teachers: 50, max_staff: 6, sms_mode: 'free' },
     });
 
     expect(response.statusCode).toBe(200);
-    expect(mocks.deactivateSchoolSmsFeature).toHaveBeenCalledTimes(1);
-    expect(response.json().is_enabled).toBe(false);
+    expect(mocks.updateSchoolPlan).toHaveBeenCalledWith(
+      expect.anything(), TENANT_ID,
+      { amount_fcfa: 600000, billing_cycle: 'annual', max_teachers: 50, max_staff: 6, sms_mode: 'free' },
+      null
+    );
+    expect(response.json().plan.planNumber).toBe(2);
+    await app.close();
+  });
+
+  it('les anciennes routes du catalogue et d’activation SMS n’existent plus', async () => {
+    const app = await buildApp();
+    for (const [method, url] of [
+      ['GET', '/api/v1/admin/plans'],
+      ['POST', `/api/v1/admin/schools/${TENANT_ID}/sms-feature/activate`],
+      ['POST', `/api/v1/admin/schools/${TENANT_ID}/sms-feature/deactivate`],
+      ['PATCH', `/api/v1/admin/schools/${TENANT_ID}/subscription`],
+    ] as const) {
+      expect((await app.inject({ method, url })).statusCode, url).toBe(404);
+    }
     await app.close();
   });
 

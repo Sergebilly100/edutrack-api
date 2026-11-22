@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError, z } from 'zod';
 
 import { loadSchoolForExport, streamSchoolExport } from './admin.export.js';
+import { updateSchoolPlan } from './admin.school-plan.js';
 import {
   AdminModuleError,
   createSchoolBodySchema,
@@ -11,11 +12,10 @@ import {
   listTenantsQuerySchema,
   maintenanceConfigSchema,
   openSchoolYearBodySchema,
-  smsFeatureActivateBodySchema,
   smsFeatureCommissionPaymentBodySchema,
   smsFeatureConfigBodySchema,
   smsFeatureMonthQuerySchema,
-  planParamsSchema,
+  schoolPlanConfigSchema,
   schoolTenantIdParamsSchema,
   schoolUserParamsSchema,
   smsPlatformAuditQuerySchema,
@@ -25,13 +25,10 @@ import {
   updateSmsTemplateBodySchema,
   updateSchoolConfigBodySchema,
   updateSchoolDirectorBodySchema,
-  updateSchoolSubscriptionBodySchema,
-  updatePlanCatalogBodySchema,
 } from './admin.types.js';
 import {
   addManualPayment,
   clearAdminCache,
-  deactivateSchoolSmsFeature,
   createSchool,
   deleteTenantSmsTemplate,
   getAdminMetrics,
@@ -50,7 +47,6 @@ import {
   getSmsDashboard,
   getSmsPlatformConfig,
   getTenantStats,
-  listPlanCatalog,
   listAllRecentPayments,
   listSmsPlatformAudit,
   listSchoolPayments,
@@ -59,14 +55,11 @@ import {
   listTenants,
   openSchoolYear,
   updateMaintenanceConfig,
-  activateSchoolSmsFeature,
   recordSchoolCommissionReceived,
-  updatePlanCatalog,
   updateSmsPlatformConfig,
   upsertSmsTemplate,
   updateSchoolConfig,
   updateSchoolDirector,
-  updateSchoolSubscription,
   updateSchoolSmsFeatureConfig,
 } from './admin.service.js';
 import { MidyearImportError, type MidyearImportFactory } from '../../shared/import-mapping/midyear.types.js';
@@ -375,6 +368,22 @@ export default async function adminController(
     }
   );
 
+  // Plan personnalisé de l'école : montant négocié, périodicité, quotas, mode SMS, commission.
+  app.put(
+    '/api/v1/admin/schools/:tenantId/plan',
+    { preHandler: preHandlers },
+    async (request, reply) => {
+      try {
+        const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
+        const payload = schoolPlanConfigSchema.parse(request.body);
+        const plan = await updateSchoolPlan(ensurePublicDb(request), tenantId, payload, request.user?.userId ?? null);
+        return reply.send({ plan });
+      } catch (error) {
+        return handleError(reply, error, request);
+      }
+    }
+  );
+
   // ── Import « prise en main » (Tâche 8b) : moteur générique par mapping ────
   const midyearMappingProfileBodySchema = z.object({
     label: z.string().trim().min(1).max(255).optional(),
@@ -532,21 +541,6 @@ export default async function adminController(
     }
   );
 
-  app.patch(
-    '/api/v1/admin/schools/:tenantId/subscription',
-    { preHandler: preHandlers },
-    async (request, reply) => {
-      try {
-        const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
-        const payload = updateSchoolSubscriptionBodySchema.parse(request.body);
-        await updateSchoolSubscription(ensurePublicDb(request), tenantId, payload);
-        return reply.send({ success: true });
-      } catch (error) {
-        return handleError(reply, error, request);
-      }
-    }
-  );
-
   app.get(
     '/api/v1/admin/payments/recent',
     { preHandler: preHandlers },
@@ -612,40 +606,6 @@ export default async function adminController(
       try {
         const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
         const result = await sendSchoolPaymentReminder(ensurePublicDb(request), tenantId);
-        return reply.send(result);
-      } catch (error) {
-        return handleError(reply, error, request);
-      }
-    }
-  );
-
-  app.post(
-    '/api/v1/admin/schools/:tenantId/sms-feature/activate',
-    { preHandler: preHandlers },
-    async (request, reply) => {
-      try {
-        const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
-        const body = smsFeatureActivateBodySchema.parse(request.body);
-        const result = await activateSchoolSmsFeature(
-          ensurePublicDb(request),
-          tenantId,
-          body,
-          request.auth?.sub
-        );
-        return reply.send(result);
-      } catch (error) {
-        return handleError(reply, error, request);
-      }
-    }
-  );
-
-  app.post(
-    '/api/v1/admin/schools/:tenantId/sms-feature/deactivate',
-    { preHandler: preHandlers },
-    async (request, reply) => {
-      try {
-        const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
-        const result = await deactivateSchoolSmsFeature(ensurePublicDb(request), tenantId);
         return reply.send(result);
       } catch (error) {
         return handleError(reply, error, request);
@@ -790,25 +750,7 @@ export default async function adminController(
     }
   });
 
-  app.get('/api/v1/admin/plans', { preHandler: preHandlers }, async (request, reply) => {
-    try {
-      const items = await listPlanCatalog(ensurePublicDb(request));
-      return reply.send({ items });
-    } catch (error) {
-      return handleError(reply, error, request);
-    }
-  });
 
-  app.patch('/api/v1/admin/plans/:plan', { preHandler: preHandlers }, async (request, reply) => {
-    try {
-      const { plan } = planParamsSchema.parse(request.params);
-      const payload = updatePlanCatalogBodySchema.parse(request.body);
-      await updatePlanCatalog(ensurePublicDb(request), plan, payload);
-      return reply.send({ success: true });
-    } catch (error) {
-      return handleError(reply, error, request);
-    }
-  });
 
   app.get('/api/v1/admin/sms/dashboard', { preHandler: preHandlers }, async (request, reply) => {
     try {

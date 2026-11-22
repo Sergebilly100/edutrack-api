@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 
 import type { TenantDb } from '../../shared/database/db.js';
+import { isSchoolSmsSendingEnabled } from '../../shared/utils/school-sms-gate.js';
 
 type Rows<T> = { rows?: T[] };
 
@@ -32,6 +33,11 @@ export type FinancialAlertLog = {
 
 export class FinancialAlertsRepository {
   constructor(readonly db: TenantDb) {}
+
+  /** Plan de l'école : false en plan 1 (aucun SMS). */
+  isSmsSendingEnabled(schemaName: string): Promise<boolean> {
+    return isSchoolSmsSendingEnabled(this.db, schemaName);
+  }
 
   async getActiveSchoolYearId(): Promise<string | null> {
     const result = await this.db.execute<{ id: string }>(sql`

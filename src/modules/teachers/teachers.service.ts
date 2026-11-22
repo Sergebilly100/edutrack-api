@@ -368,6 +368,14 @@ export class TeachersService {
           if (input.teaching_assignments !== undefined && (lockedTeacher.is_blocked || !lockedTeacher.is_active || input.is_blocked === true || input.is_active === false)) {
             throw new TeachersModuleError('Un professeur bloqué ou inactif ne peut recevoir d’affectation', 409, 'TEACHER_UNAVAILABLE');
           }
+          // Plan de l'école : un compte réactivé entre dans le quota de professeurs,
+          // comme une création (même verrou, compté avant la réactivation).
+          if (input.is_active === true && !lockedTeacher.is_active) {
+            const quota = await lockTeacherQuota(repository.executor);
+            if (quota.activeTeachers >= quota.maxUsers) {
+              throw new TeachersModuleError('Limite du plan atteinte', 403, 'PLAN_LIMIT_REACHED');
+            }
+          }
           await this.assertTeachingAssignments(input.teaching_assignments, repository);
         }
       );

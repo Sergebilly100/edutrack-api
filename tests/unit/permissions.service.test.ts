@@ -396,6 +396,22 @@ describe('permissions.service resolveEffectivePermissions', () => {
     expect(result).toContain('settings.sms_templates');
   });
 
+  it('plan 1 (SMS désactivés) : settings.sms_templates absent même si IvoirEdu a autorisé les modèles', async () => {
+    repository.getSchoolConfigBySchemaName.mockResolvedValue({
+      can_edit_sms_template: true,
+      monetize_parent_alerts: false,
+      sms_mode: 'disabled',
+    });
+
+    const result = await resolveEffectivePermissions(repository as never, {
+      sub: 'dir-1',
+      role: 'director',
+      schemaName: 'school_sainte_marie',
+    });
+
+    expect(result).not.toContain('settings.sms_templates');
+  });
+
   it('director sans monetize_parent_alerts → permissions abonnements absentes', async () => {
     repository.getSchoolConfigBySchemaName.mockResolvedValue({
       can_edit_sms_template: false,

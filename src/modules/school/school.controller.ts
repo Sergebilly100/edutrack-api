@@ -13,16 +13,18 @@ import {
   extractHostname,
   resolveTenantFromHostname,
 } from '../../shared/tenancy/tenant-host.js';
+import { SMS_MODE_SQL, type SchoolSmsMode } from '../../shared/utils/school-plan.js';
 
 type TenantInfoRow = {
   id: string;
   name: string;
   subdomain: string;
-  plan: 'essential' | 'pro' | 'establishment';
+  sms_mode: SchoolSmsMode;
   city: string | null;
   address: string | null;
   teaching_type: 'primaire' | 'secondaire' | 'superieur' | 'mixte' | null;
   max_users: number;
+  max_admin_positions: number;
   student_label: string | null;
   director_title: string | null;
   max_sms_per_month: number | null;
@@ -165,18 +167,19 @@ const resolveSchemaNameFromPublicRequest = async (request: FastifyRequest): Prom
 
 const fetchSchoolInfoBySchema = async (schemaName: string) => {
   const tenantResult = await db.execute<TenantInfoRow>(sql`
-    SELECT t.id, t.name, t.subdomain, t.plan, t.city, t.address, t.teaching_type, t.max_users,
+    SELECT t.id, t.name, t.subdomain, ${SMS_MODE_SQL} AS sms_mode, t.city, t.address, t.teaching_type,
+           t.max_users, t.max_admin_positions,
            COALESCE(t.student_label, 'Élève') AS student_label,
            COALESCE(t.director_title, 'Directeur') AS director_title,
            COALESCE(t.max_sms_per_month, 2000) AS max_sms_per_month,
            COALESCE(t.can_edit_sms_template, false) AS can_edit_sms_template,
            COALESCE(t.can_export_data, true) AS can_export_data,
            COALESCE(t.allow_teacher_qr_skip, false) AS allow_teacher_qr_skip,
-           COALESCE(features.use_real_hours, false) AS use_real_hours,
-           COALESCE(features.geo_check_enabled, false) AS geo_check_enabled,
+           COALESCE(f.use_real_hours, false) AS use_real_hours,
+           COALESCE(f.geo_check_enabled, false) AS geo_check_enabled,
            t.onboarding_completed
     FROM public.tenants t
-    LEFT JOIN public.school_sms_features features ON features.tenant_id = t.id
+    LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
     WHERE t.schema_name = ${schemaName}
     LIMIT 1
   `);
@@ -195,16 +198,23 @@ const fetchSchoolInfoBySchema = async (schemaName: string) => {
         ORDER BY created_at ASC
         LIMIT 1
       `),
-      tenantDb.execute<{ count: number }>(sql`
-        SELECT COUNT(*)::int AS count
+      // Mêmes comptages que les contrôles de quota (lockTeacherQuota, countActiveAdministrativeUsers).
+      tenantDb.execute<{ count: number; teachers: number; staff: number }>(sql`
+        SELECT
+          COUNT(*)::int AS count,
+          COUNT(*) FILTER (WHERE role = 'teacher')::int AS teachers,
+          COUNT(*) FILTER (WHERE role::text IN ('secretary', 'staff'))::int AS staff
         FROM users
         WHERE is_active = true
       `),
     ]);
+    const counts = getRows<{ count: number; teachers: number; staff: number }>(usersCountResult)[0];
 
     return {
       directorPhone: getRows<DirectorPhoneRow>(directorResult)[0]?.phone ?? null,
-      currentUsers: getRows<{ count: number }>(usersCountResult)[0]?.count ?? 0,
+      currentUsers: counts?.count ?? 0,
+      currentTeachers: counts?.teachers ?? 0,
+      currentStaff: counts?.staff ?? 0,
     };
   });
 
@@ -212,10 +222,12 @@ const fetchSchoolInfoBySchema = async (schemaName: string) => {
     id: tenant.id,
     name: tenant.name,
     subdomain: tenant.subdomain,
-    plan: tenant.plan,
+    // Plan personnalisé : mode SMS (1 désactivé, 2 gratuit, 3 abonnement) et quotas.
+    sms_mode: tenant.sms_mode,
     city: tenant.city,
     teaching_type: tenant.teaching_type,
     max_users: tenant.max_users,
+    max_admin_positions: tenant.max_admin_positions,
     student_label: tenant.student_label,
     director_title: tenant.director_title,
     max_sms_per_month: tenant.max_sms_per_month ?? 2000,
@@ -225,6 +237,8 @@ const fetchSchoolInfoBySchema = async (schemaName: string) => {
     use_real_hours: tenant.use_real_hours ?? false,
     geo_check_enabled: tenant.geo_check_enabled ?? false,
     current_users: tenantMetrics.currentUsers,
+    current_teachers: tenantMetrics.currentTeachers,
+    current_staff: tenantMetrics.currentStaff,
     address: tenant.address ?? '',
     phone: tenantMetrics.directorPhone,
     onboarding_completed: tenant.onboarding_completed,

@@ -82,6 +82,58 @@ describe('notifications.queue', () => {
     });
   });
 
+  it('plan 1 : SMS retenu → journal skipped_feature_disabled, pas d’alerte QR marquée, pas de nouvel essai', async () => {
+    smsSender.mockResolvedValueOnce({ status: 'skipped', errorMessage: 'SMS désactivés par le plan de l’école' });
+
+    await expect(processNotificationJob(
+      {
+        type: 'send-sms',
+        to: '2250700000001',
+        recipientPhone: '2250700000001',
+        message: 'EduTrack: test',
+        notificationType: 'teacher_qr_mismatch',
+        schemaName: 'school_plan_un',
+        queueRef: 'notif-ref-plan-1',
+        qrAlertSentUpdate: { teacherId: 'teacher-1', scheduleId: 'schedule-1', date: '2026-04-14' },
+      },
+      { repository, smsSender, emailSender },
+      1,
+      3
+    )).resolves.toBeUndefined();
+
+    expect(repository.updateNotificationLogStatus).toHaveBeenCalledWith(tenantDb, {
+      queueRef: 'notif-ref-plan-1',
+      status: 'skipped_feature_disabled',
+    });
+    expect(repository.markQrAlertSent).not.toHaveBeenCalled();
+  });
+
+  it('plan 1 : identifiants parent retenus → skipped, sans échec ni access_sent_at', async () => {
+    smsSender.mockResolvedValueOnce({ status: 'skipped' });
+
+    await expect(processNotificationJob(
+      {
+        type: 'send-sms',
+        to: '2250700000001',
+        recipientPhone: '2250700000001',
+        message: 'Vos identifiants',
+        notificationType: 'parent_access_credentials',
+        schemaName: 'school_plan_un',
+        queueRef: 'notif-ref-plan-1-parent',
+        parentAccessSentUpdate: { parentId: '11111111-1111-4111-8111-111111111111' },
+      } as never,
+      { repository, smsSender, emailSender },
+      1,
+      3
+    )).resolves.toBeUndefined();
+
+    expect(repository.updateNotificationLogStatus).toHaveBeenCalledWith(tenantDb, {
+      queueRef: 'notif-ref-plan-1-parent',
+      status: 'skipped_feature_disabled',
+    });
+    expect(tenantDb.execute.mock.calls.some(([query]) => JSON.stringify(query).includes('access_sent_at'))).toBe(false);
+  });
+
   it('marque failed quand le provider retourne failed', async () => {
     smsSender.mockResolvedValueOnce({ status: 'failed', errorMessage: 'quota' });
 

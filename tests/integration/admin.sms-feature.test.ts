@@ -30,23 +30,26 @@ describe('admin sms-feature integration', () => {
     });
   });
 
-  it('POST activate → school_sms_features créé avec is_enabled=true', async () => {
-    const response = await request()
-      .post(`/api/v1/admin/schools/${tenantId}/sms-feature/activate`)
-      .set('authorization', `Bearer ${adminToken}`)
-      .send({ commission_pct: 15 });
+  const putPlan = (body: Record<string, unknown>) => request()
+    .put(`/api/v1/admin/schools/${tenantId}/plan`)
+    .set('authorization', `Bearer ${adminToken}`)
+    .send({ amount_fcfa: 90000, billing_cycle: 'quarterly', max_teachers: 50, max_staff: 5, ...body });
 
-    expect(response.status).toBe(200);
-    expect(response.body.is_enabled).toBe(true);
+  it('PUT plan 3 → service parents ouvert, monétisé, SMS autorisés, commission enregistrée', async () => {
+    const response = await putPlan({ sms_mode: 'subscription', commission_pct: 15 });
 
-    const rows = await queryPublic<{ is_enabled: boolean }>(
-      `SELECT is_enabled FROM public.school_sms_features WHERE tenant_id = $1::uuid LIMIT 1`,
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.plan).toMatchObject({ planNumber: 3, smsMode: 'subscription', commissionPct: 15 });
+
+    const rows = await queryPublic<{ is_enabled: boolean; monetize_parent_alerts: boolean; sms_enabled: boolean; commission_pct: string }>(
+      `SELECT is_enabled, monetize_parent_alerts, sms_enabled, commission_pct FROM public.school_sms_features WHERE tenant_id = $1::uuid LIMIT 1`,
       [tenantId]
     );
-    expect(rows[0]?.is_enabled).toBe(true);
+    expect(rows[0]).toMatchObject({ is_enabled: true, monetize_parent_alerts: true, sms_enabled: true });
+    expect(Number(rows[0]?.commission_pct)).toBe(15);
   });
 
-  it('POST deactivate → is_enabled=false, souscriptions intactes', async () => {
+  it('PUT plan 1 → SMS coupés, portail ouvert, souscriptions intactes', async () => {
     const context = getSeedContext();
     const parent = await queryTenant<{ id: string }>(
       `INSERT INTO ${tenantTable('parents')} (full_name, phone, password_hash, is_active) VALUES ('A4 Parent', '2250707777777', 'hash', true) RETURNING id::text`
@@ -62,12 +65,16 @@ describe('admin sms-feature integration', () => {
 
     const before = await queryTenant<{ count: number }>(`SELECT COUNT(*)::int AS count FROM ${tenantTable('parent_subscriptions')}`);
 
-    const response = await request()
-      .post(`/api/v1/admin/schools/${tenantId}/sms-feature/deactivate`)
-      .set('authorization', `Bearer ${adminToken}`);
+    const response = await putPlan({ sms_mode: 'disabled' });
 
     expect(response.status).toBe(200);
-    expect(response.body.is_enabled).toBe(false);
+    expect(response.body.plan).toMatchObject({ planNumber: 1, smsMode: 'disabled' });
+    const [feature] = await queryPublic<{ is_enabled: boolean; sms_enabled: boolean; commission_pct: string }>(
+      `SELECT is_enabled, sms_enabled, commission_pct FROM public.school_sms_features WHERE tenant_id = $1::uuid`, [tenantId]
+    );
+    // Portail parent ouvert, SMS coupés ; la commission négociée n'est pas réécrite hors plan 3.
+    expect(feature).toMatchObject({ is_enabled: true, sms_enabled: false });
+    expect(Number(feature?.commission_pct)).toBe(15);
 
     const after = await queryTenant<{ count: number }>(`SELECT COUNT(*)::int AS count FROM ${tenantTable('parent_subscriptions')}`);
     expect(after[0]?.count).toBe(before[0]?.count);
@@ -124,11 +131,8 @@ describe('admin sms-feature integration', () => {
     expect(auditRows[0]?.count).toBeGreaterThanOrEqual(2);
   });
 
-  it('GET global-stats liste les écoles avec feature activée', async () => {
-    await request()
-      .post(`/api/v1/admin/schools/${tenantId}/sms-feature/activate`)
-      .set('authorization', `Bearer ${adminToken}`)
-      .send({ commission_pct: 12 });
+  it('GET global-stats liste les écoles en plan 3', async () => {
+    expect((await putPlan({ sms_mode: 'subscription', commission_pct: 12 })).status).toBe(200);
 
     const response = await request()
       .get('/api/v1/admin/sms-feature/global-stats')
@@ -136,7 +140,9 @@ describe('admin sms-feature integration', () => {
 
     expect(response.status).toBe(200);
     expect(Array.isArray(response.body.items)).toBe(true);
-    expect(response.body.items.some((item: { tenant_id: string }) => item.tenant_id === tenantId)).toBe(true);
+    expect(response.body.items.find((item: { tenant_id: string }) => item.tenant_id === tenantId)).toMatchObject({
+      sms_mode: 'subscription', commission_pct: 12,
+    });
   }, 15000);
 
   it('GET commission-payments retourne les reversements admin.record_commission_received', async () => {

@@ -24,6 +24,8 @@ describe('defaultSmsSender', () => {
     delete process.env.ORANGE_SENDER_NAME;
     delete process.env.ORANGE_SMS_BASE_URL;
     delete process.env.ORANGE_TOKEN_URL;
+    // Plan de l'école (0123) : première lecture = envoi SMS autorisé (plans 2 et 3).
+    dbExecute.mockResolvedValueOnce({ rows: [{ allowed: true }] });
   });
 
   it("envoie via Africa's Talking quand le provider est configuré", async () => {
@@ -213,5 +215,24 @@ describe('defaultSmsSender', () => {
       body: { text: 'Test EduTrack smsmode' },
       from: 'EduTrack',
     });
+  });
+
+  it('plan 1 : SMS retenu (statut skipped), ni configuration lue ni fournisseur appelé', async () => {
+    dbExecute.mockReset();
+    dbExecute.mockResolvedValueOnce({ rows: [{ allowed: false }] });
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { defaultSmsSender } = await import('../../src/modules/notifications/notifications.service.js');
+    const result = await defaultSmsSender({
+      to: '+2250787380274',
+      message: 'Alerte absence',
+      type: 'teacher_qr_mismatch',
+      schemaName: 'school_plan_un',
+    });
+
+    expect(result).toEqual({ status: 'skipped', errorMessage: 'SMS désactivés par le plan de l’école' });
+    expect(dbExecute).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -127,13 +127,16 @@ describe('F-T4-05 - pagination, filtres et résumé en SQL', () => {
     });
   });
 
-  it('filtre par plan et statut en SQL (totaux identiques à la base)', async () => {
-    const expected = await truth(`t.plan = 'essential' AND t.status = 'trial'`);
+  // Plan personnalisé (nov. 2026) : le filtre « plan » porte sur le mode SMS du plan de l'école.
+  it('filtre par plan (mode SMS) et statut en SQL (totaux identiques à la base)', async () => {
+    // Plan 1 = aucun service parents ouvert avec SMS (les écoles fantômes n'ont pas de ligne).
+    const expected = await truth(`t.status = 'trial' AND NOT EXISTS (
+      SELECT 1 FROM public.school_sms_features f WHERE f.tenant_id = t.id AND f.is_enabled AND f.sms_enabled)`);
     expect(expected).toBeGreaterThanOrEqual(3);
     await withCountingDb(async (db) => {
-      const result = await listTenants(db, query({ plan: 'essential', status: 'trial', limit: 200 }));
+      const result = await listTenants(db, query({ sms_mode: 'disabled', status: 'trial', limit: 200 }));
       expect(result.pagination.total).toBe(expected);
-      expect(result.tenants.every((tenant) => tenant.plan === 'essential' && tenant.status === 'trial')).toBe(true);
+      expect(result.tenants.every((tenant) => tenant.smsMode === 'disabled' && tenant.status === 'trial')).toBe(true);
     });
   });
 
@@ -143,7 +146,7 @@ describe('F-T4-05 - pagination, filtres et résumé en SQL', () => {
       `SELECT COALESCE(SUM(mrr_fcfa), 0)::int AS total FROM public.subscriptions WHERE status IN ('active', 'past_due')`
     );
     await withCountingDb(async (db) => {
-      const filtered = await listTenants(db, query({ plan: 'essential', page: 2, limit: 1 }));
+      const filtered = await listTenants(db, query({ sms_mode: 'disabled', page: 2, limit: 1 }));
       expect(filtered.summary.activeTenants).toBe(active);
       expect(filtered.summary.trialTenants).toBe(trial);
       expect(filtered.summary.totalMrrFcfa).toBe(mrr!.total);

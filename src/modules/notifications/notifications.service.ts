@@ -52,6 +52,7 @@ import {
 } from '../subscriptions/subscriptions.repository.js';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import { formatDecimalHours } from '../../shared/utils/time.js';
+import { isSchoolSmsSendingEnabled, SMS_DISABLED_BY_PLAN_MESSAGE } from '../../shared/utils/school-sms-gate.js';
 import {
   approvedImpactSentence,
   isReducedHours,
@@ -488,6 +489,12 @@ const sendSmsmodeSms = async (params: {
 };
 
 export const defaultSmsSender: SmsSender = async ({ to, message, type, schemaName }) => {
+  // Plan 1 : point de sortie unique de tous les SMS, aucun ne part pour cette école.
+  if (!(await isSchoolSmsSendingEnabled(db, schemaName))) {
+    logger.info({ schemaName, type }, '[sms] skipped: SMS disabled by school plan');
+    return { status: 'skipped', errorMessage: SMS_DISABLED_BY_PLAN_MESSAGE };
+  }
+
   const config = await loadSmsPlatformConfig();
 
   if (config.smsMaintenanceMode) {

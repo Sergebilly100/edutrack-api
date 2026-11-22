@@ -9,7 +9,6 @@ import {
   type ListTenantsQuery,
   type OpenSchoolYearBody,
   type OpenedSchoolYear,
-  type PlanCatalogItem,
   type ListSchoolsQuery,
   type RevenueMetricsResult,
   type RevenueSummaryResult,
@@ -29,13 +28,11 @@ import {
   type TenantListResult,
   type TenantStatsResult,
   type UpdateSchoolDirectorBody,
-  type UpdatePlanCatalogBody,
   type UpdateSmsPlatformConfigBody,
   type UpdateSmsTemplateBody,
   type UpdateSchoolConfigBody,
   AdminModuleError,
 } from './admin.types.js';
-import { DEFAULT_COMMISSION_PCT_AT_ACTIVATION } from '../../shared/constants/commission.js';
 import { withTenantSchema, type TenantDb } from '../../shared/database/db.js';
 import { CHURN_WINDOW_MS, getCachedTenantChurnIds } from './admin.tenant-churn.js';
 import { logger, logSwallowed } from '../../shared/observability/logger.js';
@@ -46,13 +43,15 @@ import { invalidateTenantCache } from '../../shared/cache/tenant-cache.js';
 import { invalidateTenantStatusCache } from '../../shared/cache/tenant-status.js';
 import { processInBatches } from '../../shared/utils/batch-process.js';
 import { ensureAdminPublicInfrastructure } from './admin.infrastructure.service.js';
+import { readSchoolPlan, toSchoolPlanConfig, writeSchoolPlan } from './admin.school-plan.js';
+import { SCHOOL_SMS_MODES, SMS_MODE_SQL, type SchoolBillingCycle, type SchoolSmsMode } from '../../shared/utils/school-plan.js';
 
 type TenantRow = {
   id: string;
   name: string;
   subdomain: string;
   schema_name: string;
-  plan: TenantListItem['plan'];
+  sms_mode: SchoolSmsMode;
   status: TenantListItem['status'];
   estimated_mrr_fcfa: number;
   schema_exists?: boolean;
@@ -109,7 +108,6 @@ type SchoolLookupRow = {
   name: string;
   subdomain: string;
   schema_name: string;
-  plan: TenantListItem['plan'];
   status: TenantListItem['status'];
   city: string | null;
   address: string | null;
@@ -126,11 +124,10 @@ type SchoolLookupRow = {
   logo_url: string | null;
   created_at: Date;
   updated_at: Date;
-  plan_monthly_price_fcfa: number;
 };
 
-type SchoolPlanRow = {
-  plan: TenantListItem['plan'];
+type SchoolSmsModeRow = {
+  sms_mode: SchoolSmsMode;
   count: number;
 };
 
@@ -140,19 +137,11 @@ type SchoolRevenueRow = {
   payments_count: number;
 };
 
-type PlanCatalogRow = {
-  plan: TenantListItem['plan'];
-  monthly_price_fcfa: number;
-  max_users: number;
-  max_admin_positions: number;
-  updated_at: string;
-};
-
 type SchoolListRow = {
   id: string;
   name: string;
   city: string | null;
-  plan: TenantListItem['plan'];
+  sms_mode: SchoolSmsMode;
   status: TenantListItem['status'];
   nb_users: number;
   mrr_fcfa: number;
@@ -171,10 +160,11 @@ type RevenueSummaryRow = {
 type RevenueSchoolRow = {
   tenant_id: string;
   school: string;
-  plan: string;
+  sms_mode: SchoolSmsMode;
   status: string;
   mrr_fcfa: number;
-  plan_price_fcfa: number;
+  billing_cycle: SchoolBillingCycle | null;
+  amount_per_period_fcfa: number;
   effective_mrr: number;
   collected_this_year: number;
   overdue_months: number;
@@ -196,6 +186,7 @@ type SmsTemplateRow = {
 type SmsStatsBySchoolRow = {
   tenant_id: string;
   school: string;
+  sms_mode: SchoolSmsMode;
   sent: number;
   quota: number;
   used_pct: number;
@@ -306,12 +297,6 @@ const generateDirectorInitialPassword = (): string => randomBytes(8).toString('h
 const addDays = (date: Date, days: number): Date => {
   const copy = new Date(date);
   copy.setUTCDate(copy.getUTCDate() + days);
-  return copy;
-};
-
-const addMonths = (date: Date, months: number): Date => {
-  const copy = new Date(date);
-  copy.setUTCMonth(copy.getUTCMonth() + months);
   return copy;
 };
 
@@ -492,7 +477,7 @@ export const listTenants = async (
   const atRisk = sql`t.id = ANY(string_to_array(${atRiskCsv}::text, ',')::uuid[])`;
 
   const conditions: SQL[] = [];
-  if (query.plan) conditions.push(sql`t.plan = ${query.plan}`);
+  if (query.sms_mode) conditions.push(sql`${SMS_MODE_SQL} = ${query.sms_mode}`);
   if (query.status) conditions.push(sql`t.status = ${query.status}`);
   if (typeof query.churnRisk === 'boolean') {
     conditions.push(query.churnRisk ? atRisk : sql`NOT (${atRisk})`);
@@ -531,7 +516,10 @@ export const listTenants = async (
   }>(summaryResult)[0];
 
   const countResult = await publicDb.execute<{ total: number }>(sql`
-    SELECT COUNT(*)::int AS total FROM public.tenants t ${where}
+    SELECT COUNT(*)::int AS total
+    FROM public.tenants t
+    LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
+    ${where}
   `);
   const total = parseNumeric(getRows<{ total: number }>(countResult)[0]?.total);
 
@@ -545,13 +533,14 @@ export const listTenants = async (
       t.name,
       t.subdomain,
       t.schema_name,
-      t.plan,
+      ${SMS_MODE_SQL} AS sms_mode,
       t.status,
       COALESCE(s.estimated_mrr_fcfa, 0) AS estimated_mrr_fcfa,
       EXISTS (
         SELECT 1 FROM information_schema.schemata sc WHERE sc.schema_name = t.schema_name
       ) AS schema_exists
     FROM public.tenants t
+    LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
     ${mrrByTenant}
     ${where}
     ORDER BY t.created_at DESC, t.id
@@ -583,7 +572,7 @@ export const listTenants = async (
         name: tenant.name,
         subdomain: tenant.subdomain,
         schemaName: tenant.schema_name,
-        plan: tenant.plan,
+        smsMode: tenant.sms_mode,
         status: tenant.status,
         activeUsers48h: metrics.active_users_48h,
         activeTeachers: metrics.active_teachers,
@@ -726,10 +715,11 @@ type SchoolUsageMetrics = {
 
 type SchoolSubscriptionSnapshot = {
   mrrFcfa: number;
+  amountPerPeriodFcfa: number;
   subscriptionStartedAt: string | null;
   currentPeriodStart: string | null;
   currentPeriodEnd: string | null;
-  billingCycle: 'monthly' | 'annual' | null;
+  billingCycle: SchoolBillingCycle | null;
   paidCurrentPeriodFcfa: number;
   remainingCurrentPeriodFcfa: number;
   nextDueDate: string | null;
@@ -905,15 +895,17 @@ const getSchoolSubscriptionSnapshot = async (
 ): Promise<SchoolSubscriptionSnapshot> => {
   const result = await publicDb.execute<{
     mrr_fcfa: number;
+    amount_per_period_fcfa: number;
     subscription_started_at: string | null;
     current_period_start: string | null;
     current_period_end: string | null;
-    billing_cycle: 'monthly' | 'annual' | null;
+    billing_cycle: SchoolBillingCycle | null;
     next_due_date: string | null;
     paid_current_period_fcfa: number;
   }>(sql`
     SELECT
       COALESCE(s.mrr_fcfa, 0)::int AS mrr_fcfa,
+      COALESCE(s.amount_per_period_fcfa, s.mrr_fcfa, 0)::int AS amount_per_period_fcfa,
       s.created_at::text AS subscription_started_at,
       s.current_period_start::text AS current_period_start,
       s.current_period_end::text AS current_period_end,
@@ -935,23 +927,27 @@ const getSchoolSubscriptionSnapshot = async (
 
   const row = getRows<{
     mrr_fcfa: number;
+    amount_per_period_fcfa: number;
     subscription_started_at: string | null;
     current_period_start: string | null;
     current_period_end: string | null;
-    billing_cycle: 'monthly' | 'annual' | null;
+    billing_cycle: SchoolBillingCycle | null;
     next_due_date: string | null;
     paid_current_period_fcfa: number;
   }>(result)[0];
   const mrr = parseNumeric(row?.mrr_fcfa);
+  // Montant négocié dû sur la période en cours (mois, trimestre, semestre ou année).
+  const amountPerPeriodFcfa = parseNumeric(row?.amount_per_period_fcfa);
   const paidCurrentPeriodFcfa = parseNumeric(row?.paid_current_period_fcfa);
   return {
     mrrFcfa: mrr,
+    amountPerPeriodFcfa,
     subscriptionStartedAt: row?.subscription_started_at ?? null,
     currentPeriodStart: row?.current_period_start ?? null,
     currentPeriodEnd: row?.current_period_end ?? null,
     billingCycle: row?.billing_cycle ?? null,
     paidCurrentPeriodFcfa,
-    remainingCurrentPeriodFcfa: Math.max(0, mrr - paidCurrentPeriodFcfa),
+    remainingCurrentPeriodFcfa: Math.max(0, amountPerPeriodFcfa - paidCurrentPeriodFcfa),
     nextDueDate: row?.next_due_date ?? null,
   };
 };
@@ -983,11 +979,8 @@ export const createSchool = async (
     password: string;
   };
 }> => {
-  // Garantit que public.plan_catalog (et le reste de l'infra admin) existe avant
-  // toute lecture/écriture. Sans cet appel, la création d'école échoue avec
-  // "relation public.plan_catalog does not exist" tant qu'aucun autre endpoint
-  // (updateSchoolConfig, activateSchoolSmsFeature, etc.) n'a été appelé au moins
-  // une fois pour initialiser ces tables.
+  // Garantit l'infra admin (colonnes du plan personnalisé, etc.) avant toute écriture,
+  // même si aucun autre endpoint de la console n'a encore été appelé.
   await ensureAdminPublicInfrastructure(publicDb);
 
   const schemaName = toSchemaName(payload.subdomain);
@@ -1021,19 +1014,7 @@ export const createSchool = async (
   const now = new Date();
   const trialEndsAt = payload.trial_days > 0 ? addDays(now, payload.trial_days) : null;
   const tenantStatus = payload.trial_days > 0 ? 'trial' : 'active';
-  const subscriptionPeriodStart = trialEndsAt ?? now;
-  const subscriptionPeriodEnd = addMonths(subscriptionPeriodStart, 1);
-
-  const planRow = await publicDb.execute<{ max_users: number; max_admin_positions: number }>(sql`
-    SELECT max_users, max_admin_positions
-    FROM public.plan_catalog
-    WHERE plan = ${payload.plan}
-    LIMIT 1
-  `);
-  const planConfig = getRows<{ max_users: number; max_admin_positions: number }>(planRow)[0] ?? {
-    max_users: 10,
-    max_admin_positions: 5,
-  };
+  const planConfig = toSchoolPlanConfig(payload.plan_config);
 
   let tenantId: string | null = null;
   try {
@@ -1042,7 +1023,6 @@ export const createSchool = async (
         name,
         subdomain,
         schema_name,
-        plan,
         status,
         city,
         address,
@@ -1057,13 +1037,12 @@ export const createSchool = async (
         ${payload.name},
         ${payload.subdomain},
         ${schemaName},
-        ${payload.plan},
         ${tenantStatus}::tenant_status,
         ${payload.city},
         ${payload.address},
         ${payload.teaching_type},
-        ${planConfig.max_admin_positions},
-        ${planConfig.max_users},
+        ${planConfig.maxStaff},
+        ${planConfig.maxTeachers},
         ${payload.active_school_year},
         ${payload.midYearOnboarding},
         ${trialEndsAt}
@@ -1101,48 +1080,10 @@ export const createSchool = async (
       return director;
     });
 
-    await publicDb.execute(sql`
-      INSERT INTO public.subscriptions (
-        tenant_id,
-        status,
-        mrr_fcfa,
-        billing_cycle,
-        current_period_start,
-        current_period_end
-      )
-      VALUES (
-        ${tenant.id},
-        'active',
-        0,
-        'monthly',
-        ${subscriptionPeriodStart},
-        ${subscriptionPeriodEnd}
-      )
-    `);
-
+    // Étape 2 de la création : plan personnalisé (souscription + mode SMS). La première
+    // période démarre à la fin de l'essai.
     await ensureSchoolSmsFeatureMonetizationColumn(publicDb);
-    await publicDb.execute(sql`
-      INSERT INTO public.school_sms_features (
-        tenant_id,
-        is_enabled,
-        commission_pct,
-        sms_cap_per_student,
-        monetize_parent_alerts,
-        updated_at
-      )
-      VALUES (
-        ${tenant.id},
-        false,
-        0,
-        60,
-        ${payload.monetizeParentAlerts},
-        NOW()
-      )
-      ON CONFLICT (tenant_id)
-      DO UPDATE SET
-        monetize_parent_alerts = EXCLUDED.monetize_parent_alerts,
-        updated_at = NOW()
-    `);
+    await writeSchoolPlan(publicDb, tenant.id, planConfig, { periodStart: trialEndsAt ?? now });
 
     await invalidateTenantCache({ subdomain: payload.subdomain, schemaName });
 
@@ -1181,7 +1122,7 @@ export const listSchools = async (
   const page = query.page;
   const limit = query.limit;
   const offset = (page - 1) * limit;
-  const plan = query.plan ?? null;
+  const smsMode = query.sms_mode ?? null;
   const status = query.status ?? null;
   const search = query.search?.trim() ? query.search.trim() : null;
 
@@ -1189,7 +1130,8 @@ export const listSchools = async (
     WITH total AS (
       SELECT COUNT(*)::int AS cnt
       FROM public.tenants t
-      WHERE (${plan}::text IS NULL OR t.plan::text = ${plan})
+      LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
+      WHERE (${smsMode}::text IS NULL OR ${SMS_MODE_SQL} = ${smsMode})
         AND (${status}::text IS NULL OR t.status::text = ${status})
         AND (${search}::text IS NULL OR t.name ILIKE '%' || ${search} || '%')
     )
@@ -1197,7 +1139,7 @@ export const listSchools = async (
       t.id,
       t.name,
       t.city,
-      t.plan,
+      ${SMS_MODE_SQL} AS sms_mode,
       t.status,
       0::int AS nb_users,
       COALESCE(s.mrr_fcfa, 0)::int AS mrr_fcfa,
@@ -1212,8 +1154,9 @@ export const listSchools = async (
       ORDER BY created_at DESC
       LIMIT 1
     ) s ON true
+    LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
     CROSS JOIN total
-    WHERE (${plan}::text IS NULL OR t.plan::text = ${plan})
+    WHERE (${smsMode}::text IS NULL OR ${SMS_MODE_SQL} = ${smsMode})
       AND (${status}::text IS NULL OR t.status::text = ${status})
       AND (${search}::text IS NULL OR t.name ILIKE '%' || ${search} || '%')
     ORDER BY t.created_at DESC
@@ -1228,7 +1171,7 @@ export const listSchools = async (
       tenantId: row.id,
       name: row.name,
       city: row.city,
-      plan: row.plan,
+      smsMode: row.sms_mode,
       status: row.status,
       nbUsers: parseNumeric(row.nb_users),
       lastConnection: row.last_connection,
@@ -1253,7 +1196,6 @@ export const getSchoolDetails = async (
       t.name,
       t.subdomain,
       t.schema_name,
-      t.plan,
       t.status,
       t.city,
       t.address,
@@ -1269,10 +1211,8 @@ export const getSchoolDetails = async (
       t.active_school_year,
       t.logo_url,
       t.created_at,
-      t.updated_at,
-      COALESCE(pc.monthly_price_fcfa, 0) AS plan_monthly_price_fcfa
+      t.updated_at
     FROM public.tenants t
-    LEFT JOIN public.plan_catalog pc ON pc.plan = t.plan
     WHERE t.id = ${tenantId}
     LIMIT 1
   `);
@@ -1282,11 +1222,12 @@ export const getSchoolDetails = async (
     throw new Error('Tenant not found');
   }
 
-  const [usage, subscription, connectionHistory30d, lastPaymentReminderAt] = await Promise.all([
+  const [usage, subscription, connectionHistory30d, lastPaymentReminderAt, plan] = await Promise.all([
     getSchoolUsageMetrics(publicDb, tenant.schema_name),
     getSchoolSubscriptionSnapshot(publicDb, tenant.id),
     getSchoolConnectionHistory30d(publicDb, tenant.schema_name),
     getSchoolLastPaymentReminderAt(publicDb, tenant.schema_name),
+    readSchoolPlan(publicDb, tenant.id),
   ]);
 
   return {
@@ -1295,7 +1236,6 @@ export const getSchoolDetails = async (
       name: tenant.name,
       subdomain: tenant.subdomain,
       schemaName: tenant.schema_name,
-      plan: tenant.plan,
       status: tenant.status,
       city: tenant.city,
       address: tenant.address,
@@ -1320,7 +1260,7 @@ export const getSchoolDetails = async (
       studentsCount: usage.studentsCount,
       attendanceRecords30d: usage.attendanceRecords30d,
       mrrFcfa: subscription.mrrFcfa,
-      planMonthlyPriceFcfa: parseNumeric(tenant.plan_monthly_price_fcfa),
+      amountPerPeriodFcfa: subscription.amountPerPeriodFcfa,
       subscriptionStartedAt: subscription.subscriptionStartedAt,
       currentPeriodStart: subscription.currentPeriodStart,
       currentPeriodEnd: subscription.currentPeriodEnd,
@@ -1332,6 +1272,7 @@ export const getSchoolDetails = async (
       lastConnection: usage.lastConnection,
     },
     connectionHistory30d,
+    plan,
   };
 };
 
@@ -1531,39 +1472,6 @@ export const openSchoolYear = async (
   return opened;
 };
 
-export const updateSchoolSubscription = async (
-  publicDb: TenantDb,
-  tenantId: string,
-  payload: { mrr_fcfa?: number; billing_cycle?: 'monthly' | 'annual' }
-): Promise<void> => {
-  // Crée la subscription si elle n'existe pas encore
-  const existing = await publicDb.execute<{ id: string }>(sql`
-    SELECT id FROM public.subscriptions WHERE tenant_id = ${tenantId} ORDER BY created_at DESC LIMIT 1
-  `);
-  const row = getRows<{ id: string }>(existing)[0];
-
-  if (!row) {
-    const now = new Date();
-    const nextMonth = new Date(now);
-    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
-    await publicDb.execute(sql`
-      INSERT INTO public.subscriptions (tenant_id, status, mrr_fcfa, billing_cycle, current_period_start, current_period_end)
-      VALUES (${tenantId}, 'active', ${payload.mrr_fcfa ?? 0}, ${payload.billing_cycle ?? 'monthly'}, ${now}, ${nextMonth})
-    `);
-  } else {
-    if (payload.mrr_fcfa !== undefined) {
-      await publicDb.execute(sql`
-        UPDATE public.subscriptions SET mrr_fcfa = ${payload.mrr_fcfa} WHERE id = ${row.id}
-      `);
-    }
-    if (payload.billing_cycle !== undefined) {
-      await publicDb.execute(sql`
-        UPDATE public.subscriptions SET billing_cycle = ${payload.billing_cycle} WHERE id = ${row.id}
-      `);
-    }
-  }
-};
-
 export const getSchoolUsers = async (
   publicDb: TenantDb,
   tenantId: string
@@ -1701,7 +1609,6 @@ export const updateSchoolConfig = async (
     UPDATE public.tenants
     SET
       name = CASE WHEN ${payload.name !== undefined} THEN ${payload.name ?? null} ELSE name END,
-      plan = CASE WHEN ${payload.plan !== undefined} THEN ${payload.plan ?? null}::tenant_plan ELSE plan END,
       status = CASE WHEN ${payload.status !== undefined} THEN ${payload.status ?? null}::tenant_status ELSE status END,
       city = CASE WHEN ${payload.city !== undefined} THEN ${payload.city ?? null} ELSE city END,
       address = CASE WHEN ${payload.address !== undefined} THEN ${payload.address ?? null} ELSE address END,
@@ -1714,22 +1621,6 @@ export const updateSchoolConfig = async (
       director_title = CASE WHEN ${payload.director_title !== undefined}
         THEN ${payload.director_title ?? null}
         ELSE director_title END,
-      -- Audit F-T7-37 : un changement de plan applique les limites du catalogue,
-      -- sauf valeur saisie explicitement dans la même requête.
-      max_users = CASE WHEN ${payload.max_users !== undefined}
-        THEN ${payload.max_users ?? null}::integer
-        WHEN ${payload.plan !== undefined} THEN COALESCE(
-          (SELECT pc.max_users FROM public.plan_catalog pc WHERE pc.plan::text = ${payload.plan ?? null}::text LIMIT 1),
-          max_users)
-        ELSE max_users END,
-      max_admin_positions = CASE
-        WHEN ${payload.max_admin_positions !== undefined}
-          THEN ${payload.max_admin_positions ?? null}::integer
-        WHEN ${payload.plan !== undefined} THEN COALESCE(
-          (SELECT pc.max_admin_positions FROM public.plan_catalog pc WHERE pc.plan::text = ${payload.plan ?? null}::text LIMIT 1),
-          max_admin_positions)
-        ELSE max_admin_positions
-      END,
       max_sms_per_month = CASE WHEN ${payload.max_sms_per_month !== undefined}
         THEN ${payload.max_sms_per_month ?? null}::integer
         ELSE max_sms_per_month END,
@@ -1774,7 +1665,6 @@ export const getAdminMetrics = async (publicDb: TenantDb): Promise<AdminMetricsR
       t.name,
       t.subdomain,
       t.schema_name,
-      t.plan,
       t.status,
       t.city,
       t.teaching_type,
@@ -1797,18 +1687,20 @@ export const getAdminMetrics = async (publicDb: TenantDb): Promise<AdminMetricsR
   const usageByTenant = await mapWithConcurrency(tenants, TENANT_METRICS_CONCURRENCY, async (tenant) => {
     return {
       tenantId: tenant.id,
-      plan: tenant.plan,
       usage: await getSchoolUsageMetrics(publicDb, tenant.schema_name),
       dauLast7d: await getTenantDauLast7d(publicDb, tenant.schema_name),
     };
   });
 
-  const schoolPlanResult = await publicDb.execute<SchoolPlanRow>(sql`
-    SELECT plan, COUNT(*)::int AS count
-    FROM public.tenants
-    GROUP BY plan
-    ORDER BY plan
+  const smsModeResult = await publicDb.execute<SchoolSmsModeRow>(sql`
+    SELECT ${SMS_MODE_SQL} AS sms_mode, COUNT(*)::int AS count
+    FROM public.tenants t
+    LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
+    GROUP BY 1
   `);
+  const countBySmsMode = new Map(
+    getRows<SchoolSmsModeRow>(smsModeResult).map((row) => [row.sms_mode, parseNumeric(row.count)])
+  );
 
   const mrrResult = await publicDb.execute<{ total_mrr: number }>(sql`
     SELECT COALESCE(SUM(s.mrr_fcfa), 0)::int AS total_mrr
@@ -1844,9 +1736,10 @@ export const getAdminMetrics = async (publicDb: TenantDb): Promise<AdminMetricsR
     }).length,
     mrrTotalFcfa: parseNumeric(mrrRow?.total_mrr),
     dauLast7d,
-    schoolsByPlan: getRows<SchoolPlanRow>(schoolPlanResult).map((row) => ({
-      plan: row.plan,
-      count: parseNumeric(row.count),
+    // Toujours les trois plans, dans l'ordre 1, 2, 3 (graphique du tableau de bord).
+    schoolsBySmsMode: SCHOOL_SMS_MODES.map((smsMode) => ({
+      smsMode,
+      count: countBySmsMode.get(smsMode) ?? 0,
     })),
   };
 };
@@ -1929,7 +1822,7 @@ export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSumm
       LEFT JOIN mrr_snap ms ON ms.month_key = m.month_key
       ORDER BY m.month_key ASC
     `),
-    // Tableau par école : effective MRR (configuré ou plan catalog), encaissé cette année, mois impayés, retard FCFA
+    // Tableau par école : équivalent mensuel du montant négocié, encaissé cette année, mois impayés, retard FCFA
     publicDb.execute<RevenueSchoolRow>(sql`
       WITH sy_start AS (
         SELECT CASE
@@ -1939,25 +1832,21 @@ export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSumm
         END AS v
       ),
       effective_mrr AS (
-        -- MRR réel configuré, sinon prix du plan catalog
+        -- Plan personnalisé : mrr_fcfa = montant négocié / nb de mois de la période (migration 0123).
         SELECT
           t.id AS tenant_id,
-          COALESCE(
-            NULLIF(s.mrr_fcfa, 0),
-            pc.monthly_price_fcfa,
-            0
-          )::int AS effective_mrr,
+          COALESCE(s.mrr_fcfa, 0)::int AS effective_mrr,
           s.mrr_fcfa::int AS raw_mrr,
-          COALESCE(pc.monthly_price_fcfa, 0)::int AS plan_price,
+          s.billing_cycle::text AS billing_cycle,
+          COALESCE(s.amount_per_period_fcfa, 0)::int AS amount_per_period_fcfa,
           s.momo_phone
         FROM public.tenants t
         LEFT JOIN LATERAL (
-          SELECT mrr_fcfa, momo_phone
+          SELECT mrr_fcfa, amount_per_period_fcfa, billing_cycle, momo_phone
           FROM public.subscriptions
           WHERE tenant_id = t.id AND status IN ('active', 'past_due')
           ORDER BY created_at DESC LIMIT 1
         ) s ON true
-        LEFT JOIN public.plan_catalog pc ON pc.plan = t.plan
       ),
       payments_ytd AS (
         SELECT
@@ -2002,10 +1891,11 @@ export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSumm
       SELECT
         t.id::text AS tenant_id,
         t.name AS school,
-        t.plan::text AS plan,
+        ${SMS_MODE_SQL} AS sms_mode,
         t.status::text AS status,
         em.raw_mrr AS mrr_fcfa,
-        em.plan_price AS plan_price_fcfa,
+        em.billing_cycle,
+        em.amount_per_period_fcfa,
         em.effective_mrr,
         COALESCE(py.collected_this_year, 0)::int AS collected_this_year,
         COALESCE(od.overdue_months, 0)::int AS overdue_months,
@@ -2018,6 +1908,7 @@ export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSumm
         END AS payment_mode
       FROM public.tenants t
       JOIN effective_mrr em ON em.tenant_id = t.id
+      LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
       LEFT JOIN payments_ytd py ON py.tenant_id = t.id
       LEFT JOIN overdue_data od ON od.tenant_id = t.id
       ORDER BY od.overdue_months DESC NULLS LAST, t.name ASC
@@ -2042,7 +1933,7 @@ export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSumm
         SELECT
           COUNT(DISTINCT sub.tenant_id)::int AS schools_count,
           SUM(
-            COALESCE(NULLIF(sub.mrr_fcfa,0), pc.monthly_price_fcfa, 0) *
+            sub.mrr_fcfa *
             (
               SELECT COUNT(*) FROM generate_series(
                 (SELECT v FROM sy_start),
@@ -2059,11 +1950,8 @@ export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSumm
             )
           )::int AS total_overdue_fcfa
         FROM public.subscriptions sub
-        LEFT JOIN public.plan_catalog pc ON pc.plan = (
-          SELECT t2.plan FROM public.tenants t2 WHERE t2.id = sub.tenant_id
-        )
         WHERE sub.status IN ('active', 'past_due')
-          AND COALESCE(NULLIF(sub.mrr_fcfa,0), pc.monthly_price_fcfa, 0) > 0
+          AND sub.mrr_fcfa > 0
       )
       SELECT
         (
@@ -2119,10 +2007,11 @@ export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSumm
     schools: getRows<RevenueSchoolRow>(schoolsResult).map((row) => ({
       tenantId: row.tenant_id,
       school: row.school,
-      plan: row.plan as TenantListItem['plan'],
+      smsMode: row.sms_mode,
       status: row.status as TenantListItem['status'],
       mrrFcfa: parseNumeric(row.mrr_fcfa),
-      planPriceFcfa: parseNumeric(row.plan_price_fcfa),
+      billingCycle: row.billing_cycle ?? 'monthly',
+      amountPerPeriodFcfa: parseNumeric(row.amount_per_period_fcfa),
       effectiveMrr: parseNumeric(row.effective_mrr),
       collectedThisYearFcfa: parseNumeric(row.collected_this_year),
       overdueMonths: parseNumeric(row.overdue_months),
@@ -2137,58 +2026,6 @@ export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSumm
 // ────────────────────────────────────────────────────────────────────────
 // SECTION - PLANS CATALOG
 // ────────────────────────────────────────────────────────────────────────
-
-export const listPlanCatalog = async (publicDb: TenantDb): Promise<PlanCatalogItem[]> => {
-  await ensureAdminPublicInfrastructure(publicDb);
-  const result = await publicDb.execute<PlanCatalogRow>(sql`
-    SELECT
-      plan::text AS plan,
-      monthly_price_fcfa,
-      max_users,
-      max_admin_positions,
-      updated_at::text
-    FROM public.plan_catalog
-    ORDER BY plan ASC
-  `);
-
-  return getRows<PlanCatalogRow>(result).map((row) => ({
-    plan: row.plan,
-    monthlyPriceFcfa: parseNumeric(row.monthly_price_fcfa),
-    maxUsers: parseNumeric(row.max_users),
-    maxAdminPositions: parseNumeric(row.max_admin_positions),
-    updatedAt: row.updated_at,
-  }));
-};
-
-export const updatePlanCatalog = async (
-  publicDb: TenantDb,
-  plan: TenantListItem['plan'],
-  payload: UpdatePlanCatalogBody
-): Promise<void> => {
-  await ensureAdminPublicInfrastructure(publicDb);
-  await publicDb.execute(sql`
-    INSERT INTO public.plan_catalog (
-      plan,
-      monthly_price_fcfa,
-      max_users,
-      max_admin_positions,
-      updated_at
-    )
-    VALUES (
-      ${plan},
-      ${payload.monthly_price_fcfa ?? 0},
-      ${payload.max_users ?? 10},
-      ${payload.max_admin_positions ?? 5},
-      NOW()
-    )
-    ON CONFLICT (plan)
-    DO UPDATE SET
-      monthly_price_fcfa = CASE WHEN ${payload.monthly_price_fcfa !== undefined} THEN ${payload.monthly_price_fcfa ?? null}::integer ELSE plan_catalog.monthly_price_fcfa END,
-      max_users = CASE WHEN ${payload.max_users !== undefined} THEN ${payload.max_users ?? null}::integer ELSE plan_catalog.max_users END,
-      max_admin_positions = CASE WHEN ${payload.max_admin_positions !== undefined} THEN ${payload.max_admin_positions ?? null}::integer ELSE plan_catalog.max_admin_positions END,
-      updated_at = NOW()
-  `);
-};
 
 // ────────────────────────────────────────────────────────────────────────
 // SECTION - PAYMENTS
@@ -2479,17 +2316,15 @@ export const sendSchoolPaymentReminder = async (
 export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardResult> => {
   await ensureAdminPublicInfrastructure(publicDb);
 
-  const tenantsResult = await publicDb.execute<{ id: string; name: string; schema_name: string; max_sms_per_month: number }>(sql`
-    SELECT id, name, schema_name, COALESCE(max_sms_per_month, 2000)::int AS max_sms_per_month
-    FROM public.tenants
-    ORDER BY name ASC
+  type SmsDashboardTenantRow = { id: string; name: string; schema_name: string; max_sms_per_month: number; sms_mode: SchoolSmsMode };
+  const tenantsResult = await publicDb.execute<SmsDashboardTenantRow>(sql`
+    SELECT t.id, t.name, t.schema_name, COALESCE(t.max_sms_per_month, 2000)::int AS max_sms_per_month,
+           ${SMS_MODE_SQL} AS sms_mode
+    FROM public.tenants t
+    LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
+    ORDER BY t.name ASC
   `);
-  const tenants = getRows<{
-    id: string;
-    name: string;
-    schema_name: string;
-    max_sms_per_month: number;
-  }>(tenantsResult);
+  const tenants = getRows<SmsDashboardTenantRow>(tenantsResult);
 
   const bySchool: SmsStatsBySchoolRow[] = [];
   const history: SmsHistoryRow[] = [];
@@ -2529,6 +2364,7 @@ export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardR
         bySchool.push({
           tenant_id: tenant.id,
           school: tenant.name,
+          sms_mode: tenant.sms_mode,
           sent: parseNumeric(stats.sent),
           quota: tenant.max_sms_per_month,
           used_pct: usedPct,
@@ -2556,6 +2392,7 @@ export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardR
         bySchool.push({
           tenant_id: tenant.id,
           school: tenant.name,
+          sms_mode: tenant.sms_mode,
           sent: 0,
           quota: tenant.max_sms_per_month,
           used_pct: 0,
@@ -2574,6 +2411,7 @@ export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardR
     bySchool: bySchool.map((row) => ({
       tenantId: row.tenant_id,
       school: row.school,
+      smsMode: row.sms_mode,
       sent: row.sent,
       quota: row.quota,
       usedPct: row.used_pct,
@@ -2869,76 +2707,11 @@ const ensureSchoolSmsFeatureMonetizationColumn = async (publicDb: TenantDb): Pro
 // SECTION - SCHOOL-LEVEL SMS FEATURE + COMMISSIONS
 // ────────────────────────────────────────────────────────────────────────
 
-export const activateSchoolSmsFeature = async (
-  publicDb: TenantDb,
-  tenantId: string,
-  payload: { commission_pct?: number },
-  adminId?: string
-): Promise<{ is_enabled: boolean; commission_pct: number; activated_at: string }> => {
-  await ensureAdminPublicInfrastructure(publicDb);
-  await getTenantById(publicDb, tenantId);
-
-  const result = await publicDb.execute<{
-    is_enabled: boolean;
-    commission_pct: string | number;
-    activated_at: string;
-  }>(sql`
-    INSERT INTO public.school_sms_features (
-      tenant_id, is_enabled, commission_pct, activated_at, activated_by, updated_at
-    )
-    VALUES (${tenantId}::uuid, true, ${payload.commission_pct ?? DEFAULT_COMMISSION_PCT_AT_ACTIVATION}, NOW(), ${adminId ?? null}::uuid, NOW())
-    ON CONFLICT (tenant_id)
-    DO UPDATE SET
-      is_enabled = true,
-      -- Taux fourni > taux déjà défini (> 0) > taux par défaut à l'activation. 0 = jamais défini (valeur de départ).
-      commission_pct = CASE
-        WHEN ${payload.commission_pct !== undefined} THEN ${payload.commission_pct ?? 0}
-        WHEN public.school_sms_features.commission_pct > 0 THEN public.school_sms_features.commission_pct
-        ELSE ${DEFAULT_COMMISSION_PCT_AT_ACTIVATION}
-      END,
-      activated_at = NOW(),
-      activated_by = EXCLUDED.activated_by,
-      updated_at = NOW()
-    RETURNING is_enabled, commission_pct, activated_at::text
-  `);
-  const row = getRows<{
-    is_enabled: boolean;
-    commission_pct: string | number;
-    activated_at: string;
-  }>(result)[0]!;
-  return {
-    is_enabled: row.is_enabled,
-    commission_pct: parseNumeric(row.commission_pct),
-    activated_at: row.activated_at,
-  };
-};
-
-export const deactivateSchoolSmsFeature = async (
-  publicDb: TenantDb,
-  tenantId: string
-): Promise<{ is_enabled: boolean }> => {
-  await ensureAdminPublicInfrastructure(publicDb);
-  await getTenantById(publicDb, tenantId);
-
-  await publicDb.execute(sql`
-    INSERT INTO public.school_sms_features (tenant_id, is_enabled, commission_pct, updated_at)
-    VALUES (${tenantId}::uuid, false, 0, NOW())
-    ON CONFLICT (tenant_id)
-    DO UPDATE SET
-      is_enabled = false,
-      updated_at = NOW()
-  `);
-
-  return { is_enabled: false };
-};
-
 export const updateSchoolSmsFeatureConfig = async (
   publicDb: TenantDb,
   tenantId: string,
   payload: {
-    commission_pct?: number;
     sms_cap_per_student?: number;
-    monetizeParentAlerts?: boolean;
     useRealHours?: boolean;
     geoCheckEnabled?: boolean;
   },
@@ -2948,37 +2721,29 @@ export const updateSchoolSmsFeatureConfig = async (
   await getTenantById(publicDb, tenantId);
   const before = await getTenantSmsFeatureConfig(publicDb, tenantId);
 
+  // Mode SMS et commission : plan de l'école (admin.school-plan.ts). La ligne existe dès la
+  // création de l'école ; à défaut, elle est créée en plan 1 (aucun SMS, portail ouvert).
   await publicDb.execute(sql`
     INSERT INTO public.school_sms_features (
-      tenant_id, is_enabled, commission_pct, sms_cap_per_student, monetize_parent_alerts,
+      tenant_id, is_enabled, sms_enabled, commission_pct, sms_cap_per_student,
       use_real_hours, geo_check_enabled, updated_at
     )
     VALUES (
       ${tenantId}::uuid,
+      true,
       false,
-      ${payload.commission_pct ?? 0},
+      0,
       ${payload.sms_cap_per_student ?? 60},
-      ${payload.monetizeParentAlerts ?? false},
       ${payload.useRealHours ?? false},
       ${payload.geoCheckEnabled ?? false},
       NOW()
     )
     ON CONFLICT (tenant_id)
     DO UPDATE SET
-      commission_pct = CASE
-        WHEN ${payload.commission_pct !== undefined}
-          THEN ${payload.commission_pct ?? 0}
-        ELSE public.school_sms_features.commission_pct
-      END,
       sms_cap_per_student = CASE
         WHEN ${payload.sms_cap_per_student !== undefined}
           THEN ${payload.sms_cap_per_student ?? 60}
         ELSE public.school_sms_features.sms_cap_per_student
-      END,
-      monetize_parent_alerts = CASE
-        WHEN ${payload.monetizeParentAlerts !== undefined}
-          THEN ${payload.monetizeParentAlerts ?? false}
-        ELSE public.school_sms_features.monetize_parent_alerts
       END,
       use_real_hours = CASE
         WHEN ${payload.useRealHours !== undefined}
@@ -2996,35 +2761,14 @@ export const updateSchoolSmsFeatureConfig = async (
   const config = await getTenantSmsFeatureConfig(publicDb, tenantId);
   const resolved = (
     config ?? {
-      is_enabled: false,
-      commission_pct: payload.commission_pct ?? 0,
+      is_enabled: true,
+      commission_pct: 0,
       sms_cap_per_student: payload.sms_cap_per_student ?? 60,
-      monetize_parent_alerts: payload.monetizeParentAlerts ?? false,
+      monetize_parent_alerts: false,
       use_real_hours: payload.useRealHours ?? false,
       geo_check_enabled: payload.geoCheckEnabled ?? false,
     }
   );
-
-  if (payload.monetizeParentAlerts !== undefined) {
-    await publicDb.execute(sql`
-      INSERT INTO public.audit_financial_events (
-        tenant_id,
-        actor_id,
-        actor_role,
-        action,
-        payload_before,
-        payload_after
-      )
-      VALUES (
-        ${tenantId}::uuid,
-        ${audit?.actorId ?? null}::uuid,
-        ${audit?.actorRole ?? 'super_admin'},
-        'update_monetize_parent_alerts',
-        ${before ? JSON.stringify({ value: before.monetize_parent_alerts }) : null}::jsonb,
-        ${JSON.stringify({ value: payload.monetizeParentAlerts })}::jsonb
-      )
-    `);
-  }
 
   if (payload.useRealHours !== undefined || payload.geoCheckEnabled !== undefined) {
     await publicDb.execute(sql`
@@ -3559,6 +3303,7 @@ export const getSmsFeatureGlobalStats = async (
   Array<{
     school_name: string;
     tenant_id: string;
+    sms_mode: SchoolSmsMode;
     subscriptions_active: number;
     total_collected_fcfa: number;
     commission_pct: number;
@@ -3574,16 +3319,25 @@ export const getSmsFeatureGlobalStats = async (
     last_payment_at: string | null;
   }>
 > => {
-  const rows = await publicDb.execute<{ tenant_id: string; school_name: string; schema_name: string; commission_pct: string | number }>(sql`
+  type GlobalStatsSchoolRow = {
+    tenant_id: string; school_name: string; schema_name: string; commission_pct: string | number; sms_mode: SchoolSmsMode;
+  };
+  // Plan 3 (SMS via abonnement), plus toute école qui doit encore une commission après un
+  // changement de plan : la quitter ne doit pas masquer un reversement impayé.
+  const rows = await publicDb.execute<GlobalStatsSchoolRow>(sql`
     SELECT t.id::text AS tenant_id, t.name AS school_name, t.schema_name,
-           f.commission_pct AS commission_pct
+           f.commission_pct AS commission_pct, ${SMS_MODE_SQL} AS sms_mode
     FROM public.tenants t
     INNER JOIN public.school_sms_features f ON f.tenant_id = t.id
-    WHERE f.is_enabled = true
+    WHERE ${SMS_MODE_SQL} = 'subscription'
+       OR EXISTS (
+         SELECT 1 FROM public.edutrack_commission_records r
+         WHERE r.tenant_id = t.id AND r.commission_due_fcfa > r.commission_paid_fcfa
+       )
     ORDER BY t.name ASC
   `);
 
-  const schools = getRows<{ tenant_id: string; school_name: string; schema_name: string; commission_pct: string | number }>(rows);
+  const schools = getRows<GlobalStatsSchoolRow>(rows);
   const targetMonth = month ?? monthFromDate(new Date());
 
   // Année scolaire courante : sept → août
@@ -3646,6 +3400,7 @@ export const getSmsFeatureGlobalStats = async (
         return {
           school_name: school.school_name,
           tenant_id: school.tenant_id,
+          sms_mode: school.sms_mode,
           subscriptions_active: metrics.subscriptions_active,
           total_collected_fcfa: metrics.total_collected_fcfa,
           commission_pct: commissionPct,
