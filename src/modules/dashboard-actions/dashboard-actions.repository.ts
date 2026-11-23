@@ -166,9 +166,15 @@ export class DashboardActionsRepository {
    * - condition disparue → item ouvert résolu automatiquement, et un rejet manuel antérieur est « oublié »
    *   (resolved_by_user_id remis à NULL, rien n'est supprimé) pour que l'alerte puisse réapparaître plus tard ;
    * - condition toujours vraie → item ouvert mis à jour en place (même id) ;
-   * - condition vraie mais alerte écartée par le directeur → rien n'est recréé.
+   * - condition vraie mais alerte écartée par le directeur → rien n'est recréé,
+   *   sauf si `honorDismissal` est faux (travail à faire qu'on ne peut pas écarter : un ancien rejet est ignoré).
    */
-  async replaceType(type: string, items: Array<{ referenceId: string | null; priority: ActionItemPriority; message?: string }>): Promise<void> {
+  async replaceType(
+    type: string,
+    items: Array<{ referenceId: string | null; priority: ActionItemPriority; message?: string }>,
+    options: { honorDismissal?: boolean } = {}
+  ): Promise<void> {
+    const honorDismissal = options.honorDismissal ?? true;
     const keyOf = (referenceId: string | null) => referenceId ?? 'global';
     const keys = items.map((item) => keyOf(item.referenceId));
     const absent = keys.length
@@ -190,12 +196,14 @@ export class DashboardActionsRepository {
         RETURNING id::text
       `);
       if (getRows(updated).length > 0) continue;
-      const dismissed = await this.db.execute(sql`
-        SELECT 1 FROM dashboard_action_items
-        WHERE type = ${type} AND resolved_by_user_id IS NOT NULL AND COALESCE(reference_id::text, 'global') = ${key}
-        LIMIT 1
-      `);
-      if (getRows(dismissed).length > 0) continue;
+      if (honorDismissal) {
+        const dismissed = await this.db.execute(sql`
+          SELECT 1 FROM dashboard_action_items
+          WHERE type = ${type} AND resolved_by_user_id IS NOT NULL AND COALESCE(reference_id::text, 'global') = ${key}
+          LIMIT 1
+        `);
+        if (getRows(dismissed).length > 0) continue;
+      }
       await this.db.execute(sql`
         INSERT INTO dashboard_action_items (type, reference_id, priority, message)
         VALUES (${type}, ${item.referenceId ?? null}::uuid, ${item.priority}::dashboard_action_priority, ${item.message ?? null})

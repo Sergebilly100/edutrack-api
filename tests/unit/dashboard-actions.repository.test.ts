@@ -21,10 +21,14 @@ const fakeDb = (state: { open: boolean; dismissed: boolean }) => {
     },
   };
 };
-const run = (state: { open: boolean; dismissed: boolean }, items: Array<{ referenceId: string | null; priority: 'low' | 'medium' | 'high'; message?: string }>) => {
+const run = (
+  state: { open: boolean; dismissed: boolean },
+  items: Array<{ referenceId: string | null; priority: 'low' | 'medium' | 'high'; message?: string }>,
+  options?: { honorDismissal?: boolean }
+) => {
   const fake = fakeDb(state);
   const repository = new DashboardActionsRepository(fake.db as never);
-  return repository.replaceType('salary_pending', items).then(() => fake.statements);
+  return repository.replaceType('salary_pending', items, options).then(() => fake.statements);
 };
 const item = { referenceId: null, priority: 'medium' as const, message: '2 fiches' };
 
@@ -42,6 +46,12 @@ describe('DashboardActionsRepository.replaceType', () => {
   it("alerte écartée par le directeur alors que la condition persiste : pas de réapparition", async () => {
     const sqlLog = await run({ open: false, dismissed: true }, [item]);
     expect(sqlLog.some((s) => s.startsWith('INSERT'))).toBe(false);
+  });
+
+  it("action non écartable : un ancien rejet n'empêche pas la création, et il n'est même pas consulté", async () => {
+    const sqlLog = await run({ open: false, dismissed: true }, [item], { honorDismissal: false });
+    expect(sqlLog.some((s) => s.startsWith('INSERT'))).toBe(true);
+    expect(sqlLog.some((s) => s.startsWith('SELECT 1 FROM dashboard_action_items'))).toBe(false);
   });
 
   it('condition disparue : résout les items ouverts et oublie les rejets manuels, sans supprimer', async () => {

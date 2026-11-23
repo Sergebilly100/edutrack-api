@@ -34,6 +34,12 @@ describe('messages des actions prioritaires', () => {
     }
   });
 
+  it('accorde le pluriel des fiches de salaire', async () => {
+    const { service, replaceType } = build({});
+    await service.generateAll({ salaryPendingCount: 27 });
+    expect(messagesOf(replaceType)).toContain('27 fiches de salaire à terminer');
+  });
+
   it('accorde le singulier', async () => {
     const { service, replaceType } = build({ warning: 1 });
     await service.generateAll({});
@@ -232,3 +238,59 @@ describe('QR de salle à régénérer', () => {
 
 const itemsByTypeAndRef = (replaceType: ReturnType<typeof vi.fn>) =>
   new Map(replaceType.mock.calls.map(([type, items]) => [type as string, items as Array<{ referenceId: string | null; priority: string; message: string }>]));
+
+describe('actions non écartables (validations des pointages)', () => {
+  it("un ancien rejet n'empêche pas la réapparition des validations, mais reste honoré pour les autres types", async () => {
+    const { service, replaceType } = build({});
+    await service.generateAll({ pendingValidations: 5, salaryPendingCount: 2, weeklyAbsenceCount: 9 });
+    const optionsOf = (type: string) => replaceType.mock.calls.find(([called]) => called === type)?.[2];
+    expect(optionsOf('validations_pending')).toEqual({ honorDismissal: false });
+    expect(optionsOf('salary_pending')).toEqual({ honorDismissal: false });
+    expect(optionsOf('report_cards_blocked')).toEqual({ honorDismissal: false });
+    expect(optionsOf('teacher_absences_high')).toEqual({ honorDismissal: true });
+  });
+
+  it('listOpen indique quelles alertes peuvent être écartées', async () => {
+    const { service, repository } = build({});
+    repository.listOpen.mockResolvedValue([
+      { id: 'v1', type: 'validations_pending', referenceId: null, priority: 'high', message: '5 décisions à prendre sur les pointages', generatedAt: '2026-11-23 10:00:00+00' },
+      { id: 's1', type: 'salary_pending', referenceId: null, priority: 'medium', message: '2 fiches de salaire à terminer', generatedAt: '2026-11-23 10:00:00+00' },
+      { id: 'b1', type: 'report_cards_blocked', referenceId: 'c1', priority: 'medium', message: 'En 6ème A…', generatedAt: '2026-11-23 10:00:00+00' },
+      { id: 'a1', type: 'teacher_absences_high', referenceId: null, priority: 'high', message: '9 absences', generatedAt: '2026-11-23 10:00:00+00' },
+    ]);
+    const items = await service.listOpen();
+    expect(items.map((item) => [item.type, item.dismissible])).toEqual([
+      ['validations_pending', false], ['salary_pending', false], ['report_cards_blocked', false], ['teacher_absences_high', true],
+    ]);
+  });
+
+  it("resolve interdit la clôture manuelle des validations, même pour le directeur", async () => {
+    const { service, repository } = build({});
+    const resolve = vi.fn().mockResolvedValue(false);
+    Object.assign(repository, { resolve });
+    await service.resolve('v1', 'u1', { isDirector: true });
+    const directorExcluded = resolve.mock.calls[0][2] as string[];
+    expect(directorExcluded).toEqual(expect.arrayContaining(['validations_pending', 'salary_pending', 'report_cards_blocked']));
+    expect(directorExcluded).not.toContain('teacher_absences_high');
+    expect(directorExcluded).not.toContain('spontaneous_grade_high');
+    await service.resolve('v1', 'u2', { isDirector: false });
+    expect(resolve.mock.calls[1][2]).toEqual(expect.arrayContaining(['validations_pending', ...DIRECTOR_ONLY_ACTION_TYPES]));
+  });
+});
+
+describe('classement des alertes : action (non masquable) ou consultation (masquable)', () => {
+  it('toute alerte qui appelle une action est non masquable ; seules les alertes de consultation se masquent', async () => {
+    const { service, repository } = build({});
+    const actionTypes = [
+      'validations_pending', 'salary_pending', 'commission_overdue', 'report_cards_blocked', 'report_card_claim_action',
+      'conduct_decision_pending', 'room_qr_regenerate', 'config_active_year', 'config_school_info', 'config_levels',
+      'config_subjects', 'config_rooms', 'config_fees', 'config_required_documents', 'config_schedule',
+      'config_grading_periods', 'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
+    ];
+    const consultationTypes = ['teacher_absences_high', 'student_at_risk', 'teacher_at_risk', 'spontaneous_grade_high'];
+    repository.listOpen.mockResolvedValue([...actionTypes, ...consultationTypes].map((type) => (
+      { id: type, type, referenceId: null, priority: 'medium', message: 'm', generatedAt: '2026-11-23 10:00:00+00' })));
+    const items = await service.listOpen();
+    for (const item of items) expect(item.dismissible, item.type).toBe(consultationTypes.includes(item.type));
+  });
+});

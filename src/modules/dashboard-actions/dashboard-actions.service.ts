@@ -59,6 +59,18 @@ const CONFIG_RULES: ConfigRule[] = [
     priority: 'low', message: (c) => `${!c.hasLogo && !c.hasSeal ? 'Le logo et le cachet de l’école manquent' : !c.hasLogo ? 'Le logo de l’école manque' : 'Le cachet de l’école manque'} sur les documents (bulletins, reçus).` },
 ];
 
+/**
+ * Alertes qui appellent une action de la direction (décider, terminer, configurer, régénérer) : elles ne
+ * s'écartent pas à la main et disparaissent seules quand le travail est fait. Un rejet ancien est ignoré.
+ * Les autres types (absences, élèves ou professeurs à suivre, notes spontanées) sont de la consultation :
+ * le directeur peut les marquer comme vues. Tout nouveau type d'action doit être classé ici.
+ */
+const NON_DISMISSIBLE_ACTION_TYPES: readonly string[] = [
+  'validations_pending', 'salary_pending', 'commission_overdue', 'report_cards_blocked',
+  'report_card_claim_action', 'conduct_decision_pending', 'room_qr_regenerate',
+  ...CONFIG_RULES.map((rule) => rule.type),
+];
+
 const WEEKLY_ABSENCE_THRESHOLD = 3; // reprend le seuil du bloc "Priorités du jour" remplacé
 const STUDENT_RISK_PRIORITY_THRESHOLD = 5; // seuil de priorité dashboard : au-delà de 5 élèves en risque, la carte passe en haut de pile
 
@@ -139,7 +151,7 @@ export class DashboardActionsService {
       try {
         const items = await build();
         if (items === null) { failed.push(type); return; }
-        await this.repository.replaceType(type, items);
+        await this.repository.replaceType(type, items, { honorDismissal: !NON_DISMISSIBLE_ACTION_TYPES.includes(type) });
         generated += items.length;
       } catch (error) {
         failed.push(type);
@@ -159,7 +171,7 @@ export class DashboardActionsService {
     });
     await sync('salary_pending', async () => {
       const count = fromSource(sources.salaryPendingCount, 0);
-      return count === null ? null : single(count > 0, 'medium', `${plural(count, 'fiche de salaire')} à terminer`);
+      return count === null ? null : single(count > 0, 'medium', `${plural(count, 'fiche de salaire', 'fiches de salaire')} à terminer`);
     });
     await sync('validations_pending', async () => {
       const count = fromSource(sources.pendingValidations, 0);
@@ -242,6 +254,7 @@ export class DashboardActionsService {
   async listOpen() {
     const items = (await this.repository.listOpen()).map((item) => ({
       ...item,
+      dismissible: !NON_DISMISSIBLE_ACTION_TYPES.includes(item.type),
       // Une réclamation de bulletin ouvre directement son détail.
       href: item.type === 'report_card_claim_action' && item.referenceId
         ? `/academic/report-card-claims?claimId=${item.referenceId}` : null as string | null,
@@ -265,9 +278,13 @@ export class DashboardActionsService {
     });
   }
 
-  /** Seul le directeur clôt les actions qui lui sont réservées (audit F-T7-39). */
+  /**
+   * Seul le directeur clôt les actions qui lui sont réservées (audit F-T7-39) ;
+   * les actions non écartables ne se clôturent jamais à la main.
+   */
   resolve(id: string, userId: string, options: { isDirector: boolean } = { isDirector: false }) {
-    return this.repository.resolve(id, userId, options.isDirector ? [] : DIRECTOR_ONLY_ACTION_TYPES);
+    const excluded = options.isDirector ? NON_DISMISSIBLE_ACTION_TYPES : [...NON_DISMISSIBLE_ACTION_TYPES, ...DIRECTOR_ONLY_ACTION_TYPES];
+    return this.repository.resolve(id, userId, excluded);
   }
 }
 

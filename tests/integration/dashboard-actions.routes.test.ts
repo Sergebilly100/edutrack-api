@@ -247,3 +247,90 @@ describe('dashboard action items integration (7b)', () => {
     expect(stillOpen).toHaveLength(0);
   });
 });
+
+describe('validations des pointages : alerte non écartable', () => {
+  const generate = (pendingValidations: number) =>
+    withTenantSchema(TEST_SCHEMA_NAME ?? '', async (tenantDb) =>
+      buildDashboardActionsService(tenantDb).generateAll({ pendingValidations }));
+
+  it('un ancien rejet ne cache plus les validations, la clôture manuelle est refusée, puis elle disparaît seule', async () => {
+    const headers = await getAuthHeaders('director');
+    const director = getSeedContext().directorUserId;
+
+    await generate(2);
+    // Situation héritée : le directeur avait écarté l'alerte (« Tout marquer comme traité »), la condition persiste.
+    await queryTenant(
+      `UPDATE ${tenantTable('dashboard_action_items')}
+       SET resolved_at = NOW(), resolved_by_user_id = $1::uuid
+       WHERE type = 'validations_pending' AND resolved_at IS NULL`,
+      [director]
+    );
+    const hiddenBefore = await queryTenant<{ is_open: boolean }>(
+      `SELECT resolved_at IS NULL AS is_open FROM ${tenantTable('dashboard_action_items')} WHERE type = 'validations_pending'`
+    );
+    expect(hiddenBefore.some((row) => row.is_open)).toBe(false);
+    const dismissed = await queryTenant<IdRow>(
+      `SELECT id::text FROM ${tenantTable('dashboard_action_items')}
+       WHERE type = 'validations_pending' AND resolved_by_user_id = $1::uuid`,
+      [director]
+    );
+    expect(dismissed.length).toBeGreaterThan(0);
+
+    // 5 validations en attente : l'alerte réapparaît malgré le rejet.
+    await generate(5);
+    const open = await queryTenant<IdRow & { message: string }>(
+      `SELECT id::text, message FROM ${tenantTable('dashboard_action_items')}
+       WHERE type = 'validations_pending' AND resolved_at IS NULL`
+    );
+    expect(open).toHaveLength(1);
+    expect(open[0]!.message).toBe('5 décisions à prendre sur les pointages');
+
+    const listed = await withTenantSchema(TEST_SCHEMA_NAME ?? '', async (tenantDb) =>
+      buildDashboardActionsService(tenantDb).listOpen());
+    expect(listed.find((item) => item.type === 'validations_pending')?.dismissible).toBe(false);
+
+    // Clôture manuelle refusée, même par le directeur : l'alerte reste ouverte.
+    const resolve = await request().post(`/api/v1/dashboard/action-items/${open[0]!.id}/resolve`).set(headers);
+    expect(resolve.status).toBe(200);
+    expect(resolve.body).toEqual({ resolved: false });
+    const stillOpen = await queryTenant<IdRow>(
+      `SELECT id::text FROM ${tenantTable('dashboard_action_items')} WHERE id = $1::uuid AND resolved_at IS NULL`,
+      [open[0]!.id]
+    );
+    expect(stillOpen).toHaveLength(1);
+
+    // Les décisions sont prises : l'alerte se ferme toute seule.
+    await generate(0);
+    const afterWork = await queryTenant<IdRow>(
+      `SELECT id::text FROM ${tenantTable('dashboard_action_items')} WHERE type = 'validations_pending' AND resolved_at IS NULL`
+    );
+    expect(afterWork).toHaveLength(0);
+  });
+});
+
+describe('salaires en retard : alerte à action, non masquable', () => {
+  it('un ancien rejet ne cache plus les salaires à terminer ; une alerte de consultation reste masquable', async () => {
+    const director = getSeedContext().directorUserId;
+    const run = (input: { salaryPendingCount: number; weeklyAbsenceCount: number }) =>
+      withTenantSchema(TEST_SCHEMA_NAME ?? '', async (tenantDb) => buildDashboardActionsService(tenantDb).generateAll(input));
+    const openTypes = () => queryTenant<{ type: string }>(
+      `SELECT type FROM ${tenantTable('dashboard_action_items')}
+       WHERE resolved_at IS NULL AND type IN ('salary_pending', 'teacher_absences_high')`
+    ).then((rows) => rows.map((row) => row.type).sort());
+
+    await run({ salaryPendingCount: 3, weeklyAbsenceCount: 9 });
+    expect(await openTypes()).toEqual(['salary_pending', 'teacher_absences_high']);
+    // Tout est écarté à la main, les conditions persistent.
+    await queryTenant(
+      `UPDATE ${tenantTable('dashboard_action_items')}
+       SET resolved_at = NOW(), resolved_by_user_id = $1::uuid
+       WHERE type IN ('salary_pending', 'teacher_absences_high') AND resolved_at IS NULL`,
+      [director]
+    );
+    await run({ salaryPendingCount: 3, weeklyAbsenceCount: 9 });
+    expect(await openTypes()).toEqual(['salary_pending']);
+
+    await run({ salaryPendingCount: 0, weeklyAbsenceCount: 0 });
+    expect(await openTypes()).toEqual([]);
+  });
+});
