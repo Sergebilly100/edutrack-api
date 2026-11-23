@@ -9,7 +9,7 @@ const branding: DocumentBranding = { schoolName: 'Collège des Flamboyants', sch
 const ISSUED_AT = new Date('2026-11-16T10:30:00Z');
 
 const row = (name: string, absences: number, rate: number | null, sms = 'all_sent', over: Partial<StudentAbsenceRow> = {}): StudentAbsenceRow => ({
-  studentName: name, className: '6ème A', absenceCount: absences, absenceRate: rate, parentPhone: '2250700000001', parentPhone2: null, smsSummary: sms, ...over,
+  studentName: name, className: '6ème A', absenceCount: absences, absenceRate: rate, parentPhone: '2250700000001', parentPhone2: null, studentMatricule: '26-0001', smsSummary: sms, ...over,
 });
 
 const payload = (rows: StudentAbsenceRow[], over: Partial<StudentAbsencesPayload> = {}): StudentAbsencesPayload => ({
@@ -31,20 +31,23 @@ describe('bilan des absences des élèves : gabarit du socle', () => {
     for (const expected of [
       'Collège des Flamboyants', 'Yamoussoukro · Tél. +225 07 00 00 09 99', 'BILAN DES ABSENCES', 'Du 1er au 16 nov. 2026', 'Élèves · Niveau 6ème',
       'ÉLÈVES CONCERNÉS', '3', 'TOTAL ABSENCES', '10', 'TAUX MOYEN', '6,7 %', 'NON NOTIFIÉS', '1',
-      'Détail par élève', 'ÉLÈVE', 'ABSENCES', 'TAUX', 'TÉLÉPHONE 1', 'TÉLÉPHONE 2', 'ÉTAT SMS',
-      'KOFFI Mohamed Ady', '6ème A', '12,5 %', '+2250700000001', '+2250700000002', 'Notifié', 'Partiel', 'Non notifié',
+      'Détail par élève', 'ÉLÈVE', 'ABSENCES', 'TAUX', 'CONTACT PARENT', 'ÉTAT SMS',
+      'KOFFI Mohamed Ady', '26-0001 - 6ème A', '12,5 %', '+2250700000001', 'Notifié', 'Partiel', 'Non notifié',
       'Bilan édité le 16 novembre 2026 · Document généré par IvoirEdu', 'Page 1 / 1',
     ]) {
       expect([expected, page.includes(expected)]).toEqual([expected, true]);
     }
+    // Un seul contact parent est imprimé : le second numéro et son en-tête ne figurent plus dans le tableau.
+    expect(page).not.toContain('+2250700000002');
+    expect(page).not.toContain('TÉLÉPHONE');
     expect(page).not.toMatch(/null|undefined|NaN/);
     expect(page).not.toMatch(/\d{4}-\d{2}-\d{2}/);
     expect(page).not.toContain('…');
   });
 
-  it('taux et téléphones absents : « — » (jamais « 0,0 % » inventé ni « - »)', async () => {
+  it('taux et contact parent absents : « — » (jamais « 0,0 % » inventé ni « - »)', async () => {
     const page = (await render(payload([row('DIABATÉ Nadia', 2, null, 'none', { parentPhone: null })]))).pages[0]!;
-    expect(page.match(/—/g)!.length).toBeGreaterThanOrEqual(3); // taux, téléphone 1, téléphone 2
+    expect(page.match(/—/g)!.length).toBeGreaterThanOrEqual(2); // taux et contact parent
   });
 
   it('libellé d’entité personnalisé (multi-tenant) et sans niveau', async () => {

@@ -10,9 +10,9 @@
 
 Version : **1.0.0** stable.
 
-Démo locale : `npm run demo:create -- --name=demo_t3 --type=seeded`.
-Voir le [guide de provisionnement isolé](docs/demo/README.md) et le
-[rapport du parcours à vide](docs/demo/verification.md).
+Démo locale : `npm run demo:reset -- --scenario=en-cours` (ou `npm run demo:create -- --name=<nom> --type=seeded`).
+Voir le [guide de démo](../docs/demo/README.md) (comptes, lancement, scénarios) et le
+[provisionnement technique](../docs/demo/provisionnement-technique.md).
 
 ---
 
@@ -173,7 +173,7 @@ AUTH_DEFAULT_TENANT_SCHEMA=school_sainte_marie
 Connexion (production) :
 - l'en-tête `x-tenant-schema` est ignoré au login (l'école vient du sous-domaine ou de `x-tenant-subdomain`), sauf si `ALLOW_TENANT_SCHEMA_HEADER=true` ;
 - `TRUST_PROXY` : proxys de confiance par adresse (IP/CIDR séparés par des virgules ; défaut : réseaux privés et loopback). Indispensable derrière un reverse proxy : sans cela `request.ip` est celle du proxy ;
-- super-admin : schéma dédié `platform_admin` (`AUTH_ADMIN_SCHEMA` pour le changer) ; au premier déploiement, lancer `npx tsx scripts/move-super-admin.ts --apply` (voir `docs/passation-deploiement.md`) ;
+- super-admin : schéma dédié `platform_admin` (`AUTH_ADMIN_SCHEMA` pour le changer) ; au premier déploiement, lancer `npx tsx scripts/move-super-admin.ts --apply` (voir `../docs/technique/deploiement-passation.md`) ;
 - rate-limit : budget par IP + identifiant (`AUTH_LOGIN_RATE_LIMIT_MAX`, 10 par minute) et plafond par IP, commun aux trois routes de connexion (`AUTH_LOGIN_IP_RATE_LIMIT_MAX`, 300 par minute). Les compteurs sont dans Redis, partagés entre instances ; Redis injoignable : pas de limitation (le verrouillage par compte reste actif).
 ---
 
