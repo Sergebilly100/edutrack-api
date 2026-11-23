@@ -405,46 +405,53 @@ export class PermissionsService {
 
     const passwordHash = await argon2.hash(input.password);
 
-    try {
-      const user = await this.repository.createAdministrativeUser({
-        name: input.name,
-        email: input.email ?? null,
-        phone: input.phone ?? null,
-        passwordHash,
-      });
+    // Contrôle définitif sous verrou, dans la transaction de création (même règle que les professeurs).
+    return this.repository.withStaffQuotaLock(async (repository, quota) => {
+      if (quota.activeStaff >= quota.maxStaff) {
+        throw new PermissionsModuleError('Limite du plan atteinte', 403, 'ADMIN_USERS_LIMIT_REACHED');
+      }
 
-      return { user };
-    } catch (error) {
-      const dbErr = extractDbError(error);
-
-      if (dbErr.code === '23505') {
-        // tenter la réactivation d'abord
-        const reactivatedUser = await this.repository.reactivateInactiveAdministrativeUserByContact({
+      try {
+        const user = await repository.createAdministrativeUser({
           name: input.name,
           email: input.email ?? null,
           phone: input.phone ?? null,
           passwordHash,
         });
 
-        if (reactivatedUser) {
-          return { user: reactivatedUser };
+        return { user };
+      } catch (error) {
+        const dbErr = extractDbError(error);
+
+        if (dbErr.code === '23505') {
+          // tenter la réactivation d'abord
+          const reactivatedUser = await repository.reactivateInactiveAdministrativeUserByContact({
+            name: input.name,
+            email: input.email ?? null,
+            phone: input.phone ?? null,
+            passwordHash,
+          });
+
+          if (reactivatedUser) {
+            return { user: reactivatedUser };
+          }
+
+          // l'inactif n'existait pas → conflit sur un user actif
+          if (dbErr.constraint.includes('users_email_unique') || dbErr.detail.includes('(email)')) {
+            throw new PermissionsModuleError('Cet email est déjà utilisé', 409, 'EMAIL_ALREADY_USED');
+          }
+
+          if (dbErr.constraint.includes('users_phone_unique') || dbErr.detail.includes('(phone)')) {
+            throw new PermissionsModuleError('Ce numéro est déjà utilisé', 409, 'PHONE_ALREADY_USED');
+          }
+
+          // autre contrainte unique non identifiée
+          throw new PermissionsModuleError('Un utilisateur avec ces informations existe déjà', 409, 'DUPLICATE_USER');
         }
 
-        // l'inactif n'existait pas → conflit sur un user actif
-        if (dbErr.constraint.includes('users_email_unique') || dbErr.detail.includes('(email)')) {
-          throw new PermissionsModuleError('Cet email est déjà utilisé', 409, 'EMAIL_ALREADY_USED');
-        }
-
-        if (dbErr.constraint.includes('users_phone_unique') || dbErr.detail.includes('(phone)')) {
-          throw new PermissionsModuleError('Ce numéro est déjà utilisé', 409, 'PHONE_ALREADY_USED');
-        }
-
-        // autre contrainte unique non identifiée
-        throw new PermissionsModuleError('Un utilisateur avec ces informations existe déjà', 409, 'DUPLICATE_USER');
+        throw error;
       }
-
-      throw error;
-    }
+    });
   }
 
   async updateAdministrativeUser(

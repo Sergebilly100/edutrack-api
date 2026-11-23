@@ -4,6 +4,8 @@
  * - `public.subscriptions`       : montant négocié, périodicité, équivalent mensuel (`mrr_fcfa`) ;
  * - `public.school_sms_features` : mode SMS (`is_enabled`, `monetize_parent_alerts`, `sms_enabled`)
  *                                  et commission négociée.
+ * Chaque écriture ajoute aussi une version à `public.school_plan_history` (migration 0124) :
+ * le montant de `subscriptions` est écrasé, l'historique garde l'attendu des années passées.
  * Règles (correspondances, équivalent mensuel) : `shared/utils/school-plan.ts`.
  */
 import { sql } from 'drizzle-orm';
@@ -106,6 +108,9 @@ export const readSchoolPlan = async (db: QueryExecutor, tenantId: string): Promi
  * Écrit le plan d'une école (création ou modification). Sans souscription, en crée une
  * qui démarre à `periodStart` (fin de l'essai à la création).
  *
+ * Version d'historique : en vigueur depuis la création de l'école (`school_creation`) ou depuis
+ * aujourd'hui (modification). Deux écritures le même jour : la dernière remplace la première.
+ *
  * La commission n'est écrite qu'en mode abonnement : la changer hors de ce mode réécrirait
  * rétroactivement la part des anciens paiements sans part mémorisée (`getCommissionDue`).
  */
@@ -113,7 +118,7 @@ export const writeSchoolPlan = async (
   db: QueryExecutor,
   tenantId: string,
   config: SchoolPlanConfig,
-  options: { periodStart?: Date } = {}
+  options: { periodStart?: Date; effectiveFrom?: 'school_creation' | 'today'; actorId?: string | null } = {}
 ): Promise<void> => {
   const months = BILLING_CYCLE_MONTHS[config.billingCycle];
   const mrrFcfa = monthlyEquivalentFcfa(config.amountFcfa, config.billingCycle);
@@ -182,6 +187,34 @@ export const writeSchoolPlan = async (
       activated_at = COALESCE(public.school_sms_features.activated_at, NOW()),
       updated_at = NOW()
   `);
+
+  // Commission lue après l'écriture : hors plan 3, c'est la commission conservée.
+  const fromSchoolCreation = options.effectiveFrom === 'school_creation';
+  await db.execute(sql`
+    INSERT INTO public.school_plan_history (
+      tenant_id, effective_from, amount_per_period_fcfa, billing_cycle, monthly_equivalent_fcfa,
+      max_teachers, max_staff, sms_mode, commission_pct, actor_id
+    )
+    SELECT
+      t.id,
+      CASE WHEN ${fromSchoolCreation} THEN t.created_at::date ELSE CURRENT_DATE END,
+      ${config.amountFcfa}, ${config.billingCycle}, ${mrrFcfa},
+      ${config.maxTeachers}, ${config.maxStaff}, ${config.smsMode},
+      COALESCE(f.commission_pct, 0), ${options.actorId ?? null}::uuid
+    FROM public.tenants t
+    LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
+    WHERE t.id = ${tenantId}::uuid
+    ON CONFLICT (tenant_id, effective_from) DO UPDATE SET
+      amount_per_period_fcfa = EXCLUDED.amount_per_period_fcfa,
+      billing_cycle = EXCLUDED.billing_cycle,
+      monthly_equivalent_fcfa = EXCLUDED.monthly_equivalent_fcfa,
+      max_teachers = EXCLUDED.max_teachers,
+      max_staff = EXCLUDED.max_staff,
+      sms_mode = EXCLUDED.sms_mode,
+      commission_pct = EXCLUDED.commission_pct,
+      actor_id = EXCLUDED.actor_id,
+      updated_at = NOW()
+  `);
 };
 
 /** Modification du plan par le super admin, atomique et tracée dans `audit_financial_events`. */
@@ -196,7 +229,7 @@ export const updateSchoolPlan = async (
 
   return publicDb.transaction(async (tx) => {
     const before = await readSchoolPlan(tx, tenantId);
-    await writeSchoolPlan(tx, tenantId, config);
+    await writeSchoolPlan(tx, tenantId, config, { actorId });
     const after = await readSchoolPlan(tx, tenantId);
     await tx.execute(sql`
       INSERT INTO public.audit_financial_events (

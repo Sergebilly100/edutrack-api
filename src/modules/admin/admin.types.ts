@@ -8,6 +8,12 @@ import {
   type SchoolBillingCycle,
   type SchoolSmsMode,
 } from '../../shared/utils/school-plan.js';
+import {
+  parsePlatformYearKey,
+  type BillingMonth,
+  type BillingCalendar,
+  type PlanVersion,
+} from '../../shared/utils/school-billing.js';
 
 const TENANT_STATUS_VALUES = ['trial', 'active', 'suspended', 'cancelled'] as const;
 const TEACHING_TYPE_VALUES = ['primaire', 'secondaire', 'superieur', 'mixte'] as const;
@@ -135,6 +141,33 @@ export const smsFeatureConfigBodySchema = z
 
 export const smsFeatureMonthQuerySchema = z.object({
   month: civilMonthSchema.optional(),
+});
+
+/** Année plateforme `2025-2026` (1er septembre → 31 août), deux années consécutives. */
+const platformSchoolYearKeySchema = z
+  .string()
+  .refine((key) => parsePlatformYearKey(key) !== null, { message: 'Année scolaire invalide (format attendu : 2025-2026)' });
+
+/** Console (Revenus écoles, tableau de bord) : année plateforme facultative ; sans elle, l'année en cours. */
+export const consoleSchoolYearQuerySchema = z.object({
+  school_year: platformSchoolYearKeySchema.optional(),
+});
+
+/** Revenus SMS : mois ciblé, et année plateforme facultative qui doit contenir ce mois. */
+export const smsGlobalStatsQuerySchema = z
+  .object({
+    month: civilMonthSchema.optional(),
+    school_year: platformSchoolYearKeySchema.optional(),
+  })
+  .refine((query) => {
+    if (!query.month || !query.school_year) return true;
+    const startYear = parsePlatformYearKey(query.school_year)!;
+    return query.month >= `${startYear}-09` && query.month <= `${startYear + 1}-08`;
+  }, { message: "Le mois doit appartenir à l'année scolaire choisie", path: ['month'] });
+
+/** Fiche école > Facturation : année scolaire de l'école (identifiant) ou année plateforme. */
+export const schoolBillingYearQuerySchema = z.object({
+  year: z.union([z.string().uuid(), platformSchoolYearKeySchema]).optional(),
 });
 
 export const smsFeatureCommissionPaymentBodySchema = z.object({
@@ -329,6 +362,22 @@ export type SchoolPaymentReminderResult = {
   recipientPhone: string;
 };
 
+/** Année plateforme lue par la console, renvoyée quand le paramètre `school_year` est fourni. */
+export type ConsoleSchoolYear = {
+  key: string;
+  label: string;
+  isCurrent: boolean;
+  /** Mois des cartes « ce mois » : mois en cours, ou août pour une année passée. */
+  referenceMonth: string;
+  /** Année N-1 comparée (même période à date pour l'année en cours). */
+  previousKey: string;
+};
+
+export type ConsoleSchoolYearsResult = {
+  currentKey: string;
+  years: Array<{ key: string; label: string }>;
+};
+
 export type AdminMetricsResult = {
   totalSchools: number;
   activeSchools: number;
@@ -340,6 +389,49 @@ export type AdminMetricsResult = {
   schoolsBySmsMode: Array<{
     smsMode: SchoolSmsMode;
     count: number;
+  }>;
+  schoolYear?: ConsoleSchoolYear;
+  /** false pour une année passée : l'activité sur 7 jours n'a pas d'historique. */
+  activityAvailable?: boolean;
+  comparison?: {
+    totalSchools: number;
+    mrrTotalFcfa: number;
+    schoolsBySmsMode: Array<{ smsMode: SchoolSmsMode; count: number }>;
+  };
+};
+
+export type SchoolBillingYearItem = {
+  /** Identifiant de l'année scolaire de l'école, ou clé d'année plateforme `2025-2026`. */
+  key: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+  status: 'draft' | 'active' | 'closed';
+  isDefault: boolean;
+  isReadOnly: boolean;
+};
+
+export type SchoolBillingYearsResult = {
+  source: 'school_years' | 'platform';
+  defaultKey: string | null;
+  years: SchoolBillingYearItem[];
+};
+
+export type SchoolBillingYearResult = {
+  source: 'school_years' | 'platform';
+  year: SchoolBillingYearItem;
+  months: BillingMonth[];
+  totals: BillingCalendar['totals'] & { collectedFcfa: number };
+  plans: Array<PlanVersion & { effectiveTo: string | null; planNumber: 1 | 2 | 3 }>;
+  payments: Array<{
+    id: string;
+    date: string;
+    amountFcfa: number;
+    provider: string;
+    reference: string | null;
+    status: string;
+    periodFrom: string | null;
+    periodTo: string | null;
   }>;
 };
 
@@ -383,6 +475,14 @@ export type RevenueSummaryResult = {
     lastPaymentAmount: number;
     paymentMode: string | null;
   }>;
+  schoolYear?: ConsoleSchoolYear;
+  comparison?: {
+    mrrTotalFcfa: number;
+    totalCollectedThisYearFcfa: number;
+    totalCollectedThisMonthFcfa: number;
+    schoolsWithOverdue: number;
+    totalOverdueFcfa: number;
+  };
 };
 
 export type SmsTemplateType =

@@ -32,6 +32,9 @@ export function scopeDemoMigration(filename: string, content: string, schema: st
   // 0123 (plan personnalisé) ne touche que des tables communes (colonnes créées par le lanceur
   // principal) et reprend l'école en cours depuis public.tenants : une démo neuve n'y figure pas.
   if (filename === '0123_school_custom_plan.sql') return [];
+  // 0124 (historique du plan) crée une table commune (aussi garantie par la console admin) et
+  // reprend l'école en cours depuis public.tenants : une démo neuve n'a pas de plan à reprendre.
+  if (filename === '0124_school_plan_history.sql') return [];
   // 0118 reprend l'historique des pointages depuis le journal des réglages (table commune) :
   // une démo neuve n'a aucun pointage, seule la colonne est créée (première instruction).
   if (filename === '0118_attendance_real_hours_snapshot.sql') {

@@ -45,6 +45,16 @@ import { processInBatches } from '../../shared/utils/batch-process.js';
 import { ensureAdminPublicInfrastructure } from './admin.infrastructure.service.js';
 import { readSchoolPlan, toSchoolPlanConfig, writeSchoolPlan } from './admin.school-plan.js';
 import { SCHOOL_SMS_MODES, SMS_MODE_SQL, type SchoolBillingCycle, type SchoolSmsMode } from '../../shared/utils/school-plan.js';
+import { addMonths, monthKeyOf, monthRange, monthlyDueFcfa, planInForce } from '../../shared/utils/school-billing.js';
+import {
+  isPaidWithin,
+  loadBillingPayments,
+  loadPlanHistories,
+  resolveConsoleYear,
+  summarizeBillingWindow,
+  toConsoleSchoolYear,
+  todayIso,
+} from './admin.billing-history.js';
 
 type TenantRow = {
   id: string;
@@ -157,22 +167,6 @@ type RevenueSummaryRow = {
   churn_fcfa: number;
 };
 
-type RevenueSchoolRow = {
-  tenant_id: string;
-  school: string;
-  sms_mode: SchoolSmsMode;
-  status: string;
-  mrr_fcfa: number;
-  billing_cycle: SchoolBillingCycle | null;
-  amount_per_period_fcfa: number;
-  effective_mrr: number;
-  collected_this_year: number;
-  overdue_months: number;
-  overdue_fcfa: number;
-  last_payment_at: string | null;
-  last_payment_amount: number;
-  payment_mode: string | null;
-};
 
 type SmsTemplateRow = {
   id: string;
@@ -1083,7 +1077,10 @@ export const createSchool = async (
     // Étape 2 de la création : plan personnalisé (souscription + mode SMS). La première
     // période démarre à la fin de l'essai.
     await ensureSchoolSmsFeatureMonetizationColumn(publicDb);
-    await writeSchoolPlan(publicDb, tenant.id, planConfig, { periodStart: trialEndsAt ?? now });
+    await writeSchoolPlan(publicDb, tenant.id, planConfig, {
+      periodStart: trialEndsAt ?? now,
+      effectiveFrom: 'school_creation',
+    });
 
     await invalidateTenantCache({ subdomain: payload.subdomain, schemaName });
 
@@ -1101,6 +1098,7 @@ export const createSchool = async (
   } catch (error) {
     // Audit F-T7-35 : aucune école à moitié créée (ligne publique ni schéma orphelin).
     if (tenantId) {
+      await publicDb.execute(sql`DELETE FROM public.school_plan_history WHERE tenant_id = ${tenantId}::uuid`);
       await publicDb.execute(sql`DELETE FROM public.school_sms_features WHERE tenant_id = ${tenantId}::uuid`);
       await publicDb.execute(sql`DELETE FROM public.subscriptions WHERE tenant_id = ${tenantId}::uuid`);
       await publicDb.execute(sql`DELETE FROM public.admin_access_log WHERE tenant_id = ${tenantId}::uuid`);
@@ -1658,7 +1656,58 @@ export const updateSchoolConfig = async (
 // SECTION - METRICS & REVENUE
 // ────────────────────────────────────────────────────────────────────────
 
-export const getAdminMetrics = async (publicDb: TenantDb): Promise<AdminMetricsResult> => {
+/**
+ * Plan (mode SMS) et attendu mensuel de chaque école existante pour un mois, d'après l'historique
+ * des plans : sert au tableau de bord d'une année passée et à la comparaison N-1.
+ */
+const getHistoricPortfolio = async (publicDb: TenantDb, month: string) => {
+  const [tenantsResult, histories] = await Promise.all([
+    publicDb.execute<{ id: string; subscription_status: string | null }>(sql`
+      SELECT t.id::text AS id, latest.status::text AS subscription_status
+      FROM public.tenants t
+      LEFT JOIN LATERAL (
+        SELECT status FROM public.subscriptions WHERE tenant_id = t.id ORDER BY created_at DESC LIMIT 1
+      ) latest ON true
+    `),
+    loadPlanHistories(publicDb, null),
+  ]);
+  const existing = getRows<{ id: string; subscription_status: string | null }>(tenantsResult)
+    .map((tenant) => ({ ...tenant, version: planInForce(histories.get(tenant.id) ?? [], month) }))
+    .filter((tenant) => tenant.version !== null);
+  return {
+    totalSchools: existing.length,
+    // Même règle que le MRR en direct : souscriptions non résiliées.
+    mrrTotalFcfa: existing
+      .filter((tenant) => tenant.subscription_status !== null && tenant.subscription_status !== 'cancelled')
+      .reduce((sum, tenant) => sum + tenant.version!.monthlyEquivalentFcfa, 0),
+    schoolsBySmsMode: SCHOOL_SMS_MODES.map((smsMode) => ({
+      smsMode,
+      count: existing.filter((tenant) => tenant.version!.smsMode === smsMode).length,
+    })),
+  };
+};
+
+export const getAdminMetrics = async (
+  publicDb: TenantDb,
+  options: { schoolYear?: string; today?: string } = {}
+): Promise<AdminMetricsResult> => {
+  const context = options.schoolYear ? resolveConsoleYear(options.schoolYear, options.today ?? todayIso()) : null;
+  if (context && !context.isCurrent) {
+    // Année passée : chiffres historisables seuls (décision du 23/11/2026), au 31 août.
+    const [portfolio, previous] = await Promise.all([
+      getHistoricPortfolio(publicDb, context.year.toMonth),
+      getHistoricPortfolio(publicDb, context.previousWindow.toMonth),
+    ]);
+    return {
+      ...portfolio,
+      activeSchools: 0,
+      dauLast7d: [],
+      schoolYear: toConsoleSchoolYear(context),
+      activityAvailable: false,
+      comparison: previous,
+    };
+  }
+
   const tenantsResult = await publicDb.execute<SchoolLookupRow>(sql`
     SELECT
       t.id,
@@ -1741,6 +1790,14 @@ export const getAdminMetrics = async (publicDb: TenantDb): Promise<AdminMetricsR
       smsMode,
       count: countBySmsMode.get(smsMode) ?? 0,
     })),
+    // Année en cours demandée explicitement : chiffres en direct, comparés au même jour de N-1.
+    ...(context
+      ? {
+          schoolYear: toConsoleSchoolYear(context),
+          activityAvailable: true,
+          comparison: await getHistoricPortfolio(publicDb, context.previousWindow.toMonth),
+        }
+      : {}),
   };
 };
 
@@ -1776,18 +1833,39 @@ export const getRevenueMetrics = async (publicDb: TenantDb): Promise<RevenueMetr
   }));
 };
 
-export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSummaryResult> => {
+export const getRevenueSummary = async (
+  publicDb: TenantDb,
+  options: { schoolYear?: string; today?: string } = {}
+): Promise<RevenueSummaryResult> => {
   await ensureAdminPublicInfrastructure(publicDb);
+  const today = options.today ?? todayIso();
+  const context = resolveConsoleYear(options.schoolYear, today);
+  const { year, window, previousWindow, referenceMonth } = context;
+  const referenceMonthStart = `${referenceMonth}-01`;
 
-  const [mrrResult, monthlyResult, schoolsResult, cardsResult] = await Promise.all([
+  type RevenueTenantRow = {
+    tenant_id: string;
+    school: string;
+    created_on: string;
+    sms_mode: SchoolSmsMode;
+    status: string;
+    raw_mrr: number | null;
+    effective_mrr: number;
+    billing_cycle: SchoolBillingCycle | null;
+    amount_per_period_fcfa: number;
+    momo_phone: string | null;
+    subscription_status: string | null;
+  };
+
+  const [mrrResult, monthlyResult, tenantsResult, subscriptionCardsResult, histories, paymentsByTenant] = await Promise.all([
     // MRR total (somme des MRR configurés sur les souscriptions actives)
     publicDb.execute<{ total_mrr: number }>(sql`
       SELECT COALESCE(SUM(s.mrr_fcfa), 0)::int AS total_mrr
       FROM public.subscriptions s
       WHERE s.status IN ('active', 'past_due')
     `),
-    // Historique mensuel sur 12 mois : encaissements réels (payment_events) + MRR cumulé
-    publicDb.execute<RevenueSummaryRow>(sql`
+    // Sans année demandée : historique sur 12 mois glissants (comportement d'origine).
+    options.schoolYear ? Promise.resolve(null) : publicDb.execute<RevenueSummaryRow>(sql`
       WITH months AS (
         SELECT to_char(date_trunc('month', CURRENT_DATE) - (gs || ' months')::interval, 'YYYY-MM') AS month_key
         FROM generate_series(11, 0, -1) gs
@@ -1822,204 +1900,145 @@ export const getRevenueSummary = async (publicDb: TenantDb): Promise<RevenueSumm
       LEFT JOIN mrr_snap ms ON ms.month_key = m.month_key
       ORDER BY m.month_key ASC
     `),
-    // Tableau par école : équivalent mensuel du montant négocié, encaissé cette année, mois impayés, retard FCFA
-    publicDb.execute<RevenueSchoolRow>(sql`
-      WITH sy_start AS (
-        SELECT CASE
-          WHEN EXTRACT(MONTH FROM CURRENT_DATE) >= 9
-            THEN make_date(EXTRACT(YEAR FROM CURRENT_DATE)::int, 9, 1)
-          ELSE make_date(EXTRACT(YEAR FROM CURRENT_DATE)::int - 1, 9, 1)
-        END AS v
-      ),
-      effective_mrr AS (
-        -- Plan personnalisé : mrr_fcfa = montant négocié / nb de mois de la période (migration 0123).
-        SELECT
-          t.id AS tenant_id,
-          COALESCE(s.mrr_fcfa, 0)::int AS effective_mrr,
-          s.mrr_fcfa::int AS raw_mrr,
-          s.billing_cycle::text AS billing_cycle,
-          COALESCE(s.amount_per_period_fcfa, 0)::int AS amount_per_period_fcfa,
-          s.momo_phone
-        FROM public.tenants t
-        LEFT JOIN LATERAL (
-          SELECT mrr_fcfa, amount_per_period_fcfa, billing_cycle, momo_phone
-          FROM public.subscriptions
-          WHERE tenant_id = t.id AND status IN ('active', 'past_due')
-          ORDER BY created_at DESC LIMIT 1
-        ) s ON true
-      ),
-      payments_ytd AS (
-        SELECT
-          s.tenant_id,
-          COALESCE(SUM(pe.amount_fcfa), 0)::int AS collected_this_year,
-          MAX(pe.created_at)::text AS last_payment_at,
-          (
-            SELECT pe2.amount_fcfa FROM public.payment_events pe2
-            JOIN public.subscriptions s2 ON s2.id = pe2.subscription_id
-            WHERE s2.tenant_id = s.tenant_id
-            ORDER BY pe2.created_at DESC LIMIT 1
-          ) AS last_payment_amount
-        FROM public.payment_events pe
-        JOIN public.subscriptions s ON s.id = pe.subscription_id
-        WHERE pe.created_at >= (SELECT v FROM sy_start)
-        GROUP BY s.tenant_id
-      ),
-      overdue_data AS (
-        -- Mois passés sans paiement couvrant ce mois (utilise effective MRR)
-        SELECT
-          em.tenant_id,
-          COUNT(*)::int AS overdue_months,
-          (COUNT(*) * em.effective_mrr)::int AS overdue_fcfa
-        FROM effective_mrr em
-        JOIN public.subscriptions sub ON sub.tenant_id = em.tenant_id
-          AND sub.status IN ('active', 'past_due')
-        CROSS JOIN generate_series(
-          (SELECT v FROM sy_start),
-          date_trunc('month', CURRENT_DATE - INTERVAL '1 day')::date,
-          '1 month'::interval
-        ) AS gs(month_start)
-        WHERE em.effective_mrr > 0
-          AND NOT EXISTS (
-            SELECT 1 FROM public.payment_events pe
-            WHERE pe.subscription_id = sub.id
-              AND pe.period_from IS NOT NULL
-              AND pe.period_from <= (gs.month_start + INTERVAL '1 month - 1 day')::date
-              AND pe.period_to   >= gs.month_start
-          )
-        GROUP BY em.tenant_id, em.effective_mrr
-      )
+    // Écoles : plan actuel (souscription la plus récente) et statut de la souscription.
+    publicDb.execute<RevenueTenantRow>(sql`
       SELECT
         t.id::text AS tenant_id,
         t.name AS school,
+        t.created_at::date::text AS created_on,
         ${SMS_MODE_SQL} AS sms_mode,
         t.status::text AS status,
-        em.raw_mrr AS mrr_fcfa,
-        em.billing_cycle,
-        em.amount_per_period_fcfa,
-        em.effective_mrr,
-        COALESCE(py.collected_this_year, 0)::int AS collected_this_year,
-        COALESCE(od.overdue_months, 0)::int AS overdue_months,
-        COALESCE(od.overdue_fcfa, 0)::int AS overdue_fcfa,
-        py.last_payment_at,
-        COALESCE(py.last_payment_amount, 0)::int AS last_payment_amount,
-        CASE
-          WHEN em.momo_phone IS NOT NULL AND em.momo_phone != '' THEN 'MoMo'
-          ELSE 'Manuel'
-        END AS payment_mode
+        live.mrr_fcfa::int AS raw_mrr,
+        COALESCE(live.mrr_fcfa, 0)::int AS effective_mrr,
+        live.billing_cycle::text AS billing_cycle,
+        COALESCE(live.amount_per_period_fcfa, 0)::int AS amount_per_period_fcfa,
+        live.momo_phone,
+        latest.status::text AS subscription_status
       FROM public.tenants t
-      JOIN effective_mrr em ON em.tenant_id = t.id
+      LEFT JOIN LATERAL (
+        SELECT mrr_fcfa, amount_per_period_fcfa, billing_cycle, momo_phone
+        FROM public.subscriptions
+        WHERE tenant_id = t.id AND status IN ('active', 'past_due')
+        ORDER BY created_at DESC LIMIT 1
+      ) live ON true
+      LEFT JOIN LATERAL (
+        SELECT status FROM public.subscriptions WHERE tenant_id = t.id ORDER BY created_at DESC LIMIT 1
+      ) latest ON true
       LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
-      LEFT JOIN payments_ytd py ON py.tenant_id = t.id
-      LEFT JOIN overdue_data od ON od.tenant_id = t.id
-      ORDER BY od.overdue_months DESC NULLS LAST, t.name ASC
     `),
-    // KPIs globaux
-    publicDb.execute<{
-      new_subscriptions: number;
-      churn: number;
-      collected_this_month: number;
-      collected_this_year: number;
-      schools_with_overdue: number;
-      total_overdue_fcfa: number;
-    }>(sql`
-      WITH sy_start AS (
-        SELECT CASE
-          WHEN EXTRACT(MONTH FROM CURRENT_DATE) >= 9
-            THEN make_date(EXTRACT(YEAR FROM CURRENT_DATE)::int, 9, 1)
-          ELSE make_date(EXTRACT(YEAR FROM CURRENT_DATE)::int - 1, 9, 1)
-        END AS v
-      ),
-      overdue_summary AS (
-        SELECT
-          COUNT(DISTINCT sub.tenant_id)::int AS schools_count,
-          SUM(
-            sub.mrr_fcfa *
-            (
-              SELECT COUNT(*) FROM generate_series(
-                (SELECT v FROM sy_start),
-                date_trunc('month', CURRENT_DATE - INTERVAL '1 day')::date,
-                '1 month'::interval
-              ) AS gsi(ms)
-              WHERE NOT EXISTS (
-                SELECT 1 FROM public.payment_events pe2
-                WHERE pe2.subscription_id = sub.id
-                  AND pe2.period_from IS NOT NULL
-                  AND pe2.period_from <= (gsi.ms + INTERVAL '1 month - 1 day')::date
-                  AND pe2.period_to   >= gsi.ms
-              )
-            )
-          )::int AS total_overdue_fcfa
-        FROM public.subscriptions sub
-        WHERE sub.status IN ('active', 'past_due')
-          AND sub.mrr_fcfa > 0
-      )
+    publicDb.execute<{ new_subscriptions: number; churn: number }>(sql`
       SELECT
         (
           SELECT COUNT(*)::int FROM public.subscriptions s
-          WHERE date_trunc('month', s.created_at) = date_trunc('month', CURRENT_DATE)
+          WHERE date_trunc('month', s.created_at) = ${referenceMonthStart}::date
         ) AS new_subscriptions,
         (
           SELECT COUNT(*)::int FROM public.subscriptions s
           WHERE s.status = 'cancelled'
-            AND date_trunc('month', s.created_at) = date_trunc('month', CURRENT_DATE)
-        ) AS churn,
-        (
-          SELECT COALESCE(SUM(pe.amount_fcfa), 0)::int FROM public.payment_events pe
-          WHERE date_trunc('month', pe.created_at) = date_trunc('month', CURRENT_DATE)
-        ) AS collected_this_month,
-        (
-          SELECT COALESCE(SUM(pe.amount_fcfa), 0)::int FROM public.payment_events pe
-          WHERE pe.created_at >= (SELECT v FROM sy_start)
-        ) AS collected_this_year,
-        COALESCE((SELECT schools_count FROM overdue_summary), 0) AS schools_with_overdue,
-        COALESCE((SELECT total_overdue_fcfa FROM overdue_summary), 0) AS total_overdue_fcfa
+            AND date_trunc('month', s.created_at) = ${referenceMonthStart}::date
+        ) AS churn
     `),
+    loadPlanHistories(publicDb, null),
+    loadBillingPayments(publicDb, null),
   ]);
 
-  const mrr = parseNumeric(getRows<{ total_mrr: number }>(mrrResult)[0]?.total_mrr);
-  const cards = getRows<{
-    new_subscriptions: number;
-    churn: number;
-    collected_this_month: number;
-    collected_this_year: number;
-    schools_with_overdue: number;
-    total_overdue_fcfa: number;
-  }>(cardsResult)[0];
+  // Règle unique (shared/utils/school-billing.ts) : impayés = mois échus de l'année non soldés.
+  // Une école dont la souscription est résiliée n'est pas relancée (comme avant).
+  const tenants = getRows<RevenueTenantRow>(tenantsResult);
+  const billable = (tenant: RevenueTenantRow) => tenant.subscription_status !== null && tenant.subscription_status !== 'cancelled';
+  const summarize = (tenant: RevenueTenantRow, target: typeof window) => {
+    const payments = paymentsByTenant.get(tenant.tenant_id) ?? [];
+    const summary = summarizeBillingWindow(histories.get(tenant.tenant_id) ?? [], payments, target);
+    return billable(tenant) ? summary : { ...summary, overdueFcfa: 0, overdueMonths: 0 };
+  };
+  const allPayments = [...paymentsByTenant.values()].flat();
+  const collectedBetween = (startDate: string, endDate: string) =>
+    allPayments.filter((payment) => isPaidWithin(payment, startDate, endDate)).reduce((sum, payment) => sum + payment.amountFcfa, 0);
+  const collectedInMonth = (month: string) =>
+    allPayments.filter((payment) => monthKeyOf(payment.paidAt) === month).reduce((sum, payment) => sum + payment.amountFcfa, 0);
+  // Attendu mensuel d'après l'historique des plans (rien avant la création d'une école).
+  const historicMrr = (month: string) => tenants
+    .filter(billable)
+    .reduce((sum, tenant) => sum + monthlyDueFcfa(histories.get(tenant.tenant_id) ?? [], month), 0);
 
-  return {
+  const schools = tenants
+    .filter((tenant) => tenant.created_on <= year.endDate)
+    .map((tenant) => {
+      const summary = summarize(tenant, window);
+      const payments = paymentsByTenant.get(tenant.tenant_id) ?? [];
+      const lastPayment = payments.filter((payment) => payment.paidAt <= year.endDate).at(-1) ?? null;
+      // Année en cours : plan actuel ; année passée : plan en vigueur en août.
+      const version = context.isCurrent ? null : planInForce(histories.get(tenant.tenant_id) ?? [], year.toMonth);
+      return {
+        tenantId: tenant.tenant_id,
+        school: tenant.school,
+        smsMode: version?.smsMode ?? tenant.sms_mode,
+        status: tenant.status as TenantListItem['status'],
+        mrrFcfa: version ? version.monthlyEquivalentFcfa : parseNumeric(tenant.raw_mrr),
+        billingCycle: version?.billingCycle ?? tenant.billing_cycle ?? 'monthly',
+        amountPerPeriodFcfa: version ? version.amountFcfa : parseNumeric(tenant.amount_per_period_fcfa),
+        effectiveMrr: version ? version.monthlyEquivalentFcfa : parseNumeric(tenant.effective_mrr),
+        collectedThisYearFcfa: summary.collectedFcfa,
+        overdueMonths: summary.overdueMonths,
+        overdueFcfa: summary.overdueFcfa,
+        lastPaymentDate: lastPayment?.date ?? null,
+        lastPaymentAmount: lastPayment?.amountFcfa ?? 0,
+        paymentMode: tenant.momo_phone ? 'MoMo' : 'Manuel',
+      };
+    })
+    .sort((a, b) => b.overdueMonths - a.overdueMonths || a.school.localeCompare(b.school, 'fr'));
+
+  const mrr = context.isCurrent
+    ? parseNumeric(getRows<{ total_mrr: number }>(mrrResult)[0]?.total_mrr)
+    : historicMrr(year.toMonth);
+  const subscriptionCards = getRows<{ new_subscriptions: number; churn: number }>(subscriptionCardsResult)[0];
+  const overdueSchools = schools.filter((school) => school.overdueFcfa > 0);
+
+  const monthly = monthlyResult
+    ? getRows<RevenueSummaryRow>(monthlyResult).map((row) => ({
+        month: row.month,
+        mrr_fcfa: parseNumeric(row.mrr_fcfa),
+        collected_fcfa: parseNumeric(row.collected_fcfa),
+        new_fcfa: parseNumeric(row.new_fcfa),
+        churn_fcfa: parseNumeric(row.churn_fcfa),
+      }))
+    // Année demandée : septembre → août, attendu mensuel d'après l'historique des plans.
+    : monthRange(year.fromMonth, year.toMonth).map((month) => {
+        const collected = collectedInMonth(month);
+        return { month, mrr_fcfa: historicMrr(month), collected_fcfa: collected, new_fcfa: collected, churn_fcfa: 0 };
+      });
+
+  const result: RevenueSummaryResult = {
     cards: {
       mrrTotalFcfa: mrr,
       arrFcfa: mrr * 12,
-      totalCollectedThisYearFcfa: parseNumeric(cards?.collected_this_year),
-      totalCollectedThisMonthFcfa: parseNumeric(cards?.collected_this_month),
-      schoolsWithOverdue: parseNumeric(cards?.schools_with_overdue),
-      totalOverdueFcfa: parseNumeric(cards?.total_overdue_fcfa),
-      newSubscriptionsThisMonth: parseNumeric(cards?.new_subscriptions),
-      churnThisMonth: parseNumeric(cards?.churn),
+      totalCollectedThisYearFcfa: collectedBetween(window.startDate, window.endDate),
+      totalCollectedThisMonthFcfa: collectedInMonth(referenceMonth),
+      schoolsWithOverdue: overdueSchools.length,
+      totalOverdueFcfa: overdueSchools.reduce((sum, school) => sum + school.overdueFcfa, 0),
+      newSubscriptionsThisMonth: parseNumeric(subscriptionCards?.new_subscriptions),
+      churnThisMonth: parseNumeric(subscriptionCards?.churn),
     },
-    monthly: getRows<RevenueSummaryRow>(monthlyResult).map((row) => ({
-      month: row.month,
-      mrr_fcfa: parseNumeric(row.mrr_fcfa),
-      collected_fcfa: parseNumeric(row.collected_fcfa),
-      new_fcfa: parseNumeric(row.new_fcfa),
-      churn_fcfa: parseNumeric(row.churn_fcfa),
-    })),
-    schools: getRows<RevenueSchoolRow>(schoolsResult).map((row) => ({
-      tenantId: row.tenant_id,
-      school: row.school,
-      smsMode: row.sms_mode,
-      status: row.status as TenantListItem['status'],
-      mrrFcfa: parseNumeric(row.mrr_fcfa),
-      billingCycle: row.billing_cycle ?? 'monthly',
-      amountPerPeriodFcfa: parseNumeric(row.amount_per_period_fcfa),
-      effectiveMrr: parseNumeric(row.effective_mrr),
-      collectedThisYearFcfa: parseNumeric(row.collected_this_year),
-      overdueMonths: parseNumeric(row.overdue_months),
-      overdueFcfa: parseNumeric(row.overdue_fcfa),
-      lastPaymentDate: row.last_payment_at ?? null,
-      lastPaymentAmount: parseNumeric(row.last_payment_amount),
-      paymentMode: row.payment_mode ?? null,
-    })),
+    monthly,
+    schools,
+  };
+  if (!options.schoolYear) return result;
+
+  // Comparaison N-1 : même période à date pour l'année en cours, année entière sinon.
+  const previousSummaries = tenants
+    .filter((tenant) => tenant.created_on <= previousWindow.endDate)
+    .map((tenant) => summarize(tenant, previousWindow))
+    .filter((summary) => summary.overdueFcfa > 0);
+  return {
+    ...result,
+    schoolYear: toConsoleSchoolYear(context),
+    comparison: {
+      mrrTotalFcfa: historicMrr(previousWindow.toMonth),
+      totalCollectedThisYearFcfa: collectedBetween(previousWindow.startDate, previousWindow.endDate),
+      totalCollectedThisMonthFcfa: collectedInMonth(addMonths(referenceMonth, -12)),
+      schoolsWithOverdue: previousSummaries.length,
+      totalOverdueFcfa: previousSummaries.reduce((sum, summary) => sum + summary.overdueFcfa, 0),
+    },
   };
 };
 
@@ -3296,9 +3315,12 @@ export const getSchoolSmsFeatureStats = async (
  */
 const GLOBAL_STATS_CONCURRENCY = Math.max(1, Math.min(4, Math.floor((Number(process.env.PG_POOL_MAX ?? 10) - 1) / 2)));
 
+type SmsGlobalStatsItem = Awaited<ReturnType<typeof getSmsFeatureGlobalStats>>[number];
+
 export const getSmsFeatureGlobalStats = async (
   publicDb: TenantDb,
-  month?: string
+  month?: string,
+  options: { schoolYear?: string; today?: string } = {}
 ): Promise<
   Array<{
     school_name: string;
@@ -3322,8 +3344,17 @@ export const getSmsFeatureGlobalStats = async (
   type GlobalStatsSchoolRow = {
     tenant_id: string; school_name: string; schema_name: string; commission_pct: string | number; sms_mode: SchoolSmsMode;
   };
+  // Année plateforme (sept → août) : celle demandée, sinon celle en cours.
+  const context = options.schoolYear ? resolveConsoleYear(options.schoolYear, options.today ?? todayIso()) : null;
+  const targetMonth = month ?? context?.referenceMonth ?? monthFromDate(new Date());
+  const now = new Date();
+  const syStartMonth = context?.year.fromMonth ?? `${now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1}-09`;
+
   // Plan 3 (SMS via abonnement), plus toute école qui doit encore une commission après un
-  // changement de plan : la quitter ne doit pas masquer un reversement impayé.
+  // changement de plan : la quitter ne doit pas masquer un reversement impayé. Année demandée :
+  // aussi les écoles passées par le plan 3 pendant l'année (historique des plans).
+  const yearStart = context ? context.year.startDate : null;
+  const yearEnd = context ? context.year.endDate : null;
   const rows = await publicDb.execute<GlobalStatsSchoolRow>(sql`
     SELECT t.id::text AS tenant_id, t.name AS school_name, t.schema_name,
            f.commission_pct AS commission_pct, ${SMS_MODE_SQL} AS sms_mode
@@ -3334,16 +3365,26 @@ export const getSmsFeatureGlobalStats = async (
          SELECT 1 FROM public.edutrack_commission_records r
          WHERE r.tenant_id = t.id AND r.commission_due_fcfa > r.commission_paid_fcfa
        )
+       OR (${yearStart}::date IS NOT NULL AND EXISTS (
+         SELECT 1 FROM public.school_plan_history h
+         WHERE h.tenant_id = t.id AND h.sms_mode = 'subscription'
+           AND h.effective_from <= ${yearEnd}::date
+           AND NOT EXISTS (
+             SELECT 1 FROM public.school_plan_history later
+             WHERE later.tenant_id = h.tenant_id
+               AND later.effective_from > h.effective_from
+               AND later.effective_from <= ${yearStart}::date
+           )
+       ))
     ORDER BY t.name ASC
   `);
 
-  const schools = getRows<GlobalStatsSchoolRow>(rows);
-  const targetMonth = month ?? monthFromDate(new Date());
-
-  // Année scolaire courante : sept → août
-  const now = new Date();
-  const syYear = now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1;
-  const syStartMonth = `${syYear}-09`;
+  // Année demandée : mode SMS en vigueur pendant le mois ciblé (historique des plans).
+  const histories = context ? await loadPlanHistories(publicDb, null) : null;
+  const schools = getRows<GlobalStatsSchoolRow>(rows).map((school) => ({
+    ...school,
+    sms_mode: histories ? planInForce(histories.get(school.tenant_id) ?? [], targetMonth)?.smsMode ?? school.sms_mode : school.sms_mode,
+  }));
 
   // Audit T12 (F-T12-11) : une requête par école, toutes en parallèle, saturait le pool PostgreSQL
   // (« timeout exceeded when trying to connect ») et les écoles en échec disparaissaient de la liste.
@@ -3426,6 +3467,38 @@ export const getSmsFeatureGlobalStats = async (
   return resolved
     .filter((item): item is NonNullable<typeof item> => item !== null)
     .sort((a, b) => b.commission_remaining_fcfa - a.commission_remaining_fcfa);
+};
+
+const sumSmsGlobalStats = (items: readonly SmsGlobalStatsItem[]) => ({
+  total_collected_fcfa: items.reduce((sum, item) => sum + item.total_collected_fcfa, 0),
+  commission_due_fcfa: items.reduce((sum, item) => sum + item.commission_due_fcfa, 0),
+  commission_paid_fcfa: items.reduce((sum, item) => sum + item.commission_paid_fcfa, 0),
+  commission_remaining_fcfa: items.reduce((sum, item) => sum + item.commission_remaining_fcfa, 0),
+  collected_ytd_fcfa: items.reduce((sum, item) => sum + item.collected_ytd_fcfa, 0),
+  commission_ytd_fcfa: items.reduce((sum, item) => sum + item.commission_ytd_fcfa, 0),
+  sms_sent: items.reduce((sum, item) => sum + item.sms_sent_this_month, 0),
+});
+
+/**
+ * Revenus SMS d'une année plateforme : détail du mois ciblé (par défaut le mois en cours, ou août
+ * pour une année passée) et totaux du même mois de l'année N-1, avec son cumul depuis septembre.
+ */
+export const getSmsFeatureGlobalYearStats = async (
+  publicDb: TenantDb,
+  query: { month?: string; schoolYear: string; today?: string }
+) => {
+  const today = query.today ?? todayIso();
+  const context = resolveConsoleYear(query.schoolYear, today);
+  const month = query.month ?? context.referenceMonth;
+  const items = await getSmsFeatureGlobalStats(publicDb, month, { schoolYear: context.year.key, today });
+  const previousItems = await getSmsFeatureGlobalStats(publicDb, addMonths(month, -12), { schoolYear: context.previous.key, today });
+  return {
+    items,
+    month,
+    schoolYear: toConsoleSchoolYear(context),
+    totals: sumSmsGlobalStats(items),
+    comparison: sumSmsGlobalStats(previousItems),
+  };
 };
 
 // Maintenance + admin cache utilities are now in admin.maintenance.service.ts.

@@ -93,7 +93,7 @@ export const ensureAdminPublicInfrastructure = async (publicDb: TenantDb): Promi
     WHERE NOT EXISTS (SELECT 1 FROM public.app_settings);
   `));
 
-  // Plan personnalisé par école (migration 0123), garanti ici comme les autres colonnes
+  // Plan personnalisé par école (migrations 0123 et 0124), garanti ici comme les autres colonnes
   // de la console : public.plan_catalog (ancien catalogue Essential / Pro / Establishment)
   // n'est plus créé ni lu.
   await publicDb.execute(sql.raw(`
@@ -101,5 +101,25 @@ export const ensureAdminPublicInfrastructure = async (publicDb: TenantDb): Promi
     ALTER TYPE public.billing_cycle ADD VALUE IF NOT EXISTS 'semiannual';
     ALTER TABLE public.subscriptions ADD COLUMN IF NOT EXISTS amount_per_period_fcfa integer;
     ALTER TABLE public.school_sms_features ADD COLUMN IF NOT EXISTS sms_enabled boolean NOT NULL DEFAULT true;
+    -- Historique du plan (migration 0124) : même définition, sans la reprise (faite par la migration).
+    CREATE TABLE IF NOT EXISTS public.school_plan_history (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+      tenant_id uuid NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+      effective_from date NOT NULL,
+      amount_per_period_fcfa integer NOT NULL,
+      billing_cycle varchar(20) NOT NULL,
+      monthly_equivalent_fcfa integer NOT NULL,
+      max_teachers integer NOT NULL,
+      max_staff integer NOT NULL,
+      sms_mode varchar(20) NOT NULL,
+      commission_pct numeric(5, 2) NOT NULL DEFAULT 0,
+      actor_id uuid,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT school_plan_history_tenant_day_unique UNIQUE (tenant_id, effective_from),
+      CONSTRAINT school_plan_history_amount_check CHECK (amount_per_period_fcfa >= 0 AND monthly_equivalent_fcfa >= 0),
+      CONSTRAINT school_plan_history_cycle_check CHECK (billing_cycle IN ('monthly', 'quarterly', 'semiannual', 'annual')),
+      CONSTRAINT school_plan_history_sms_mode_check CHECK (sms_mode IN ('disabled', 'free', 'subscription'))
+    );
   `));
 };

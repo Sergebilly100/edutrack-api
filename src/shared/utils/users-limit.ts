@@ -64,3 +64,25 @@ export const lockTeacherQuota = async (
   }
   return { activeTeachers: Number(row.active_teachers), maxUsers: Number(row.max_users) };
 };
+
+/**
+ * Quota de comptes staff actifs (`public.tenants.max_admin_positions`), même principe que
+ * `lockTeacherQuota` : verrou consultatif propre à l'école, pris dans la transaction qui crée ou
+ * réactive le compte. Deux créations simultanées ne peuvent plus dépasser la limite.
+ * Rend le nombre de comptes staff actifs et la limite (lus après le verrou).
+ */
+export const lockStaffQuota = async (
+  executor: { execute: (query: SQL) => Promise<unknown> }
+): Promise<{ activeStaff: number; maxStaff: number }> => {
+  await executor.execute(sql`SELECT pg_advisory_xact_lock(hashtext('staff-quota:' || current_schema()))`);
+  const result = await executor.execute(sql`
+    SELECT
+      (SELECT COUNT(*)::int FROM users WHERE role::text IN ('secretary', 'staff') AND is_active = true) AS active_staff,
+      (SELECT max_admin_positions FROM public.tenants WHERE schema_name = current_schema() LIMIT 1) AS max_staff
+  `);
+  const row = getRows<{ active_staff: number; max_staff: number | null }>(result)[0];
+  if (row?.max_staff === null || row?.max_staff === undefined) {
+    throw new Error('Tenant not found');
+  }
+  return { activeStaff: Number(row.active_staff), maxStaff: Number(row.max_staff) };
+};

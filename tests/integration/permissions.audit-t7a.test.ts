@@ -104,3 +104,30 @@ describe('F-T7-26 - un compte administratif change le mot de passe fixé par un 
     expect(row?.must_change_password).toBe(true);
   });
 });
+
+describe('quota de comptes staff sous verrou (nov. 2026)', () => {
+  it('deux créations simultanées pour la dernière place : une seule réussit', async () => {
+    await ensureTenantRow();
+    const director = await getAuthHeaders('director');
+    const [{ active }] = await queryTenant<{ active: number }>(
+      `SELECT COUNT(*)::int AS active FROM ${tenantTable('users')} WHERE role::text IN ('secretary', 'staff') AND is_active = true`
+    ) as [{ active: number }];
+    const [{ previous }] = await queryPublic<{ previous: number }>(
+      `SELECT max_admin_positions AS previous FROM public.tenants WHERE schema_name = $1`, [TEST_SCHEMA_NAME]
+    ) as [{ previous: number }];
+    await queryPublic(`UPDATE public.tenants SET max_admin_positions = $2 WHERE schema_name = $1`, [TEST_SCHEMA_NAME, active + 1]);
+    try {
+      const stamp = Date.now();
+      const responses = await Promise.all([0, 1].map((index) => request().post('/api/v1/permissions/users').set(director)
+        .send({ name: `Agent Quota ${index}`, email: `agent.quota.${stamp}.${index}@edutrack.local`, password: 'Initial2026!' })));
+      expect(responses.map((response) => response.status).sort()).toEqual([201, 403]);
+      expect(responses.find((response) => response.status === 403)!.body.code).toBe('ADMIN_USERS_LIMIT_REACHED');
+      const [{ after }] = await queryTenant<{ after: number }>(
+        `SELECT COUNT(*)::int AS after FROM ${tenantTable('users')} WHERE role::text IN ('secretary', 'staff') AND is_active = true`
+      ) as [{ after: number }];
+      expect(after).toBe(active + 1);
+    } finally {
+      await queryPublic(`UPDATE public.tenants SET max_admin_positions = $2 WHERE schema_name = $1`, [TEST_SCHEMA_NAME, previous]);
+    }
+  });
+});

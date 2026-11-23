@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   verifyAccessToken: vi.fn(),
   dbExecute: vi.fn(),
   getPlanLimitsBySchemaName: vi.fn(),
+  lockStaffQuota: vi.fn(),
   argon2Hash: vi.fn(),
 }));
 
@@ -32,6 +33,7 @@ vi.mock('../../src/shared/utils/users-limit.js', () => ({
   getPlanLimitsBySchemaName: mocks.getPlanLimitsBySchemaName,
   buildUsersLimitReachedMessage: (c: number, m: number) => `Limite ${c}/${m}`,
   getMaxUsersBySchemaName: vi.fn(),
+  lockStaffQuota: mocks.lockStaffQuota,
 }));
 
 vi.mock('argon2', () => ({
@@ -121,9 +123,15 @@ beforeEach(() => {
 
   // withTenantSchema appelle la callback avec un db mocké
   // Les deux appels (auth + controller) partagent la même séquence dbExecute
+  // Verrou du quota staff (transaction + lockStaffQuota) : transaction transparente sur le même db mocké.
+  mocks.lockStaffQuota.mockResolvedValue({ activeStaff: 2, maxStaff: 10 });
   mocks.withTenantSchema.mockImplementation(
-    async (_schema: string, callback: (db: { execute: typeof mocks.dbExecute }) => unknown) => {
-      return callback({ execute: mocks.dbExecute });
+    async (_schema: string, callback: (db: { execute: typeof mocks.dbExecute; transaction: unknown }) => unknown) => {
+      const db = {
+        execute: mocks.dbExecute,
+        transaction: (operation: (tx: unknown) => unknown) => operation(db),
+      };
+      return callback(db);
     }
   );
 

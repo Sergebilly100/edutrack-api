@@ -1,9 +1,12 @@
+import { sql } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 
 import { schoolPlanConfigSchema } from '../../src/modules/admin/admin.types.js';
 import {
   BILLING_CYCLE_MONTHS,
   SCHOOL_PLAN_NUMBER,
+  billingCycleMonthsSql,
   SCHOOL_SMS_MODES,
   featureFlagsForSmsMode,
   monthlyEquivalentFcfa,
@@ -89,5 +92,15 @@ describe('plan personnalisé : validation de la saisie (étape 2 de la création
     expect(schoolPlanConfigSchema.safeParse({ ...base, sms_mode: 'free', amount_fcfa: -1 }).success).toBe(false);
     expect(schoolPlanConfigSchema.safeParse({ ...base, sms_mode: 'free', amount_fcfa: 0 }).success).toBe(true);
     expect(schoolPlanConfigSchema.safeParse({ ...base, sms_mode: 'free', billing_cycle: 'weekly' }).success).toBe(false);
+  });
+});
+
+describe('plan personnalisé : durée de période en SQL (fin d’essai)', () => {
+  it('une branche par périodicité, valeurs liées en paramètres, mensuel par défaut', () => {
+    const query = new PgDialect().sqlToQuery(billingCycleMonthsSql(sql`s.billing_cycle`));
+    expect(query.sql).toBe(
+      '(CASE s.billing_cycle::text WHEN $1 THEN $2::int WHEN $3 THEN $4::int WHEN $5 THEN $6::int WHEN $7 THEN $8::int ELSE 1 END)'
+    );
+    expect(query.params).toEqual(['monthly', 1, 'quarterly', 3, 'semiannual', 6, 'annual', 12]);
   });
 });

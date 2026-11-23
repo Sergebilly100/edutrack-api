@@ -49,11 +49,17 @@ const repository = {
   listAdministrativeUsers: vi.fn(),
   updateSchoolConfig: vi.fn(),
   withExclusivePermissionLock: vi.fn(),
+  withStaffQuotaLock: vi.fn(),
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   repository.withExclusivePermissionLock.mockImplementation((operation) => operation(repository));
+  // Verrou du quota staff : relit le comptage et la limite après le verrou (mêmes sources que le contrôle rapide).
+  repository.withStaffQuotaLock.mockImplementation(async (operation) => operation(repository, {
+    activeStaff: await repository.countActiveAdministrativeUsers(),
+    maxStaff: (await mocks.getPlanLimitsBySchemaName()).max_admin_positions,
+  }));
   mocks.hash.mockResolvedValue('hashed-password');
   mocks.getPlanLimitsBySchemaName.mockResolvedValue({ max_users: 100, max_admin_positions: 10 });
   mocks.recordPasswordReset.mockResolvedValue(undefined);
@@ -93,6 +99,23 @@ describe('permissions.service createAdministrativeUser', () => {
       code: 'ADMIN_USERS_LIMIT_REACHED',
       statusCode: 403,
     });
+  });
+
+  it('refuse sous verrou quand une création simultanée a pris la dernière place', async () => {
+    mocks.getPlanLimitsBySchemaName.mockResolvedValue({ max_users: 100, max_admin_positions: 2 });
+    // Contrôle rapide : 1 compte actif ; relu sous verrou : 2 (l'autre création est passée entre-temps).
+    repository.countActiveAdministrativeUsers.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+
+    const service = new PermissionsService(repository as never);
+
+    await expect(
+      service.createAdministrativeUser(
+        { name: 'Staff Test', email: 'staff@test.ci', phone: '2250700000001', password: 'Password123' },
+        { schemaName: 'school_sainte_marie' }
+      )
+    ).rejects.toMatchObject<Partial<PermissionsModuleError>>({ code: 'ADMIN_USERS_LIMIT_REACHED', statusCode: 403 });
+    expect(repository.withStaffQuotaLock).toHaveBeenCalledOnce();
+    expect(repository.createAdministrativeUser).not.toHaveBeenCalled();
   });
 
   it('réactive un ancien staff inactif en cas de conflit unique', async () => {

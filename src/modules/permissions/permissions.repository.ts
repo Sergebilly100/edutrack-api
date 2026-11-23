@@ -5,6 +5,7 @@ import type { QueryResult, QueryResultRow } from 'pg';
 import type { PermissionKey } from '../../shared/types/index.js';
 import { logSwallowed } from '../../shared/observability/logger.js';
 import { SMS_MODE_SQL, type SchoolSmsMode } from '../../shared/utils/school-plan.js';
+import { lockStaffQuota } from '../../shared/utils/users-limit.js';
 
 type QueryExecutor = NodePgDatabase<Record<string, unknown>>;
 
@@ -103,6 +104,16 @@ export class PermissionsRepository {
       // ni les attributions historiques. Le verrou est libéré au commit/rollback.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(current_schema()), hashtext('conduct.finalize'))`);
       return operation(new PermissionsRepository(tx));
+    });
+  }
+
+  /** Création ou réactivation d'un compte staff sous le verrou du quota (`lockStaffQuota`). */
+  async withStaffQuotaLock<T>(
+    operation: (repository: PermissionsRepository, quota: { activeStaff: number; maxStaff: number }) => Promise<T>
+  ): Promise<T> {
+    return this.db.transaction(async (tx) => {
+      const quota = await lockStaffQuota(tx);
+      return operation(new PermissionsRepository(tx), quota);
     });
   }
 
@@ -425,13 +436,15 @@ export class PermissionsRepository {
     email: string | null;
     phone: string | null;
   }> {
-    const result = await this.db.execute<AssignableUserRow>(sql`
+    // Point de sauvegarde : un conflit d'unicité (réactivation possible) n'annule pas la
+    // transaction du verrou de quota qui l'englobe.
+    const result = await this.db.transaction((tx) => tx.execute<AssignableUserRow>(sql`
       -- Audit F-T7-26 : le mot de passe est fixé par un tiers, l'agent le change
       -- à sa première connexion.
       INSERT INTO users (role, name, phone, email, password_hash, is_active, must_change_password)
       VALUES ('staff', ${input.name}, ${input.phone}, ${input.email}, ${input.passwordHash}, true, true)
       RETURNING id, name, role, email, phone, created_at
-    `);
+    `));
 
     const [row] = getRows(result);
     if (!row) {

@@ -5,6 +5,7 @@ import { ZodError, z } from 'zod';
 
 import { loadSchoolForExport, streamSchoolExport } from './admin.export.js';
 import { updateSchoolPlan } from './admin.school-plan.js';
+import { getSchoolBillingYear, getSchoolBillingYears, listConsoleSchoolYears } from './admin.billing-history.js';
 import {
   AdminModuleError,
   createSchoolBodySchema,
@@ -15,6 +16,9 @@ import {
   smsFeatureCommissionPaymentBodySchema,
   smsFeatureConfigBodySchema,
   smsFeatureMonthQuerySchema,
+  smsGlobalStatsQuerySchema,
+  consoleSchoolYearQuerySchema,
+  schoolBillingYearQuerySchema,
   schoolPlanConfigSchema,
   schoolTenantIdParamsSchema,
   schoolUserParamsSchema,
@@ -37,6 +41,7 @@ import {
   getRevenueSummary,
   getSchoolSmsFeatureStats,
   getSmsFeatureGlobalStats,
+  getSmsFeatureGlobalYearStats,
   getSchoolDetails,
   setMidYearFlag,
   getSchoolYearStatus,
@@ -723,7 +728,13 @@ export default async function adminController(
     { preHandler: preHandlers },
     async (request, reply) => {
       try {
-        const query = smsFeatureMonthQuerySchema.parse(request.query ?? {});
+        const query = smsGlobalStatsQuerySchema.parse(request.query ?? {});
+        if (query.school_year) {
+          return reply.send(await getSmsFeatureGlobalYearStats(ensurePublicDb(request), {
+            month: query.month,
+            schoolYear: query.school_year,
+          }));
+        }
         const result = await getSmsFeatureGlobalStats(ensurePublicDb(request), query.month);
         return reply.send({ items: result });
       } catch (error) {
@@ -734,7 +745,8 @@ export default async function adminController(
 
   app.get('/api/v1/admin/metrics', { preHandler: preHandlers }, async (request, reply) => {
     try {
-      const result = await getAdminMetrics(ensurePublicDb(request));
+      const query = consoleSchoolYearQuerySchema.parse(request.query ?? {});
+      const result = await getAdminMetrics(ensurePublicDb(request), { schoolYear: query.school_year });
       return reply.send(result);
     } catch (error) {
       return handleError(reply, error, request);
@@ -899,8 +911,38 @@ export default async function adminController(
 
   app.get('/api/v1/admin/revenue/summary', { preHandler: preHandlers }, async (request, reply) => {
     try {
-      const result = await getRevenueSummary(ensurePublicDb(request));
+      const query = consoleSchoolYearQuerySchema.parse(request.query ?? {});
+      const result = await getRevenueSummary(ensurePublicDb(request), { schoolYear: query.school_year });
       return reply.send(result);
+    } catch (error) {
+      return handleError(reply, error, request);
+    }
+  });
+
+  // Années plateforme proposées par la console (Revenus écoles, Revenus SMS, tableau de bord).
+  app.get('/api/v1/admin/school-years', { preHandler: preHandlers }, async (request, reply) => {
+    try {
+      return reply.send(await listConsoleSchoolYears(ensurePublicDb(request)));
+    } catch (error) {
+      return handleError(reply, error, request);
+    }
+  });
+
+  // Fiche école > Facturation : années de l'école et récapitulatif d'une année.
+  app.get('/api/v1/admin/schools/:tenantId/billing/years', { preHandler: preHandlers }, async (request, reply) => {
+    try {
+      const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
+      return reply.send(await getSchoolBillingYears(ensurePublicDb(request), tenantId));
+    } catch (error) {
+      return handleError(reply, error, request);
+    }
+  });
+
+  app.get('/api/v1/admin/schools/:tenantId/billing', { preHandler: preHandlers }, async (request, reply) => {
+    try {
+      const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
+      const query = schoolBillingYearQuerySchema.parse(request.query ?? {});
+      return reply.send(await getSchoolBillingYear(ensurePublicDb(request), tenantId, query.year));
     } catch (error) {
       return handleError(reply, error, request);
     }
