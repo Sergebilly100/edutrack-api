@@ -1,3 +1,6 @@
+/** Format stocké : `225` + 10 chiffres. */
+export const PHONE_CI_REGEX = /^225\d{10}$/;
+
 /**
  * Numéro ivoirien tel qu'il est stocké : `225` + 10 chiffres (ex. 2250700000001).
  * Accepte ce qu'un utilisateur tape sur son téléphone : `07 00 00 00 01`, `+225 07 00 00 00 01`,

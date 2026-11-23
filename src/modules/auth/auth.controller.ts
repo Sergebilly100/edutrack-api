@@ -35,6 +35,7 @@ import {
 } from '../../shared/auth/login-lockout.js';
 import { logSwallowed } from '../../shared/observability/logger.js';
 import { isTenantSchemaHeaderAllowed } from '../../shared/utils/tenant-header.js';
+import { normalizeIvorianPhone, PHONE_CI_REGEX } from '../../shared/utils/phone.js';
 import { adminSchemaName } from '../../shared/auth/platform-admin.js';
 import {
   AUTH_BRUTEFORCE_RATE_LIMIT,
@@ -100,7 +101,15 @@ const changePasswordSchema = z
 const updateMeSchema = z
   .object({
     name: z.string().trim().min(2).max(255).optional(),
-    phone: z.string().trim().min(6).max(20).nullable().optional(),
+    // Le téléphone sert d'identifiant de connexion et de canal SMS : seul un numéro ivoirien complet est accepté
+    // (saisie « 07 00 00 00 01 » ou « +225… » normalisée en 225 + 10 chiffres).
+    phone: z
+      .preprocess(
+        (value) => (typeof value === 'string' ? normalizeIvorianPhone(value) : value),
+        z.string().regex(PHONE_CI_REGEX)
+      )
+      .nullable()
+      .optional(),
     profilePhotoUrl: z.string().trim().max(2_000_000).nullable().optional(),
   })
   .refine(
@@ -880,6 +889,17 @@ export default async function authController(app: FastifyInstance): Promise<void
 
       return reply.send(result);
     } catch (error) {
+      // users.phone est unique dans l'école : un numéro déjà porté par un autre compte est un conflit, pas une panne.
+      const cause = typeof error === 'object' && error !== null && 'cause' in error ? (error as { cause: unknown }).cause : error;
+      const dbError = (typeof cause === 'object' && cause !== null ? cause : {}) as { code?: string; constraint_name?: string; constraint?: string; detail?: string };
+      const constraint = `${dbError.constraint_name ?? dbError.constraint ?? ''} ${dbError.detail ?? ''}`;
+      if (dbError.code === '23505' && (constraint.includes('users_phone_unique') || constraint.includes('(phone)'))) {
+        return reply.code(409).send({
+          error: 'Ce numéro de téléphone est déjà utilisé par un autre compte',
+          code: 'PHONE_ALREADY_EXISTS',
+          statusCode: 409,
+        });
+      }
       return handleError(reply, error);
     }
   });
