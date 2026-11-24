@@ -8,7 +8,8 @@ RUN npm run build
 
 # --- Étape de Production ---
 FROM node:23.9.0-alpine
-RUN apk add --no-cache zlib=1.3.2-r0
+# zlib : dernière version corrigée du dépôt Alpine (une version figée disparaît des dépôts et casse le build)
+RUN apk add --no-cache --upgrade zlib
 
 WORKDIR /app
 
