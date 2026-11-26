@@ -31,6 +31,16 @@ const extractBearerToken = (request: FastifyRequest): string => {
   return token;
 };
 
+/**
+ * Résultat d'une garde : la réponse si elle a répondu (refus), rien si la requête peut continuer.
+ *
+ * Audit F2-U8-01 / F2-U9-01 : une garde qui répond DOIT `return` la réponse. Fastify attend alors (la réponse est
+ * « thenable ») la fin de l'envoi avant de décider de la suite ; sans cela, avec un hook `onSend` asynchrone
+ * (x-request-id, compression, etag : tous présents en production), `reply.sent` est encore faux et la chaîne
+ * continue (connexion empruntée par `attachPublicDb`, handler exécuté après le 403).
+ */
+export type GuardResult = FastifyReply | void;
+
 const unauthorized = (reply: FastifyReply, message: string): FastifyReply => {
   return reply.code(401).send({
     error: message,
@@ -65,7 +75,7 @@ const internalError = (reply: FastifyReply, message = 'Internal server error'): 
 export const authenticateRequest = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<GuardResult> => {
   request.user = null;
   request.auth = undefined;
   request.claims = undefined;
@@ -79,17 +89,14 @@ export const authenticateRequest = async (
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Invalid access token';
     if (message === 'Missing Authorization header' || message === 'Invalid Authorization header') {
-      unauthorized(reply, message);
-      return;
+      return unauthorized(reply, message);
     }
 
-    unauthorized(reply, 'Invalid access token');
-    return;
+    return unauthorized(reply, 'Invalid access token');
   }
 
   if (claims.readOnly && !READ_ONLY_METHODS.has(request.method.toUpperCase())) {
-    forbidden(reply, 'Session en lecture seule');
-    return;
+    return forbidden(reply, 'Session en lecture seule');
   }
 
   // Si le mot de passe doit être changé, on ne laisse passer que les routes
@@ -102,12 +109,11 @@ export const authenticateRequest = async (
     const isLogout = method === 'POST' && url.startsWith('/api/v1/auth/logout');
     const isRefresh = method === 'POST' && url.startsWith('/api/v1/auth/refresh');
     if (!isChangePassword && !isMe && !isLogout && !isRefresh) {
-      reply.code(403).send({
+      return reply.code(403).send({
         error: 'Password change required',
         code: 'PASSWORD_CHANGE_REQUIRED',
         statusCode: 403,
       });
-      return;
     }
   }
 
@@ -126,12 +132,11 @@ export const authenticateRequest = async (
         { schema: claims.schemaName, userId: claims.sub },
         '[auth] redis_revocation_unavailable'
       );
-      reply.code(503).send({
+      return reply.code(503).send({
         error: 'Authentication temporarily unavailable',
         code: 'AUTH_TEMPORARILY_UNAVAILABLE',
         statusCode: 503,
       });
-      return;
     }
     throw error;
   }
@@ -142,8 +147,7 @@ export const authenticateRequest = async (
   // sont signés avec iat > revokeAt (cf. signAccessTokenAfter dans auth.service),
   // ils passent donc cette borne.
   if (revokeAt > 0 && iat <= revokeAt) {
-    unauthorized(reply, 'Session invalidée, veuillez vous reconnecter');
-    return;
+    return unauthorized(reply, 'Session invalidée, veuillez vous reconnecter');
   }
 
   // Une école suspendue ou résiliée perd l'accès sur TOUTES les routes
@@ -152,8 +156,7 @@ export const authenticateRequest = async (
   if (!isPlatformAdmin(claims)) {
     const blockingStatus = await getBlockingTenantStatus(claims.schemaName);
     if (blockingStatus) {
-      reply.code(403).send(tenantSuspendedPayload(blockingStatus));
-      return;
+      return reply.code(403).send(tenantSuspendedPayload(blockingStatus));
     }
   }
 
@@ -175,33 +178,30 @@ export const authenticateRequest = async (
       { err: error instanceof Error ? error.message : 'unknown error' },
       '[auth] failed to resolve permissions'
     );
-    internalError(reply, 'Failed to resolve permissions');
+    return internalError(reply, 'Failed to resolve permissions');
   }
 };
 
 export const requireRole =
   (role: AccessTokenClaims['role']) =>
-  async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  async (request: FastifyRequest, reply: FastifyReply): Promise<GuardResult> => {
     if (!request.auth) {
-      void unauthorized(reply, 'Unauthorized');
-      return;
+      return unauthorized(reply, 'Unauthorized');
     }
 
     if (request.auth.role !== role) {
-      forbidden(reply, `Role ${role} required`);
-      return;
+      return forbidden(reply, `Role ${role} required`);
     }
     // Audit F-T1-08 : le rôle super_admin ne vaut que pour le schéma admin de la plateforme.
     if (role === 'super_admin' && !isPlatformAdmin(request.auth)) {
-      forbidden(reply, 'Super admin required');
-      return;
+      return forbidden(reply, 'Super admin required');
     }
   };
 
 export const requireDirectorOrSecretary = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<GuardResult> => {
   await authenticateRequest(request, reply);
   if (reply.sent) {
     return;
@@ -209,13 +209,11 @@ export const requireDirectorOrSecretary = async (
 
   const claims = request.auth;
   if (!claims) {
-    unauthorized(reply, 'Unauthorized');
-    return;
+    return unauthorized(reply, 'Unauthorized');
   }
 
   if (!DIRECTOR_STAFF_ROLES.has(claims.role)) {
-    forbidden(reply, 'Forbidden');
-    return;
+    return forbidden(reply, 'Forbidden');
   }
 
   request.claims = claims;
@@ -224,7 +222,7 @@ export const requireDirectorOrSecretary = async (
 export const requireTeacher = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<GuardResult> => {
   await authenticateRequest(request, reply);
   if (reply.sent) {
     return;
@@ -232,13 +230,11 @@ export const requireTeacher = async (
 
   const claims = request.auth;
   if (!claims) {
-    unauthorized(reply, 'Unauthorized');
-    return;
+    return unauthorized(reply, 'Unauthorized');
   }
 
   if (claims.role !== 'teacher') {
-    forbidden(reply, 'Forbidden');
-    return;
+    return forbidden(reply, 'Forbidden');
   }
 
   request.claims = claims;
@@ -247,7 +243,7 @@ export const requireTeacher = async (
 export const requireTeacherOrDirector = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<GuardResult> => {
   await authenticateRequest(request, reply);
   if (reply.sent) {
     return;
@@ -255,13 +251,11 @@ export const requireTeacherOrDirector = async (
 
   const claims = request.auth;
   if (!claims) {
-    unauthorized(reply, 'Unauthorized');
-    return;
+    return unauthorized(reply, 'Unauthorized');
   }
 
   if (claims.role !== 'teacher' && claims.role !== 'director') {
-    forbidden(reply, 'Forbidden');
-    return;
+    return forbidden(reply, 'Forbidden');
   }
 
   request.claims = claims;
@@ -270,7 +264,7 @@ export const requireTeacherOrDirector = async (
 export const requireTeacherOrDirectorOrSecretary = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<GuardResult> => {
   await authenticateRequest(request, reply);
   if (reply.sent) {
     return;
@@ -278,13 +272,11 @@ export const requireTeacherOrDirectorOrSecretary = async (
 
   const claims = request.auth;
   if (!claims) {
-    unauthorized(reply, 'Unauthorized');
-    return;
+    return unauthorized(reply, 'Unauthorized');
   }
 
   if (!TEACHER_DIRECTOR_STAFF_ROLES.has(claims.role)) {
-    forbidden(reply, 'Forbidden');
-    return;
+    return forbidden(reply, 'Forbidden');
   }
 
   request.claims = claims;
@@ -293,7 +285,7 @@ export const requireTeacherOrDirectorOrSecretary = async (
 export const requireDirector = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<GuardResult> => {
   await authenticateRequest(request, reply);
   if (reply.sent) {
     return;
@@ -301,13 +293,11 @@ export const requireDirector = async (
 
   const claims = request.auth;
   if (!claims) {
-    unauthorized(reply, 'Unauthorized');
-    return;
+    return unauthorized(reply, 'Unauthorized');
   }
 
   if (claims.role !== 'director') {
-    forbidden(reply, 'Forbidden');
-    return;
+    return forbidden(reply, 'Forbidden');
   }
 
   request.claims = claims;
@@ -316,7 +306,7 @@ export const requireDirector = async (
 export const requireSuperAdmin = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<GuardResult> => {
   await authenticateRequest(request, reply);
   if (reply.sent) {
     return;
@@ -324,13 +314,11 @@ export const requireSuperAdmin = async (
 
   const claims = request.auth;
   if (!claims) {
-    unauthorized(reply, 'Unauthorized');
-    return;
+    return unauthorized(reply, 'Unauthorized');
   }
 
   if (!isPlatformAdmin(claims)) {
-    forbidden(reply, 'Super admin required');
-    return;
+    return forbidden(reply, 'Super admin required');
   }
 
   request.claims = claims;
@@ -338,22 +326,21 @@ export const requireSuperAdmin = async (
 
 export const requirePermission =
   (permission: PermissionKey) =>
-  async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  async (request: FastifyRequest, reply: FastifyReply): Promise<GuardResult> => {
     await authenticateRequest(request, reply);
     if (reply.sent) {
       return;
     }
 
     if (!request.permissions?.has(permission)) {
-      forbidden(reply, `Permission ${permission} required`);
-      return;
+      return forbidden(reply, `Permission ${permission} required`);
     }
   };
 
 export const requireParent = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<GuardResult> => {
   request.user = null;
   request.auth = undefined;
   request.claims = undefined;
@@ -366,19 +353,16 @@ export const requireParent = async (
     const token = extractBearerToken(request);
     claims = await verifyAccessToken(token);
   } catch {
-    unauthorized(reply, 'Invalid access token');
-    return;
+    return unauthorized(reply, 'Invalid access token');
   }
 
   if (claims.role !== 'parent') {
-    forbidden(reply, 'Forbidden');
-    return;
+    return forbidden(reply, 'Forbidden');
   }
 
   const blockingStatus = await getBlockingTenantStatus(claims.schemaName);
   if (blockingStatus) {
-    reply.code(403).send(tenantSuspendedPayload(blockingStatus));
-    return;
+    return reply.code(403).send(tenantSuspendedPayload(blockingStatus));
   }
 
   const allowsPasswordChangeRoute =
@@ -399,23 +383,21 @@ export const requireParent = async (
   });
 
   if (parentState.allowedStudentIds.length === 0) {
-    reply.code(403).send({
+    return reply.code(403).send({
       error: 'Parent portal access denied',
       code: 'PARENT_PORTAL_ACCESS_DENIED',
       statusCode: 403,
     });
-    return;
   }
 
   if (!allowsPasswordChangeRoute) {
     const mustChangePassword = parentState.mustChangePassword;
     if (mustChangePassword) {
-      reply.code(403).send({
+      return reply.code(403).send({
         error: 'Password change required',
         code: 'PASSWORD_CHANGE_REQUIRED',
         statusCode: 403,
       });
-      return;
     }
   }
 

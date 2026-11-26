@@ -38,16 +38,21 @@ const ensureTenantOperational = async (
   return true;
 };
 
+// Audit F2-U8-01 : quand une réponse est partie (refus), on `return reply` : Fastify attend la fin de l'envoi
+// avant la suite de la chaîne. Un simple `return` laisse `reply.sent` faux sous un hook `onSend` asynchrone.
 export const attachTenantDb = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<FastifyReply | void> => {
   request.db = null;
   request.tenantDbRelease = null;
+  // Filet (réponse déjà terminée uniquement) : la vraie protection est le `return reply` des gardes, car sous un
+  // onSend asynchrone `reply.sent` reste faux juste après un refus.
+  if (reply.sent) return;
 
   const schemaFromJwt = request.claims?.schemaName?.trim();
   if (schemaFromJwt && SCHEMA_NAME_REGEX.test(schemaFromJwt)) {
-    if (!(await ensureTenantOperational(request, reply, schemaFromJwt))) return;
+    if (!(await ensureTenantOperational(request, reply, schemaFromJwt))) return reply;
     const tenant = await acquireTenantDb(schemaFromJwt);
     request.db = tenant.db;
     request.tenantDbRelease = tenant.release;
@@ -56,25 +61,25 @@ export const attachTenantDb = async (
 
   const headerValue = request.headers['x-tenant-schema'];
   if (typeof headerValue !== 'string') {
-    void badRequest(reply);
-    return;
+    return badRequest(reply);
   }
 
   const schemaName = headerValue.trim();
   if (!SCHEMA_NAME_REGEX.test(schemaName)) {
-    void badRequest(reply);
-    return;
+    return badRequest(reply);
   }
 
-  if (!(await ensureTenantOperational(request, reply, schemaName))) return;
+  if (!(await ensureTenantOperational(request, reply, schemaName))) return reply;
   const tenant = await acquireTenantDb(schemaName);
   request.db = tenant.db;
   request.tenantDbRelease = tenant.release;
 };
 
-export const attachPublicDb = async (request: FastifyRequest): Promise<void> => {
+export const attachPublicDb = async (request: FastifyRequest, reply?: FastifyReply): Promise<void> => {
   request.db = null;
   request.tenantDbRelease = null;
+  // Filet (réponse déjà terminée uniquement) : voir attachTenantDb ; la vraie protection est le `return reply` des gardes.
+  if (reply?.sent) return;
 
   const tenant = await acquireTenantDb('public');
   request.db = tenant.db;

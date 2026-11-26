@@ -107,7 +107,8 @@ cp edutrack-api/.env.example edutrack-api/.env
 | `TENANT_BASE_DOMAINS` | Domaines racines où les écoles sont servies, séparés par virgule (ex. `ivoiredu.ci,novatrixsys.com`) |
 | `TENANT_ENV_PREFIXES` | Préfixes d'environnement à ignorer avant le sous-domaine tenant (défaut : `dev,staging,preprod`) |
 | `TENANT_HOST_MAPPINGS` | Mapping explicite host → tenant, séparé par virgule (ex. `dev.ivoiredu.novatrixsys.com:school_sainte_marie`) |
-| `AFRICASTALKING_*`, `SMSMODE_*`, `SMS_MOCK` | Fournisseurs SMS |
+| `AFRICASTALKING_*`, `SMSMODE_*`, `SMS_MOCK` | Fournisseurs SMS. `SMS_MOCK=true` / `EMAIL_MOCK=true` sont **refusés en production** (l'API ne démarre pas) sauf `ALLOW_MOCK_NOTIFICATIONS=true` (recette uniquement) |
+| `READY_FAIL_ON_SCHEMA_BEHIND` | `true` : `/ready` répond 503 tant qu'une école a des migrations en retard (défaut : signalé dans `schema` et `degraded`, sans bloquer) |
 | `EMAIL_PROVIDER`, `BREVO_API_KEY`, `EMAIL_FROM`, `EMAIL_MOCK` | E-mail |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push (notifications PWA). Si absentes, le push est désactivé proprement |
 | `ENABLE_SWAGGER` | Expose la doc Swagger UI (`/docs`) hors développement |
@@ -173,7 +174,7 @@ AUTH_DEFAULT_TENANT_SCHEMA=school_sainte_marie
 Connexion (production) :
 - l'en-tête `x-tenant-schema` est ignoré au login (l'école vient du sous-domaine ou de `x-tenant-subdomain`), sauf si `ALLOW_TENANT_SCHEMA_HEADER=true` ;
 - `TRUST_PROXY` : proxys de confiance par adresse (IP/CIDR séparés par des virgules ; défaut : réseaux privés et loopback). Indispensable derrière un reverse proxy : sans cela `request.ip` est celle du proxy ;
-- super-admin : schéma dédié `platform_admin` (`AUTH_ADMIN_SCHEMA` pour le changer) ; au premier déploiement, lancer `npx tsx scripts/move-super-admin.ts --apply` (voir `../docs/technique/deploiement-passation.md`) ;
+- super-admin : schéma dédié `platform_admin` (`AUTH_ADMIN_SCHEMA` pour le changer) ; au premier déploiement, lancer `node shared/database/move-super-admin.js --apply` dans l'image (`npm run db:move-super-admin` en développement) (voir `../docs/technique/deploiement-passation.md`) ;
 - rate-limit : budget par IP + identifiant (`AUTH_LOGIN_RATE_LIMIT_MAX`, 10 par minute) et plafond par IP, commun aux trois routes de connexion (`AUTH_LOGIN_IP_RATE_LIMIT_MAX`, 300 par minute). Les compteurs sont dans Redis, partagés entre instances ; Redis injoignable : pas de limitation (le verrouillage par compte reste actif).
 ---
 

@@ -519,6 +519,11 @@ const initApp = async (): Promise<FastifyInstance> => {
   ]);
 
   const testApp = Fastify({ logger: false });
+  // Audit F2-U8-02 : mêmes hooks globaux qu'en production (x-request-id, etag, compression), sinon les défauts
+  // d'enchaînement des gardes sous un onSend asynchrone (F2-U8-01) sont invisibles des tests.
+  const { registerRequestIdHeaderHook, registerResponseHooks } = await import('../../src/shared/http/response-hooks.js');
+  registerRequestIdHeaderHook(testApp);
+  await registerResponseHooks(testApp);
   if (process.env.QA_BROWSER_PORT) {
     await testApp.register(cors, { origin: 'http://127.0.0.1:5174', credentials: true, methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] });
     testApp.get('/health', async (_request, reply) => {

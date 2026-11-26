@@ -2,7 +2,6 @@ import 'dotenv/config';
 import { buildMidyearImportService } from './modules/finance/midyear-import.service.js';
 
 import cors from '@fastify/cors';
-import etag from '@fastify/etag';
 import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import multipart from '@fastify/multipart';
@@ -21,15 +20,19 @@ import {
 } from './shared/queue/tenant-dispatch.js';
 
 import { assertRequiredSecrets } from './shared/utils/required-secrets.js';
+import { assertNoMockNotificationsInProduction } from './shared/config/mock-notifications.js';
 import { createRequestPathRedis } from './shared/cache/request-redis.js';
 import { rateLimitPluginOptions } from './shared/utils/rate-limit.js';
 import { resolveTrustProxy } from './shared/utils/trust-proxy.js';
-import { registerCompression } from './shared/http/compression.js';
+import { getSchemaVersionStatus, isSchemaReadinessBlocking } from './shared/database/schema-version.js';
+import { registerRequestIdHeaderHook, registerResponseHooks } from './shared/http/response-hooks.js';
 import { initSentry, captureException, isSentryEnabled } from './shared/observability/sentry.js';
 import { registerSwagger } from './shared/observability/swagger.js';
 import { initWebPush } from './shared/push/web-push.js';
 
 assertRequiredSecrets();
+// Audit F2-U6-12 : pas d'envoi factice (SMS_MOCK / EMAIL_MOCK) en production sans autorisation explicite.
+assertNoMockNotificationsInProduction();
 initSentry();
 initWebPush();
 
@@ -120,9 +123,7 @@ const app = Fastify({
     return typeof incoming === 'string' && REQUEST_ID_PATTERN.test(incoming) ? incoming : randomUUID();
   },
 });
-app.addHook('onSend', async (request, reply) => {
-  reply.header('x-request-id', request.id);
-});
+registerRequestIdHeaderHook(app);
 const port = Number(process.env.PORT || 3000);
 const sharedRedis = getSharedRedis();
 const deadLetterQueue = createDeadLetterQueue(sharedRedis);
@@ -335,9 +336,8 @@ app.register(
   rateLimit,
   rateLimitPluginOptions({ redis: rateLimitRedis, nameSpace: 'ivoiredu-rate-limit-' })
 );
-app.register(etag);
-// Audit F-T4-06 : compression des réponses (après etag : ETag calculé sur le contenu en clair).
-void registerCompression(app);
+// Audit F-T4-06 : etag puis compression (hooks partagés avec le harnais d'intégration, F2-U8-02).
+void registerResponseHooks(app);
 app.register(multipart, {
   limits: {
     fileSize: 10 * 1024 * 1024,
@@ -363,7 +363,8 @@ app.addHook('onRequest', async (request, reply) => {
     return;
   }
 
-  reply.code(503).send({
+  // Audit F2-U8-01 : `return reply` pour que la chaîne s'arrête (reply.sent reste faux sous un onSend asynchrone).
+  return reply.code(503).send({
     error: state.message,
     code: 'MAINTENANCE_MODE',
     statusCode: 503,
@@ -449,16 +450,20 @@ app.get('/ready', async (_request, reply) => {
     withinReadyTimeout(() => db.execute(sql`SELECT 1`)),
     withinReadyTimeout(() => sharedRedis.ping()),
   ]);
+  // Audit F2-U6-03 : version du schéma des écoles (mise en cache, jamais bloquant par défaut, voir schema-version.ts).
+  const schema = dbReady ? await getSchemaVersionStatus() : null;
+  const schemaBlocking = isSchemaReadinessBlocking(schema);
   const stoppedWorkers = RUNS_WORKERS
     ? readinessWorkers().filter((worker) => !worker.isRunning()).map((worker) => worker.name)
     : [];
-  const checks = { db: dbReady, redis: redisReady, workers: stoppedWorkers.length === 0, role: PROCESS_ROLE };
+  const checks = { db: dbReady, redis: redisReady, workers: stoppedWorkers.length === 0, schema: !schemaBlocking, role: PROCESS_ROLE };
   // Audit T9 : fonctions en veille faute de configuration (non bloquant : la sonde reste à 200).
   const degraded = listDegradedFeatures().map(({ feature, variables }) => ({ feature, variables }));
-  if (!dbReady || !redisReady || stoppedWorkers.length > 0) {
-    return reply.code(503).send({ status: 'not_ready', checks, stoppedWorkers, degraded });
+  if (schema && schema.behind > 0) degraded.push({ feature: 'schema-behind', variables: [`${schema.behind} école(s) en retard sur ${schema.latest}`] });
+  if (!dbReady || !redisReady || stoppedWorkers.length > 0 || schemaBlocking) {
+    return reply.code(503).send({ status: 'not_ready', checks, stoppedWorkers, schema, degraded });
   }
-  return reply.send({ status: 'ready', checks, degraded });
+  return reply.send({ status: 'ready', checks, schema, degraded });
 });
 
 app.addHook('onResponse', async (request, reply) => {

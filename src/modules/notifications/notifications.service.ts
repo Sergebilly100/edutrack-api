@@ -53,6 +53,7 @@ import {
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import { formatDecimalHours } from '../../shared/utils/time.js';
 import { isSchoolSmsSendingEnabled, SMS_DISABLED_BY_PLAN_MESSAGE } from '../../shared/utils/school-sms-gate.js';
+import { areMockNotificationsAllowed, isProductionEnv } from '../../shared/config/mock-notifications.js';
 import {
   approvedImpactSentence,
   isReducedHours,
@@ -501,6 +502,17 @@ export const defaultSmsSender: SmsSender = async ({ to, message, type, schemaNam
     return {
       status: 'failed',
       errorMessage: config.smsMaintenanceMessage,
+    };
+  }
+
+  // Audit F2-U6-12 : en production, le fournisseur « mock » (valeur par défaut de la console avant configuration)
+  // ne doit JAMAIS marquer un SMS « envoyé » : échec explicite, non retenté, visible dans le journal.
+  if (config.provider === 'mock' && isProductionEnv() && !areMockNotificationsAllowed()) {
+    logger.error({ schemaName, type }, '[sms] fournisseur « mock » en production : SMS non envoyé');
+    return {
+      status: 'failed',
+      retryable: false,
+      errorMessage: 'Fournisseur SMS non configuré (mock) : configurez le fournisseur dans la console avant l\'envoi.',
     };
   }
 
