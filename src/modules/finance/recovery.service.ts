@@ -84,4 +84,23 @@ export class RecoveryService {
       pagination: { page: currentPage, limit, total, totalPages },
     };
   }
+
+  /** Recherche globale d'un élève (nom ou matricule) dans le recouvrement d'une année, avec sa classe. */
+  async searchStudents(input: { yearId: string; levelId?: string; classId?: string; search: string; status?: 'late' | 'up_to_date'; page: number; limit: number }) {
+    await this.validate(input.yearId, input.levelId, input.classId);
+    const search = input.search.trim();
+    const total = await this.repository.countStudentsSearch({ ...input, search });
+    const totalPages = Math.max(1, Math.ceil(total / input.limit));
+    const page = Math.min(input.page, totalPages);
+    const students = await this.repository.listStudentsSearch({ ...input, search, limit: input.limit, offset: (page - 1) * input.limit });
+    return {
+      students: students.map((row) => ({
+        studentId: row.student_id, name: row.full_name, matricule: row.matricule,
+        status: row.status, expected: Number(row.expected), paid: Number(row.paid),
+        remaining: Number(row.remaining), daysLate: row.days_late,
+        classId: row.class_id, className: row.class_name, levelId: row.level_id, levelName: row.level_name,
+      })),
+      pagination: { page, limit: input.limit, total, totalPages },
+    };
+  }
 }

@@ -574,6 +574,7 @@ export class FinanceService {
     levelId?: string;
     classId?: string;
     status?: 'up_to_date' | 'late';
+    search?: string;
     page: number;
     limit: number;
   }) {

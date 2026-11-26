@@ -32,6 +32,7 @@ import {
   financialSummaryQuerySchema,
   agingStudentsQuerySchema,
   recoveryQuerySchema,
+  recoverySearchQuerySchema,
   recoveryStudentsQuerySchema,
   classFinancialStatusQuerySchema,
   upsertFinancialAlertRuleBodySchema,
@@ -316,6 +317,7 @@ export default async function financeController(
         levelId: query.level_id,
         classId: query.class_id,
         status: query.status,
+        search: query.search,
         page: query.page,
         limit: query.limit,
       })) });
@@ -464,6 +466,18 @@ export default async function financeController(
       const query = recoveryQuerySchema.parse(request.query ?? {});
       const result = await withTenantSchema(request.claims!.schemaName, (db) =>
         new RecoveryService(new RecoveryRepository(db)).getSummary(query.school_year_id, query.level_id, query.class_id));
+      return reply.send(result);
+    } catch (error) { return handleError(request, reply, error); }
+  });
+
+  app.get('/api/v1/finance/recovery/search', { preHandler: requirePermission('payments.view') }, async (request, reply) => {
+    try {
+      const query = recoverySearchQuerySchema.parse(request.query ?? {});
+      const result = await withTenantSchema(request.claims!.schemaName, (db) =>
+        new RecoveryService(new RecoveryRepository(db)).searchStudents({
+          yearId: query.school_year_id, levelId: query.level_id, classId: query.class_id,
+          search: query.search, status: query.status, page: query.page, limit: query.limit,
+        }));
       return reply.send(result);
     } catch (error) { return handleError(request, reply, error); }
   });

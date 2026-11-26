@@ -62,6 +62,8 @@ export const paymentHistoryQuerySchema = z.object({
   level_id: uuidSchema.optional(),
   class_id: uuidSchema.optional(),
   status: z.enum(['up_to_date', 'late']).optional(),
+  /** Nom de l'élève, matricule ou référence du paiement (reçu, Mobile Money, reçu papier). */
+  search: z.string().trim().max(120).optional(),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 }).refine((value) => !value.from || !value.to || value.from <= value.to, {
@@ -230,6 +232,14 @@ export const recoveryQuerySchema = z.object({
   level_id: uuidSchema.optional(),
   class_id: uuidSchema.optional(),
 }).strict();
+
+/** Recherche globale d'un élève dans le recouvrement : au moins 2 caractères, niveau et classe facultatifs. */
+export const recoverySearchQuerySchema = recoveryQuerySchema.extend({
+  search: z.string().trim().min(2).max(100),
+  status: z.enum(['late', 'up_to_date']).optional(),
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
 
 export const recoveryStudentsQuerySchema = recoveryQuerySchema.extend({
   class_id: uuidSchema,

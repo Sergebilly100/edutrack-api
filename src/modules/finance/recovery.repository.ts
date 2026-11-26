@@ -18,6 +18,9 @@ export type RecoveryStudentRow = {
   days_late: number | null;
 };
 
+/** Élève trouvé par la recherche globale du recouvrement : la classe et le niveau permettent de le situer. */
+export type RecoverySearchRow = RecoveryStudentRow & { class_id: string; class_name: string; level_id: string; level_name: string };
+
 export class RecoveryRepository {
   constructor(private readonly db: TenantDb) {}
 
@@ -135,6 +138,53 @@ export class RecoveryRepository {
       ORDER BY CASE WHEN sfs.status = 'late' THEN 0 ELSE 1 END,
                sfs.days_late DESC NULLS LAST, s.last_name, s.first_name, s.id
       LIMIT ${limit} OFFSET ${offset}
+    `);
+    return rows(result);
+  }
+
+  /**
+   * Recherche globale d'un élève dans le recouvrement (nom dans les deux ordres, ou matricule), sur toute l'année ou
+   * sur le niveau / la classe choisis. Mêmes règles que `listClassStudents` : inscriptions confirmées, élèves actifs.
+   */
+  async countStudentsSearch(input: { yearId: string; levelId?: string; classId?: string; search: string; status?: 'late' | 'up_to_date' }): Promise<number> {
+    const result = await this.db.execute<{ count: number }>(sql`
+      SELECT COUNT(*)::int AS count
+      FROM enrollments e
+      INNER JOIN students s ON s.id = e.student_id AND s.is_active = true
+      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = e.school_year_id AND c.is_active = true
+      LEFT JOIN student_financial_status sfs ON sfs.student_id = s.id AND sfs.school_year_id = e.school_year_id
+      WHERE e.school_year_id = ${input.yearId}::uuid AND e.status = 'confirmed'
+        AND (${input.levelId ?? null}::uuid IS NULL OR c.level_id = ${input.levelId ?? null}::uuid)
+        AND (${input.classId ?? null}::uuid IS NULL OR c.id = ${input.classId ?? null}::uuid)
+      ${this.classStudentFilter(input.search, input.status)}
+    `);
+    return Number(rows<{ count: number }>(result)[0]?.count ?? 0);
+  }
+
+  async listStudentsSearch(input: { yearId: string; levelId?: string; classId?: string; search: string; status?: 'late' | 'up_to_date'; limit: number; offset: number }): Promise<RecoverySearchRow[]> {
+    const result = await this.db.execute<RecoverySearchRow>(sql`
+      SELECT s.id::text AS student_id,
+             format_person_name(s.first_name, s.last_name) AS full_name,
+             s.matricule, sfs.status::text,
+             COALESCE(sfs.total_expected_to_date, 0)::text AS expected,
+             COALESCE(sfs.total_paid, 0)::text AS paid,
+             GREATEST(COALESCE(sfs.total_expected_to_date, 0)
+               - COALESCE(sfs.total_paid, 0), 0)::text AS remaining,
+             sfs.days_late,
+             c.id::text AS class_id, c.name AS class_name,
+             l.id::text AS level_id, l.name AS level_name
+      FROM enrollments e
+      INNER JOIN students s ON s.id = e.student_id AND s.is_active = true
+      INNER JOIN classes c ON c.id = e.class_id AND c.school_year_id = e.school_year_id AND c.is_active = true
+      INNER JOIN levels l ON l.id = c.level_id
+      LEFT JOIN student_financial_status sfs ON sfs.student_id = s.id AND sfs.school_year_id = e.school_year_id
+      WHERE e.school_year_id = ${input.yearId}::uuid AND e.status = 'confirmed'
+        AND (${input.levelId ?? null}::uuid IS NULL OR c.level_id = ${input.levelId ?? null}::uuid)
+        AND (${input.classId ?? null}::uuid IS NULL OR c.id = ${input.classId ?? null}::uuid)
+      ${this.classStudentFilter(input.search, input.status)}
+      ORDER BY CASE WHEN sfs.status = 'late' THEN 0 ELSE 1 END,
+               sfs.days_late DESC NULLS LAST, s.last_name, s.first_name, s.id
+      LIMIT ${input.limit} OFFSET ${input.offset}
     `);
     return rows(result);
   }

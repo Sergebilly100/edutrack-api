@@ -700,6 +700,25 @@ export class FinanceRepository {
     };
   }
 
+  /**
+   * Recherche de l'historique : nom de l'élève (dans les deux ordres), matricule, ou référence du paiement
+   * (numéro de reçu, référence Mobile Money, référence du reçu papier). Fragment vide sans terme.
+   * Les jokers `%` et `_` saisis par l'utilisateur sont échappés : ils sont cherchés tels quels.
+   */
+  private static paymentHistorySearch(search?: string) {
+    const term = search?.trim();
+    if (!term) return sql``;
+    const pattern = `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+    return sql`AND (
+      concat_ws(' ', s.first_name, s.last_name) ILIKE ${pattern}
+      OR concat_ws(' ', s.last_name, s.first_name) ILIKE ${pattern}
+      OR COALESCE(s.matricule, '') ILIKE ${pattern}
+      OR p.receipt_number ILIKE ${pattern}
+      OR COALESCE(p.provider_reference, '') ILIKE ${pattern}
+      OR COALESCE(p.school_receipt_reference, '') ILIKE ${pattern}
+    )`;
+  }
+
   async listPaymentHistoryPage(input: {
     schoolYearId: string;
     from?: string;
@@ -707,6 +726,7 @@ export class FinanceRepository {
     levelId?: string;
     classId?: string;
     status?: 'up_to_date' | 'late';
+    search?: string;
     limit: number;
     offset: number;
   }): Promise<PaymentHistoryRow[]> {
@@ -733,6 +753,7 @@ export class FinanceRepository {
         AND (${input.classId ?? null}::uuid IS NULL OR c.id = ${input.classId ?? null}::uuid)
         AND (${input.status ?? null}::text IS NULL OR sfs.status::text = ${input.status ?? null})
         AND p.source <> 'migration_import'
+        ${FinanceRepository.paymentHistorySearch(input.search)}
       ORDER BY p.payment_date DESC, p.created_at DESC, p.id DESC
       LIMIT ${input.limit} OFFSET ${input.offset}
     `);
@@ -746,6 +767,7 @@ export class FinanceRepository {
     levelId?: string;
     classId?: string;
     status?: 'up_to_date' | 'late';
+    search?: string;
   }): Promise<number> {
     const result = await this.db.execute<{ total: string | number }>(sql`
       SELECT COUNT(*)::int AS total
@@ -763,6 +785,7 @@ export class FinanceRepository {
         AND (${input.classId ?? null}::uuid IS NULL OR c.id = ${input.classId ?? null}::uuid)
         AND (${input.status ?? null}::text IS NULL OR sfs.status::text = ${input.status ?? null})
         AND p.source <> 'migration_import'
+        ${FinanceRepository.paymentHistorySearch(input.search)}
     `);
     return FinanceRepository.toNumber(rows<{ total: string | number }>(result)[0]?.total ?? 0);
   }
