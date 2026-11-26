@@ -92,6 +92,43 @@ describe('auth integration (real db)', () => {
     });
   });
 
+  it('actualisations successives : chaque refresh fait tourner le cookie, /auth/me et /permissions/me répondent', async () => {
+    const context = getSeedContext();
+    const pickCookie = (headers: Record<string, unknown>): string | undefined => {
+      const raw = headers['set-cookie'];
+      const list = Array.isArray(raw) ? (raw as string[]) : [];
+      return list.find((cookie) => cookie.startsWith('refresh_token='))?.split(';')[0];
+    };
+
+    const loginResponse = await request()
+      .post('/api/v1/auth/login/teacher')
+      .set({ 'x-tenant-schema': TEST_SCHEMA_NAME })
+      .send({ identifier: context.teacherUsername, password: context.teacherPassword });
+    expect(loginResponse.status).toBe(200);
+    const loginCookie = pickCookie(loginResponse.headers);
+    expect(loginCookie).toBeDefined();
+
+    // 1re actualisation
+    const first = await request().post('/api/v1/auth/refresh').set('Cookie', loginCookie!).send({});
+    expect(first.status).toBe(200);
+    const rotatedCookie = pickCookie(first.headers);
+    expect(rotatedCookie).toBeDefined();
+    expect(rotatedCookie).not.toBe(loginCookie);
+
+    const me = await request().get('/api/v1/auth/me').set('Authorization', `Bearer ${first.body.accessToken}`);
+    expect(me.status).toBe(200);
+    const permissions = await request().get('/api/v1/permissions/me').set('Authorization', `Bearer ${first.body.accessToken}`);
+    expect(permissions.status).toBe(200);
+
+    // 2e actualisation, avec le cookie reçu à la 1re
+    const second = await request().post('/api/v1/auth/refresh').set('Cookie', rotatedCookie!).send({});
+    expect(second.status).toBe(200);
+
+    // Rejouer un cookie déjà consommé est refusé (rotation)
+    const replay = await request().post('/api/v1/auth/refresh').set('Cookie', loginCookie!).send({});
+    expect(replay.status).toBe(401);
+  });
+
   it('POST /api/v1/auth/refresh sans cookie retourne 401', async () => {
     const response = await request().post('/api/v1/auth/refresh');
 

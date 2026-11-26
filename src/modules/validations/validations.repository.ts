@@ -22,9 +22,24 @@ import {
   normalizeTeacherContract,
   type TeacherContractType,
 } from '../../shared/attendance/hours-impact.js';
+import { resolveScheduleSubjectDisplay, type ScheduleSubjectReference } from '../../shared/utils/schedule-subject-display.js';
 import { isBeyondCourseToleranceSql, isLateSyncSql, isOffScheduleSql, sessionRealHoursSql } from '../../shared/attendance/review-markers.js';
 
 export type QueryExecutor = NodePgDatabase<Record<string, unknown>>;
+
+/**
+ * Matières (nom + abréviation EDT) du niveau de la classe du créneau `s` : même source que l'EDT et le
+ * portail parent. Le libellé court est résolu côté service par `resolveScheduleSubjectDisplay`.
+ */
+const levelSubjectsSql = sql`COALESCE((
+  SELECT json_agg(json_build_object('name', sub.name, 'abbreviation', sub.abbreviation) ORDER BY sub.id)
+  FROM subjects sub
+  INNER JOIN classes lc ON lc.level_id = sub.level_id
+  WHERE lc.id = s.class_id
+), '[]'::json)`;
+
+const toCourseDisplay = (courseName: string, levelSubjects: ScheduleSubjectReference[] | null | undefined): string =>
+  resolveScheduleSubjectDisplay(courseName, levelSubjects ?? []);
 
 type TransactionCallback<T> = (tx: QueryExecutor) => Promise<T>;
 
@@ -39,6 +54,7 @@ type PendingValidationRow = {
   teacher_phone: string | null;
   teacher_email: string | null;
   course_name: string;
+  level_subjects?: ScheduleSubjectReference[] | null;
   class_name: string;
   date: string;
   checked_in_at: string | null;
@@ -91,6 +107,7 @@ const mapPendingRow = (row: PendingValidationRow): PendingValidationItem => ({
   teacherMatricule: row.teacher_matricule,
   teacherType: normalizeTeacherContract(row.teacher_type),
   courseName: row.course_name,
+  courseDisplay: toCourseDisplay(row.course_name, row.level_subjects),
   className: row.class_name,
   date: row.date,
   checkedInAt: row.checked_in_at,
@@ -145,6 +162,7 @@ export class ValidationsRepository {
           u.phone AS teacher_phone,
           u.email AS teacher_email,
           s.subject AS course_name,
+          ${levelSubjectsSql} AS level_subjects,
           c.name AS class_name,
           at.date,
           at.checked_in_at,
@@ -243,6 +261,7 @@ export class ValidationsRepository {
         teacher_phone,
         teacher_email,
         course_name,
+        level_subjects,
         class_name,
         date::text AS date,
         checked_in_at::text AS checked_in_at,
@@ -719,6 +738,7 @@ export class ValidationsRepository {
       schedule_id: string;
       date: string;
       subject: string;
+      level_subjects: ScheduleSubjectReference[] | null;
       slot_label: string;
       room_name: string | null;
       room_scan_start_at: string | null;
@@ -760,6 +780,7 @@ export class ValidationsRepository {
         at.schedule_id::text AS schedule_id,
         at.date::text AS date,
         s.subject,
+        ${levelSubjectsSql} AS level_subjects,
         ts.label AS slot_label,
         r.name AS room_name,
         at.room_scan_start_at::text AS room_scan_start_at,
@@ -845,6 +866,7 @@ export class ValidationsRepository {
         scheduleId: row.schedule_id,
         attendanceId: row.attendance_id,
         subject: row.subject,
+        subjectDisplay: toCourseDisplay(row.subject, row.level_subjects),
         timeSlot: row.slot_label,
         roomName: row.room_name ?? null,
         startScanAt: row.room_scan_start_at ?? null,
@@ -1259,6 +1281,7 @@ export class ValidationsRepository {
       teacher_matricule: string | null;
       teacher_type: TeacherContractType;
       course_name: string;
+      level_subjects: ScheduleSubjectReference[] | null;
       class_name: string;
       date: string;
       validation_status: 'approved' | 'rejected';
@@ -1294,6 +1317,7 @@ export class ValidationsRepository {
           t.matricule AS teacher_matricule,
           t.type::text AS teacher_type,
           s.subject AS course_name,
+          ${levelSubjectsSql} AS level_subjects,
           c.name AS class_name,
           at.date,
           at.validation_status,
@@ -1369,6 +1393,7 @@ export class ValidationsRepository {
         teacher_matricule,
         teacher_type,
         course_name,
+        level_subjects,
         class_name,
         date::text AS date,
         validation_status::text AS validation_status,
@@ -1413,6 +1438,7 @@ export class ValidationsRepository {
         teacherMatricule: row.teacher_matricule,
         teacherType: normalizeTeacherContract(row.teacher_type),
         courseName: row.course_name,
+        courseDisplay: toCourseDisplay(row.course_name, row.level_subjects),
         className: row.class_name,
         date: row.date,
         validationStatus: row.validation_status,

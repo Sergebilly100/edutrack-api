@@ -35,6 +35,8 @@ export type PendingValidationItem = {
   /** Contrat : vacataire (payé à l'heure) ou permanent (salaire fixe, heures sans impact financier). */
   teacherType: TeacherContractType;
   courseName: string;
+  /** Abréviation EDT de la matière quand elle existe, sinon le nom complet. */
+  courseDisplay: string;
   className: string;
   date: string;
   checkedInAt: string | null;
@@ -145,6 +147,8 @@ export type ValidationHistoryItem = {
   teacherMatricule: string | null;
   teacherType: TeacherContractType;
   courseName: string;
+  /** Abréviation EDT de la matière quand elle existe, sinon le nom complet. */
+  courseDisplay: string;
   className: string;
   date: string;
   validationStatus: 'approved' | 'rejected';
@@ -183,6 +187,8 @@ export type MissingEndScanSession = {
   scheduleId: string;
   attendanceId: string;
   subject: string;
+  /** Abréviation EDT de la matière quand elle existe, sinon le nom complet. */
+  subjectDisplay: string;
   timeSlot: string;
   roomName: string | null;
   startScanAt: string | null;

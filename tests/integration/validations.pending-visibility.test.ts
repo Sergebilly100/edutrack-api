@@ -55,6 +55,12 @@ describe('séance en attente : toujours visible et comptée', () => {
     const total = async () => (await request().get('/api/v1/validations/pending/count').set(director)).body.total as number;
 
     expect(await isListed()).toBe(true);
+    // Colonne « Cours » : le libellé court (abréviation EDT) est toujours fourni, au pire le nom complet.
+    const listed = await request().get('/api/v1/validations/pending').set(director);
+    const item = [...listed.body.short_hours, ...listed.body.gps_suspicious]
+      .find((entry: { attendanceId: string }) => entry.attendanceId === row!.id);
+    expect(typeof item.courseDisplay).toBe('string');
+    expect(item.courseDisplay.length).toBeGreaterThan(0);
     const countBefore = await total();
 
     await setTolerance(60);
