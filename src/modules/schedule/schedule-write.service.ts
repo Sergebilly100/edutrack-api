@@ -11,6 +11,7 @@ import {
   findSchedulePeriodById,
   findTimeSlotById,
   hasAnyAttendanceForSchedule,
+  hasAttendanceForScheduleOnDate,
   hasScheduleOccurrenceBeforeDate,
   lockScheduleWrites,
   updateSchedule,
@@ -237,6 +238,7 @@ export const updateScheduleEntry = async (
     }));
 
     if (updateScope === 'this') {
+      await assertOccurrenceNotAttended(tx, id, effectiveFrom);
       await addScheduleException(tx, id, effectiveFrom);
       const created = await createSchedule(tx, {
         ...scheduleFields,
@@ -269,6 +271,19 @@ export const updateScheduleEntry = async (
 };
 
 /**
+ * Audit F2-U4-04 (Q2-U4-4) : supprimer ou déplacer l'occurrence d'un cours que le professeur a déjà pointé ajouterait
+ * une exception à l'EDT, et la règle de paie exclut les occurrences en exception : ses heures sortiraient de la paie
+ * sans avertissement. Refusé (409) ; la correction passe par une validation de la direction.
+ */
+export const OCCURRENCE_ALREADY_ATTENDED = 'Schedule occurrence already has an attendance';
+
+const assertOccurrenceNotAttended = async (db: QueryExecutor, scheduleId: string, date: string): Promise<void> => {
+  if (await hasAttendanceForScheduleOnDate(db, scheduleId, date)) {
+    throw new Error(OCCURRENCE_ALREADY_ATTENDED);
+  }
+};
+
+/**
  * Suppression avec portée : « this » = exception sur cette occurrence (historique conservé) ;
  * sinon, s'il y a des occurrences passées, clôture à la date d'effet, sinon suppression.
  * Renvoie `false` si le créneau n'existe pas.
@@ -288,6 +303,7 @@ export const deleteScheduleEntry = async (
   }
 
   if (deleteScope === 'this') {
+    await assertOccurrenceNotAttended(db, id, effectiveFrom);
     // Supprimer uniquement cette occurrence : créer une exception.
     // L'historique d'attendance reste intact, le récurrent continue ensuite.
     await addScheduleException(db, id, effectiveFrom);

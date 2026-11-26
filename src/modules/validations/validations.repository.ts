@@ -529,6 +529,47 @@ export class ValidationsRepository {
     return getRows(result)[0] ?? null;
   }
 
+  /**
+   * Verrouille la présence (`FOR UPDATE`, en première requête de la transaction) et lit son état de décision.
+   * Deux décisions simultanées (deux directeurs, double clic, approbation rejouée hors ligne) se sérialisent :
+   * la seconde relit l'état validé par la première (audit F2-U4-01).
+   */
+  async lockAttendanceForDecision(attendanceId: string, tx: QueryExecutor): Promise<{
+    validation_status: string;
+    end_scan_action: EndScanAction | null;
+    end_scan_action_cancelled_at: string | null;
+  } | null> {
+    const result = await tx.execute<{
+      validation_status: string;
+      end_scan_action: EndScanAction | null;
+      end_scan_action_cancelled_at: string | null;
+    }>(sql`
+      SELECT validation_status::text AS validation_status, end_scan_action,
+             end_scan_action_cancelled_at::text AS end_scan_action_cancelled_at
+      FROM attendances_teacher
+      WHERE id = ${attendanceId}::uuid
+      FOR UPDATE
+    `);
+    return getRows(result)[0] ?? null;
+  }
+
+  /** Des paiements de salaire existent-ils pour le mois de cette date (fiche soldée, partielle ou versée) ? */
+  async hasSalaryPaymentForMonth(teacherId: string, date: string, tx: QueryExecutor): Promise<boolean> {
+    const { monthStart } = monthBoundsFromDate(date);
+    const result = await tx.execute<{ paid: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1 FROM salary_records sr
+        WHERE sr.teacher_id = ${teacherId}::uuid
+          AND sr.period_month = ${monthStart}::date
+          AND (
+            sr.paid_at IS NOT NULL OR sr.status = 'paid'
+            OR EXISTS (SELECT 1 FROM salary_payments sp WHERE sp.salary_record_id = sr.id)
+          )
+      ) AS paid
+    `);
+    return Boolean(getRows(result)[0]?.paid);
+  }
+
   async approve(params: {
     attendanceId: string;
     validatedHours: number;
@@ -661,7 +702,7 @@ export class ValidationsRepository {
     schemaName: string;
     actorId: string;
     actorRole: string;
-    action: 'attendance_validation_approved' | 'attendance_validation_rejected';
+    action: 'attendance_validation_approved' | 'attendance_validation_rejected' | 'attendance_validation_cancelled';
     before: AttendanceValidationContextRow;
     after: Record<string, unknown>;
   }, tx?: QueryExecutor): Promise<void> {
@@ -893,11 +934,12 @@ export class ValidationsRepository {
     attendanceId: string;
     reason: string;
     validatedBy: string;
-  }): Promise<void> {
-    await this.db.execute(sql`
+  }, tx?: QueryExecutor): Promise<void> {
+    await (tx ?? this.db).execute(sql`
       UPDATE attendances_teacher
       SET
         validation_status = 'rejected',
+        validated_hours = 0,
         validation_reason = ${params.reason},
         validated_by = ${params.validatedBy}::uuid,
         validated_at = NOW(),
@@ -1032,6 +1074,35 @@ export class ValidationsRepository {
     `);
   }
 
+  /**
+   * Annule la décision de la direction : la séance retourne dans la file où elle était avant (audit F2-U4-01, Q2-U4-1).
+   * Un cours sans fin de cours enregistrée retrouve « non requis » (onglet des scans de fin manquants) ; les autres
+   * repassent « en attente ». Le statut de présence rétabli est calculé comme pour l'annulation d'une sanction.
+   */
+  async revertDecisionToQueue(attendanceId: string, tx: QueryExecutor): Promise<void> {
+    await tx.execute(sql`
+      UPDATE attendances_teacher
+      SET
+        validation_status = CASE
+          WHEN checked_out_at IS NULL AND room_scan_end_at IS NULL THEN 'not_required'::attendance_validation_status
+          ELSE 'pending'::attendance_validation_status
+        END,
+        validation_reason = NULL,
+        validated_by = NULL,
+        validated_at = NULL,
+        validated_hours = NULL,
+        status = CASE
+          WHEN checked_in_at IS NULL THEN 'absent'::attendance_teacher_status
+          WHEN COALESCE(late_minutes, 0) > COALESCE((
+            SELECT teacher_late_tolerance_minutes FROM public.tenants
+            WHERE schema_name = current_schema()
+          ), 15) THEN 'late'::attendance_teacher_status
+          ELSE 'present'::attendance_teacher_status
+        END
+      WHERE id = ${attendanceId}::uuid
+    `);
+  }
+
   async cancelEndScanSanction(params: {
     attendanceId: string;
     reason: string;
@@ -1058,29 +1129,36 @@ export class ValidationsRepository {
     month?: string;
     reason: string;
     actorId: string;
-  }): Promise<Array<{
+  }, tx?: QueryExecutor): Promise<Array<{
     teacher_id: string;
     user_id: string;
     teacher_name: string;
     phone: string | null;
     email: string | null;
     affected_count: number;
+    /** Séances tolérées (pour recalculer les fiches de salaire des mois concernés). */
+    sessions: Array<{ attendance_id: string; date: string }>;
   }>> {
     if (params.teacherIds.length === 0) return [];
     const monthStart = params.month ? `${params.month}-01` : null;
     const monthEnd = monthStart ? monthBoundsFromDate(monthStart).monthEnd : null;
     const idList = sql.join(params.teacherIds.map((id) => sql`${id}::uuid`), sql`, `);
 
-    const result = await this.db.execute<{
+    // Audit F2-U4-02 (Q2-U4-2) : tolérer sans préciser d'heures = payer les heures PRÉVUES du créneau. Avant, la séance
+    // sortait de la file à 0 h pour toujours alors que l'écran promettait « heures pleines » et « salaire intact ».
+    // Les séances déjà décidées (approuvées, rejetées) ne sont jamais retouchées (F2-U4-01).
+    const result = await (tx ?? this.db).execute<{
       teacher_id: string;
       user_id: string;
       teacher_name: string;
       phone: string | null;
       email: string | null;
       affected_count: string;
+      sessions: Array<{ attendance_id: string; date: string }>;
     }>(sql`
       WITH eligible AS (
-        SELECT at.id, t.id AS teacher_id, u.id AS user_id, u.name, u.phone, u.email
+        SELECT at.id, t.id AS teacher_id, u.id AS user_id, u.name, u.phone, u.email,
+               ROUND((EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 3600.0)::numeric, 2) AS planned_hours
         FROM attendances_teacher at
         INNER JOIN teachers t ON t.id = at.teacher_id
         INNER JOIN users u ON u.id = t.user_id
@@ -1096,8 +1174,10 @@ export class ValidationsRepository {
           AND at.checked_in_at IS NOT NULL
           AND at.checked_out_at IS NULL
           AND at.room_scan_end_at IS NULL
+          AND at.validation_status NOT IN ('approved', 'rejected')
           AND (NOW() AT TIME ZONE 'Africa/Abidjan') >= (at.date::timestamp + ts.end_time + INTERVAL '30 minutes')
           AND (at.end_scan_action IS NULL OR at.end_scan_action_cancelled_at IS NOT NULL)
+        FOR UPDATE OF at
       ),
       updated AS (
         UPDATE attendances_teacher at
@@ -1107,10 +1187,15 @@ export class ValidationsRepository {
           end_scan_action_at = NOW(),
           end_scan_action_by = ${params.actorId}::uuid,
           end_scan_action_cancelled_at = NULL,
-          end_scan_action_cancel_reason = NULL
+          end_scan_action_cancel_reason = NULL,
+          validation_status = 'approved'::attendance_validation_status,
+          validated_hours = e.planned_hours,
+          validation_reason = NULL,
+          validated_by = ${params.actorId}::uuid,
+          validated_at = NOW()
         FROM eligible e
         WHERE at.id = e.id
-        RETURNING e.teacher_id, e.user_id, e.name, e.phone, e.email
+        RETURNING e.teacher_id, e.user_id, e.name, e.phone, e.email, at.id AS attendance_id, at.date::text AS date
       )
       SELECT
         teacher_id::text,
@@ -1118,7 +1203,8 @@ export class ValidationsRepository {
         name AS teacher_name,
         phone,
         email,
-        COUNT(*)::text AS affected_count
+        COUNT(*)::text AS affected_count,
+        json_agg(json_build_object('attendance_id', attendance_id::text, 'date', date)) AS sessions
       FROM updated
       GROUP BY teacher_id, user_id, name, phone, email
     `);
@@ -1130,6 +1216,7 @@ export class ValidationsRepository {
       phone: row.phone,
       email: row.email,
       affected_count: Number(row.affected_count),
+      sessions: row.sessions,
     }));
   }
 
@@ -1191,6 +1278,25 @@ export class ValidationsRepository {
     `);
   }
 
+  /**
+   * Notification interne au professeur : une décision de la direction sur son cours a été annulée (audit F2-U4-01,
+   * Q2-U4-1). Type `custom` + `in_app` (comme les relances de notes) : aucun nouveau type d'énumération à migrer.
+   */
+  async insertDecisionCancelledNotification(params: {
+    attendanceId: string;
+    teacherUserId: string;
+    courseName: string;
+    date: string;
+    reason: string;
+  }, tx?: QueryExecutor): Promise<void> {
+    const message = `La décision de la direction sur votre cours ${params.courseName} du ${params.date} a été annulée. Il repasse en attente de validation. Motif : ${params.reason}.`;
+    await (tx ?? this.db).execute(sql`
+      INSERT INTO notifications_log (type, channel, recipient_id, recipient_phone, message, status, related_id, metadata, sent_at)
+      VALUES ('custom', 'in_app', ${params.teacherUserId}::uuid, '', ${message}, 'sent', ${params.attendanceId}::uuid,
+        ${JSON.stringify({ kind: 'attendance_decision_cancelled', courseName: params.courseName, date: params.date, reason: params.reason })}::jsonb, NOW())
+    `);
+  }
+
   // ── Teacher in-app notifications ─────────────────────────────────────────
 
   async listTeacherNotifications(userId: string): Promise<TeacherNotificationItem[]> {
@@ -1212,7 +1318,7 @@ export class ValidationsRepository {
       FROM notifications_log
       WHERE recipient_id = ${userId}::uuid
         AND (type IN ('attendance_rejected', 'attendance_approved', 'scan_end_warning', 'scan_end_sanction', 'scan_end_sanction_cancelled')
-          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' IN ('evaluation_reminder', 'report_card_claim')))
+          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' IN ('evaluation_reminder', 'report_card_claim', 'attendance_decision_cancelled')))
       ORDER BY created_at DESC
       LIMIT 50
     `);
@@ -1234,7 +1340,7 @@ export class ValidationsRepository {
       WHERE id = ${notificationId}::uuid
         AND recipient_id = ${userId}::uuid
         AND (type IN ('attendance_rejected', 'attendance_approved', 'scan_end_warning', 'scan_end_sanction', 'scan_end_sanction_cancelled')
-          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' IN ('evaluation_reminder', 'report_card_claim')))
+          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' IN ('evaluation_reminder', 'report_card_claim', 'attendance_decision_cancelled')))
       LIMIT 1
     `);
     return getRows(result)[0] ?? null;
@@ -1254,7 +1360,7 @@ export class ValidationsRepository {
       SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('read_at', NOW()::text)
       WHERE recipient_id = ${userId}::uuid
         AND (type IN ('attendance_rejected', 'attendance_approved', 'scan_end_warning', 'scan_end_sanction', 'scan_end_sanction_cancelled')
-          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' IN ('evaluation_reminder', 'report_card_claim')))
+          OR (type = 'custom' AND channel = 'in_app' AND metadata->>'kind' IN ('evaluation_reminder', 'report_card_claim', 'attendance_decision_cancelled')))
         AND (metadata->>'read_at' IS NULL)
     `);
   }

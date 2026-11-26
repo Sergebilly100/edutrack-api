@@ -37,8 +37,32 @@ const assertValidatedHoursWithinSlot = (validatedHours: number | undefined, slot
   }
 };
 
+/** Une décision (approbation ou rejet) de la direction est définitive : elle ne se réécrit plus (audit F2-U4-01, Q2-U4-1). */
+const DECIDED_STATUSES: ReadonlySet<string> = new Set(['approved', 'rejected']);
+
 export class ValidationsService {
   constructor(private readonly repository: ValidationsRepository) {}
+
+  /**
+   * Verrouille la présence et refuse toute nouvelle décision si elle en a déjà une : une approbation rejouée hors ligne,
+   * un écran périmé ou un second directeur reçoivent 409 au lieu de réécrire la première décision (et de laisser une
+   * séance « approuvée » mais comptée 0 h). La correction passe par `cancelDecision`.
+   */
+  private async lockUndecided(attendanceId: string, tx: Parameters<ValidationsRepository['lockAttendanceForDecision']>[1], notFoundCode: string): Promise<void> {
+    const locked = await this.repository.lockAttendanceForDecision(attendanceId, tx);
+    if (!locked) {
+      throw new ValidationModuleError('Validation not found', 404, notFoundCode);
+    }
+    if (DECIDED_STATUSES.has(locked.validation_status)) {
+      throw new ValidationModuleError(
+        locked.validation_status === 'approved'
+          ? 'Cette séance a déjà été approuvée. Pour la corriger, annulez d\'abord la décision.'
+          : 'Cette séance a déjà été rejetée. Pour la corriger, annulez d\'abord la décision.',
+        409,
+        'ATTENDANCE_ALREADY_DECIDED'
+      );
+    }
+  }
 
   listPending(): Promise<PendingValidationGroups> {
     return this.repository.listPending();
@@ -58,6 +82,7 @@ export class ValidationsService {
     // une donnée qui touche la paie. Les effets de bord non-DB (notification
     // in-app, event SMS/email) restent après le commit.
     const before = await this.repository.transaction(async (tx) => {
+      await this.lockUndecided(input.attendanceId, tx, 'VALIDATION_NOT_FOUND');
       const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
       if (!ctx) {
         throw new ValidationModuleError('Validation not found', 404, 'VALIDATION_NOT_FOUND');
@@ -121,6 +146,7 @@ export class ValidationsService {
   ): Promise<{ success: true }> {
     // Rejet + recalcul salaire + audit dans la même transaction (cf. approve).
     const before = await this.repository.transaction(async (tx) => {
+      await this.lockUndecided(input.attendanceId, tx, 'VALIDATION_NOT_FOUND');
       const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
       if (!ctx) {
         throw new ValidationModuleError('Validation not found', 404, 'VALIDATION_NOT_FOUND');
@@ -231,11 +257,23 @@ export class ValidationsService {
     context: ServiceContext
   ): Promise<{ teacherCount: number; warnedCount: number }> {
     const reason = "Tolérance globale par l'administration";
-    const affected = await this.repository.bulkApplyEndScanWarning({
-      teacherIds,
-      month,
-      reason,
-      actorId: context.userId,
+    // Audit F2-U4-02 : la tolérance approuve chaque séance avec ses heures prévues ; les fiches de salaire des mois
+    // concernés sont recalculées dans la MÊME transaction.
+    const affected = await this.repository.transaction(async (tx) => {
+      const rows = await this.repository.bulkApplyEndScanWarning(
+        { teacherIds, month, reason, actorId: context.userId },
+        tx
+      );
+      const months = new Set<string>();
+      for (const teacher of rows) {
+        for (const session of teacher.sessions) {
+          const key = `${teacher.teacher_id}|${session.date.slice(0, 7)}`;
+          if (months.has(key)) continue;
+          months.add(key);
+          await this.repository.recomputeForAttendanceDate(teacher.teacher_id, session.date, tx);
+        }
+      }
+      return rows;
     });
 
     if (affected.length === 0) {
@@ -267,15 +305,36 @@ export class ValidationsService {
     input: { attendanceId: string; reason: string },
     context: ServiceContext
   ): Promise<{ success: true }> {
-    const before = await this.repository.findValidationContext(input.attendanceId);
-    if (!before) {
-      throw new ValidationModuleError('Attendance record not found', 404, 'ATTENDANCE_NOT_FOUND');
-    }
-
-    await this.repository.invalidateSession({
-      attendanceId: input.attendanceId,
-      reason: input.reason,
-      validatedBy: context.userId,
+    // Audit F2-U4-01 : verrou + garde d'état + recalcul + audit dans UNE transaction (comme approve / reject).
+    const before = await this.repository.transaction(async (tx) => {
+      await this.lockUndecided(input.attendanceId, tx, 'ATTENDANCE_NOT_FOUND');
+      const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
+      if (!ctx) {
+        throw new ValidationModuleError('Attendance record not found', 404, 'ATTENDANCE_NOT_FOUND');
+      }
+      await this.repository.invalidateSession(
+        { attendanceId: input.attendanceId, reason: input.reason, validatedBy: context.userId },
+        tx
+      );
+      await this.repository.recomputeForAttendanceDate(ctx.teacher_id, ctx.date, tx);
+      await this.repository.auditValidation(
+        {
+          schemaName: context.schemaName,
+          actorId: context.userId,
+          actorRole: context.role,
+          action: 'attendance_validation_rejected',
+          before: ctx,
+          after: {
+            attendanceId: input.attendanceId,
+            validationStatus: 'rejected',
+            validatedHours: 0,
+            reason: input.reason,
+            source: 'missing_end_scan',
+          },
+        },
+        tx
+      );
+      return ctx;
     });
 
     await this.repository.insertRejectedTeacherNotification({
@@ -284,23 +343,76 @@ export class ValidationsService {
       validatedBy: context.userId,
     });
 
-    await this.repository.recomputeForAttendanceDate(before.teacher_id, before.date);
+    return { success: true };
+  }
 
-    await this.repository.auditValidation({
-      schemaName: context.schemaName,
-      actorId: context.userId,
-      actorRole: context.role,
-      action: 'attendance_validation_rejected',
-      before,
-      after: {
-        attendanceId: input.attendanceId,
-        validationStatus: 'rejected',
-        validatedHours: 0,
-        reason: input.reason,
-        source: 'missing_end_scan',
-      },
+  /**
+   * Annule la décision de la direction (approbation ou rejet) : la séance retourne dans sa file, le professeur est
+   * prévenu (audit F2-U4-01, décision de Serge Q2-U4-1 : une décision est définitive, sa correction passe par ce
+   * geste explicite, avec motif obligatoire, audit et notification).
+   *
+   * Refusé si le salaire du mois a déjà été versé (les heures payées ne bougent plus) ou si la décision vient d'une
+   * action sur un scan de fin manquant (annuler alors la sanction depuis l'onglet des scans de fin).
+   */
+  async cancelDecision(
+    input: { attendanceId: string; reason: string },
+    context: ServiceContext
+  ): Promise<{ success: true }> {
+    await this.repository.transaction(async (tx) => {
+      const locked = await this.repository.lockAttendanceForDecision(input.attendanceId, tx);
+      if (!locked) {
+        throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
+      }
+      if (!DECIDED_STATUSES.has(locked.validation_status)) {
+        throw new ValidationModuleError('Aucune décision à annuler pour cette séance.', 409, 'NO_DECISION_TO_CANCEL');
+      }
+      if (locked.end_scan_action !== null && locked.end_scan_action_cancelled_at === null) {
+        throw new ValidationModuleError(
+          'Cette décision vient d\'une action sur un scan de fin manquant : annulez la sanction depuis l\'onglet des scans de fin.',
+          409,
+          'DECISION_FROM_END_SCAN_ACTION'
+        );
+      }
+      const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
+      if (!ctx) {
+        throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
+      }
+      if (await this.repository.hasSalaryPaymentForMonth(ctx.teacher_id, ctx.date, tx)) {
+        throw new ValidationModuleError(
+          'Le salaire de ce mois a déjà été versé : annuler cette décision changerait des heures déjà payées.',
+          409,
+          'SALARY_ALREADY_PAID'
+        );
+      }
+      await this.repository.revertDecisionToQueue(input.attendanceId, tx);
+      await this.repository.recomputeForAttendanceDate(ctx.teacher_id, ctx.date, tx);
+      await this.repository.auditValidation(
+        {
+          schemaName: context.schemaName,
+          actorId: context.userId,
+          actorRole: context.role,
+          action: 'attendance_validation_cancelled',
+          before: ctx,
+          after: {
+            attendanceId: input.attendanceId,
+            validationStatus: 'cancelled',
+            previousStatus: locked.validation_status,
+            reason: input.reason,
+          },
+        },
+        tx
+      );
+      await this.repository.insertDecisionCancelledNotification(
+        {
+          attendanceId: input.attendanceId,
+          teacherUserId: ctx.teacher_user_id,
+          courseName: ctx.course_name,
+          date: ctx.date,
+          reason: input.reason,
+        },
+        tx
+      );
     });
-
     return { success: true };
   }
 
@@ -330,6 +442,14 @@ export class ValidationsService {
           'SESSION_ALREADY_APPROVED'
         );
       }
+      if (locked.validation_status === 'rejected') {
+        // Audit F2-U4-01 : une séance rejetée ne se « tolère » pas (ni ne se sanctionne) sans annuler d'abord la décision.
+        throw new ValidationModuleError(
+          'Cette séance a déjà été rejetée. Pour la corriger, annulez d\'abord la décision.',
+          409,
+          'ATTENDANCE_ALREADY_DECIDED'
+        );
+      }
       if (
         locked.end_scan_action !== null &&
         locked.end_scan_action_cancelled_at === null
@@ -341,9 +461,14 @@ export class ValidationsService {
         );
       }
 
-      if (input.action === 'warned' && input.validatedHours !== undefined) {
+      // Audit F2-U4-02 (Q2-U4-2) : « tolérer » sans heures précisées = heures PRÉVUES du créneau ; avec des heures
+      // précisées, elles sont créditées (jamais au-delà du créneau).
+      let warnedHours: number | undefined;
+      if (input.action === 'warned') {
         const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
-        assertValidatedHoursWithinSlot(input.validatedHours, Number(ctx?.schedule_duration_minutes ?? 0) / 60);
+        const slotHours = Number(ctx?.schedule_duration_minutes ?? 0) / 60;
+        assertValidatedHoursWithinSlot(input.validatedHours, slotHours);
+        warnedHours = input.validatedHours ?? slotHours;
       }
 
       await this.repository.applyEndScanAction(
@@ -366,15 +491,13 @@ export class ValidationsService {
           tx
         );
         await this.repository.recomputeForAttendanceDate(locked.teacher_id, locked.date, tx);
-      } else if (input.action === 'warned' && input.validatedHours !== undefined) {
-        // Le directeur tolère le scan manquant ET fixe explicitement les heures
-        // à créditer (ex: cours court probable → créditer la borne supérieure
-        // au lieu des heures pleines du créneau). On approuve l'attendance avec
-        // validated_hours pour que recomputeTeacherSalaryForMonth les utilise.
+      } else if (input.action === 'warned' && warnedHours !== undefined) {
+        // Le directeur tolère le scan manquant : on approuve l'attendance avec les heures créditées (heures précisées
+        // par lui, sinon heures prévues du créneau) pour que le recalcul de salaire les utilise.
         await this.repository.approve(
           {
             attendanceId: input.attendanceId,
-            validatedHours: input.validatedHours,
+            validatedHours: warnedHours,
             validatedBy: context.userId,
           },
           tx

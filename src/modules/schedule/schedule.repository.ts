@@ -1185,6 +1185,22 @@ export const lockScheduleWrites = async (db: QueryExecutor): Promise<void> => {
   await db.execute(sql`SELECT pg_advisory_xact_lock(hashtext(current_schema() || ':schedule-writes'))`);
 };
 
+/** Le professeur a-t-il déjà pointé ce créneau à cette date ? (audit F2-U4-04) */
+export const hasAttendanceForScheduleOnDate = async (
+  db: QueryExecutor,
+  scheduleId: string,
+  date: string
+): Promise<boolean> => {
+  const result = await db.execute<{ exists: boolean }>(sql`
+    SELECT EXISTS (
+      SELECT 1 FROM attendances_teacher
+      WHERE schedule_id = ${scheduleId}::uuid AND date = ${date}::date
+    ) AS exists
+  `);
+  const [row] = getRows<{ exists: boolean }>(result);
+  return !!row?.exists;
+};
+
 export const hasAnyAttendanceForSchedule = async (
   db: QueryExecutor,
   scheduleId: string

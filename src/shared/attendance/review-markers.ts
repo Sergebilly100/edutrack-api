@@ -57,3 +57,20 @@ export const isBeyondCourseToleranceSql = sql`(
       < (EXTRACT(EPOCH FROM (ts.end_time - ts.start_time)) / 60.0) - (SELECT checkout_tolerance_minutes FROM feature_flags)
   END
 )`;
+
+/**
+ * Corps de la CTE `feature_flags` attendue par `isBeyondCourseToleranceSql` / `sessionRealHoursSql` :
+ * heures réelles, tolérance de fin de cours et tolérance de retard de l'école courante (mêmes valeurs par défaut
+ * que la liste des validations). Renvoie TOUJOURS une ligne : sans école enregistrée, les valeurs par défaut
+ * s'appliquent (une tolérance NULL rendrait la comparaison inconnue et bloquerait toute auto-approbation).
+ */
+export const courseToleranceFlagsCteSql = sql`
+  SELECT
+    COALESCE(f.use_real_hours, false) AS use_real_hours,
+    COALESCE(f.checkout_tolerance_minutes, 5)::int AS checkout_tolerance_minutes,
+    COALESCE(t.teacher_late_tolerance_minutes, 15)::int AS late_arrival_tolerance_minutes
+  FROM (SELECT 1) AS one
+  LEFT JOIN public.tenants t ON t.schema_name = current_schema()
+  LEFT JOIN public.school_sms_features f ON f.tenant_id = t.id
+  LIMIT 1
+`;

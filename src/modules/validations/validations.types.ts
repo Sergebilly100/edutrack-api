@@ -102,6 +102,12 @@ export const cancelEndScanSanctionBodySchema = z.object({
   reason: z.string().trim().min(3).max(500),
 });
 
+/** Annulation de la décision de la direction sur une séance (audit F2-U4-01) : le motif est obligatoire. */
+export const cancelDecisionBodySchema = z.object({
+  attendance_id: z.string().uuid(),
+  reason: z.string().trim().min(3).max(500),
+});
+
 export const bulkValidateBodySchema = z.object({
   action: z.enum(['approve', 'reject']),
   items: z.array(

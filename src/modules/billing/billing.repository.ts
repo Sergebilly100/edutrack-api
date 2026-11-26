@@ -573,7 +573,8 @@ export class BillingRepository {
         status = ${input.status}::salary_status,
         notes = CASE WHEN ${input.notes !== undefined} THEN ${input.notes ?? null} ELSE notes END,
         paid_at = CASE WHEN ${input.status === 'paid'} THEN NOW() ELSE paid_at END,
-        paid_by = CASE WHEN ${input.status === 'paid'} THEN ${input.paidBy ?? null}::uuid ELSE NULL END,
+        -- Audit F2-U4-07 : « contesté » ne doit pas effacer le payeur d'un versement déjà fait.
+        paid_by = CASE WHEN ${input.status === 'paid'} THEN ${input.paidBy ?? null}::uuid ELSE paid_by END,
         updated_at = NOW()
       WHERE id = ${input.recordId}
       RETURNING

@@ -47,6 +47,10 @@ const makeEndScanRecord = (overrides: Record<string, unknown> = {}) => ({
 const repository = {
   transaction: vi.fn(),
   findValidationContext: vi.fn(),
+  lockAttendanceForDecision: vi.fn(),
+  revertDecisionToQueue: vi.fn(),
+  hasSalaryPaymentForMonth: vi.fn(),
+  insertDecisionCancelledNotification: vi.fn(),
   approve: vi.fn(),
   reject: vi.fn(),
   insertRejectedTeacherNotification: vi.fn(),
@@ -89,6 +93,11 @@ describe('ValidationsService', () => {
 
     // Par défaut, transaction() exécute directement le callback avec le repo comme tx
     repository.transaction.mockImplementation((cb: (tx: unknown) => unknown) => cb(repository));
+    // Fix-Lot 2 (F2-U4-01) : par défaut la séance est en attente (aucune décision), sans action de scan de fin.
+    repository.lockAttendanceForDecision.mockResolvedValue({ validation_status: 'pending', end_scan_action: null, end_scan_action_cancelled_at: null });
+    repository.hasSalaryPaymentForMonth.mockResolvedValue(false);
+    repository.revertDecisionToQueue.mockResolvedValue(undefined);
+    repository.insertDecisionCancelledNotification.mockResolvedValue(undefined);
     repository.recomputeForAttendanceDate.mockResolvedValue(undefined);
     repository.auditValidation.mockResolvedValue(undefined);
     repository.insertRejectedTeacherNotification.mockResolvedValue(undefined);
@@ -124,6 +133,27 @@ describe('ValidationsService', () => {
         expect.objectContaining({ validatedHours: 0.75 }),
         repository
       );
+    });
+
+    it.each(['approved', 'rejected'])('refuse (409 ATTENDANCE_ALREADY_DECIDED) une séance déjà %s, sans rien écrire (F2-U4-01)', async (status) => {
+      repository.lockAttendanceForDecision.mockResolvedValue({ validation_status: status, end_scan_action: null, end_scan_action_cancelled_at: null });
+
+      await expect(service.approve({ attendanceId: 'att-uuid-1' }, context)).rejects.toMatchObject({ code: 'ATTENDANCE_ALREADY_DECIDED', statusCode: 409 });
+      await expect(service.reject({ attendanceId: 'att-uuid-1', reason: 'r' }, context)).rejects.toMatchObject({ code: 'ATTENDANCE_ALREADY_DECIDED', statusCode: 409 });
+      await expect(service.invalidateSession({ attendanceId: 'att-uuid-1', reason: 'r' }, context)).rejects.toMatchObject({ code: 'ATTENDANCE_ALREADY_DECIDED', statusCode: 409 });
+      expect(repository.approve).not.toHaveBeenCalled();
+      expect(repository.reject).not.toHaveBeenCalled();
+      expect(repository.invalidateSession).not.toHaveBeenCalled();
+      expect(repository.recomputeForAttendanceDate).not.toHaveBeenCalled();
+    });
+
+    it('verrouille la séance AVANT toute lecture ou écriture (deux directeurs simultanés)', async () => {
+      repository.findValidationContext.mockResolvedValue(makeContextRow({ schedule_duration_minutes: '60' }));
+      repository.approve.mockResolvedValue(undefined);
+      await service.approve({ attendanceId: 'att-uuid-1' }, context);
+      const lockOrder = repository.lockAttendanceForDecision.mock.invocationCallOrder[0]!;
+      expect(lockOrder).toBeLessThan(repository.findValidationContext.mock.invocationCallOrder[0]!);
+      expect(lockOrder).toBeLessThan(repository.approve.mock.invocationCallOrder[0]!);
     });
 
     it('lève VALIDATION_NOT_FOUND si la présence est introuvable', async () => {
@@ -209,6 +239,7 @@ describe('ValidationsService', () => {
   describe('applyEndScanAction', () => {
     it('applique un avertissement et envoie une notification', async () => {
       repository.findAttendanceForEndScanAction.mockResolvedValue(makeEndScanRecord());
+      repository.findValidationContext.mockResolvedValue(makeContextRow({ schedule_duration_minutes: '60' }));
       repository.applyEndScanAction.mockResolvedValue(undefined);
 
       const result = await service.applyEndScanAction(
@@ -219,6 +250,9 @@ describe('ValidationsService', () => {
       expect(result).toEqual({ success: true });
       expect(repository.applyEndScanAction).toHaveBeenCalled();
       expect(repository.setSanctionedAttendanceRejected).not.toHaveBeenCalled();
+      // Fix-Lot 2 (F2-U4-02, Q2-U4-2) : tolérer sans heures précisées = heures prévues du créneau, séance approuvée.
+      expect(repository.approve).toHaveBeenCalledWith(expect.objectContaining({ validatedHours: 1 }), repository);
+      expect(repository.recomputeForAttendanceDate).toHaveBeenCalled();
       expect(repository.insertEndScanActionNotification).toHaveBeenCalledWith(
         expect.objectContaining({ action: 'warned' }),
         repository // Fix-Lot 2 : écrit dans la transaction
@@ -285,6 +319,17 @@ describe('ValidationsService', () => {
         service.applyEndScanAction({ attendanceId: 'att-uuid-1', action: 'warned', reason: 'r' }, context)
       ).rejects.toMatchObject({ code: 'SESSION_ALREADY_APPROVED', statusCode: 409 });
     });
+
+    it('lève ATTENDANCE_ALREADY_DECIDED si la session est déjà rejetée (F2-U4-01)', async () => {
+      repository.findAttendanceForEndScanAction.mockResolvedValue(
+        makeEndScanRecord({ validation_status: 'rejected' })
+      );
+
+      await expect(
+        service.applyEndScanAction({ attendanceId: 'att-uuid-1', action: 'warned', reason: 'r' }, context)
+      ).rejects.toMatchObject({ code: 'ATTENDANCE_ALREADY_DECIDED', statusCode: 409 });
+      expect(repository.approve).not.toHaveBeenCalled();
+    });
   });
 
   // ── cancelEndScanSanction ─────────────────────────────────────────────────
@@ -340,13 +385,65 @@ describe('ValidationsService', () => {
     });
   });
 
+  // ── cancelDecision (F2-U4-01, Q2-U4-1) ────────────────────────────────────
+
+  describe('cancelDecision', () => {
+    const input = { attendanceId: 'att-uuid-1', reason: 'Erreur de clic' };
+
+    it.each(['approved', 'rejected'])('annule une décision %s : retour en file, recalcul, audit, notification au professeur', async (status) => {
+      repository.lockAttendanceForDecision.mockResolvedValue({ validation_status: status, end_scan_action: null, end_scan_action_cancelled_at: null });
+      repository.findValidationContext.mockResolvedValue(makeContextRow());
+
+      await expect(service.cancelDecision(input, context)).resolves.toEqual({ success: true });
+
+      expect(repository.revertDecisionToQueue).toHaveBeenCalledWith('att-uuid-1', repository);
+      expect(repository.recomputeForAttendanceDate).toHaveBeenCalled();
+      expect(repository.auditValidation).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'attendance_validation_cancelled', after: expect.objectContaining({ previousStatus: status, reason: 'Erreur de clic' }) }),
+        repository
+      );
+      expect(repository.insertDecisionCancelledNotification).toHaveBeenCalledWith(expect.objectContaining({ reason: 'Erreur de clic' }), repository);
+    });
+
+    it('refuse (409 NO_DECISION_TO_CANCEL) une séance sans décision', async () => {
+      await expect(service.cancelDecision(input, context)).rejects.toMatchObject({ code: 'NO_DECISION_TO_CANCEL', statusCode: 409 });
+      expect(repository.revertDecisionToQueue).not.toHaveBeenCalled();
+    });
+
+    it('refuse (409 DECISION_FROM_END_SCAN_ACTION) une décision issue d\'une action sur un scan de fin', async () => {
+      repository.lockAttendanceForDecision.mockResolvedValue({ validation_status: 'rejected', end_scan_action: 'sanctioned', end_scan_action_cancelled_at: null });
+      await expect(service.cancelDecision(input, context)).rejects.toMatchObject({ code: 'DECISION_FROM_END_SCAN_ACTION', statusCode: 409 });
+    });
+
+    it('refuse (409 SALARY_ALREADY_PAID) quand le salaire du mois a déjà été versé', async () => {
+      repository.lockAttendanceForDecision.mockResolvedValue({ validation_status: 'approved', end_scan_action: null, end_scan_action_cancelled_at: null });
+      repository.findValidationContext.mockResolvedValue(makeContextRow());
+      repository.hasSalaryPaymentForMonth.mockResolvedValue(true);
+      await expect(service.cancelDecision(input, context)).rejects.toMatchObject({ code: 'SALARY_ALREADY_PAID', statusCode: 409 });
+      expect(repository.revertDecisionToQueue).not.toHaveBeenCalled();
+    });
+
+    it('404 si la séance est introuvable', async () => {
+      repository.lockAttendanceForDecision.mockResolvedValue(null);
+      await expect(service.cancelDecision(input, context)).rejects.toMatchObject({ code: 'ATTENDANCE_NOT_FOUND', statusCode: 404 });
+    });
+  });
+
   // ── bulkWarnMissingEndScans ───────────────────────────────────────────────
 
   describe('bulkWarnMissingEndScans', () => {
     it('applique warned en masse et retourne les compteurs', async () => {
       repository.bulkApplyEndScanWarning.mockResolvedValue([
-        { teacher_id: 'teacher-1', user_id: 'user-1', teacher_name: 'M. Koné', phone: null, email: null, affected_count: 3 },
-        { teacher_id: 'teacher-2', user_id: 'user-2', teacher_name: 'Mme Bah', phone: null, email: null, affected_count: 2 },
+        {
+          teacher_id: 'teacher-1', user_id: 'user-1', teacher_name: 'M. Koné', phone: null, email: null, affected_count: 3,
+          sessions: [
+            { attendance_id: 'a1', date: '2026-05-04' }, { attendance_id: 'a2', date: '2026-05-11' }, { attendance_id: 'a3', date: '2026-05-18' },
+          ],
+        },
+        {
+          teacher_id: 'teacher-2', user_id: 'user-2', teacher_name: 'Mme Bah', phone: null, email: null, affected_count: 2,
+          sessions: [{ attendance_id: 'a4', date: '2026-05-05' }, { attendance_id: 'a5', date: '2026-05-12' }],
+        },
       ]);
 
       const result = await service.bulkWarnMissingEndScans(['teacher-1', 'teacher-2'], '2026-05', context);
@@ -357,7 +454,9 @@ describe('ValidationsService', () => {
         month: '2026-05',
         reason: "Tolérance globale par l'administration",
         actorId: context.userId,
-      });
+      }, repository);
+      // Fix-Lot 2 (F2-U4-02) : une seule fiche recalculée par professeur et par mois, dans la même transaction.
+      expect(repository.recomputeForAttendanceDate).toHaveBeenCalledTimes(2);
     });
 
     it('retourne 0/0 quand aucune session éligible', async () => {

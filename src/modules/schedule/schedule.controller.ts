@@ -172,6 +172,13 @@ const handleError = (
       statusCode: 409,
     });
   }
+  if (message === 'Schedule occurrence already has an attendance') {
+    return reply.code(409).send({
+      error: 'Ce cours a déjà été pointé par le professeur : le supprimer ou le déplacer retirerait ses heures de la paie. Corrigez-le par une validation de la direction.',
+      code: 'OCCURRENCE_ALREADY_ATTENDED',
+      statusCode: 409,
+    });
+  }
   if (message === 'Schedule has past occurrences and cannot be edited or deleted') {
     return reply.code(409).send({
       error: message,

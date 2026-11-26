@@ -15,6 +15,7 @@ import {
   attendanceIdParamsSchema,
   bulkValidateBodySchema,
   bulkWarnEndScansBodySchema,
+  cancelDecisionBodySchema,
   cancelEndScanSanctionBodySchema,
   endScanActionBodySchema,
   invalidateSessionBodySchema,
@@ -261,6 +262,24 @@ export default async function validationsController(app: FastifyInstance): Promi
             reason: body.reason,
             validatedHours: body.validated_hours,
           },
+          { schemaName: claims.schemaName, tenantId: claims.tenantId, userId: claims.sub, role: claims.role }
+        );
+      });
+      return reply.send(result);
+    } catch (error) {
+      return handleError(request, reply, error);
+    }
+  });
+
+  // Annuler une décision (approbation ou rejet) : la séance retourne dans sa file, le professeur est prévenu.
+  app.post('/api/v1/validations/cancel-decision', { preHandler: requirePermission('validations.reject') }, async (request, reply) => {
+    try {
+      const claims = request.claims!;
+      const body = cancelDecisionBodySchema.parse(request.body ?? {});
+      const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
+        const service = buildValidationsService(tenantDb);
+        return service.cancelDecision(
+          { attendanceId: body.attendance_id, reason: body.reason },
           { schemaName: claims.schemaName, tenantId: claims.tenantId, userId: claims.sub, role: claims.role }
         );
       });
