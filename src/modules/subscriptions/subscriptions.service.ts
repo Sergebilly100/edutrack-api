@@ -24,6 +24,7 @@ import type {
   RenewParentSubscriptionBody,
   UpdateParentContactBody,
 } from './subscriptions.types.js';
+import { isUniqueViolation } from '../../shared/utils/db-errors.js';
 
 export class SubscriptionsModuleError extends Error {
   constructor(
@@ -377,8 +378,7 @@ export class SubscriptionsService {
       subscriptionIds = created.subscriptionIds ?? [created.subscriptionId];
       parentCreated = created.parentCreated;
     } catch (error) {
-      const code = (error as { code?: string } | null)?.code;
-      if (code === '23505') {
+      if (isUniqueViolation(error)) {
         throw new SubscriptionsModuleError(
           'Subscription conflicts with an existing active link',
           409,

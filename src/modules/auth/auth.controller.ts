@@ -42,6 +42,7 @@ import {
   loginIdentityRateLimit,
   createLoginIpCeilingHook,
 } from '../../shared/utils/rate-limit.js';
+import { isUniqueViolation } from '../../shared/utils/db-errors.js';
 
 const loginSchema = z.object({
   identifier: z.string().trim().min(4).max(255),
@@ -361,17 +362,8 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
     message === 'Modification de mot de passe non autorisée pour ce rôle' ||
     message === 'Session en lecture seule';
   const isInternal = message === 'Session initialization failed';
-  const code =
-    typeof error === 'object' && error !== null && 'code' in error
-      ? String((error as { code: unknown }).code)
-      : '';
-  const constraint =
-    typeof error === 'object' && error !== null && 'constraint' in error
-      ? String((error as { constraint: unknown }).constraint)
-      : '';
-  const isConflict =
-    code === '23505' &&
-    (constraint.includes('users_email_unique') || constraint.includes('users_phone_unique'));
+  // Audit F2-U2-07 : le SQLSTATE est dans `error.cause` avec drizzle (lecture via le module partagé).
+  const isConflict = isUniqueViolation(error, 'users_email_unique') || isUniqueViolation(error, 'users_phone_unique');
 
   const statusCode = isUnauthorized
     ? 401
@@ -394,7 +386,7 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
           : 'BAD_REQUEST';
   const finalMessage =
     statusCode === 409
-      ? constraint.includes('users_email_unique')
+      ? isUniqueViolation(error, 'users_email_unique')
         ? 'Cet email est déjà utilisé'
         : 'Ce numéro est déjà utilisé'
       : message;

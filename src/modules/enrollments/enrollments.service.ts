@@ -6,6 +6,7 @@ import type { PaymentMethod } from '../finance/finance.types.js';
 import { SubscriptionsRepository } from '../subscriptions/subscriptions.repository.js';
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import type { TenantSqlExecutor } from '../../shared/database/sql-executor.js';
+import { isForeignKeyViolation, isUniqueViolation } from '../../shared/utils/db-errors.js';
 
 export class EnrollmentsModuleError extends Error {
   constructor(message: string, public readonly statusCode: number, public readonly code: string) {
@@ -561,7 +562,7 @@ export class EnrollmentsService {
           : null,
       };
     } catch (error) {
-      if ((error as { code?: string }).code === '23505') {
+      if (isUniqueViolation(error)) {
         throw new EnrollmentsModuleError('Student is already enrolled for this school year', 409, 'ENROLLMENT_ALREADY_EXISTS');
       }
       throw error;
@@ -747,7 +748,7 @@ export class EnrollmentsService {
       return documentType;
     }
     catch (error) {
-      if ((error as { code?: string }).code === '23505') throw new EnrollmentsModuleError('Document type already exists for this level', 409, 'DOCUMENT_TYPE_ALREADY_EXISTS');
+      if (isUniqueViolation(error)) throw new EnrollmentsModuleError('Document type already exists for this level', 409, 'DOCUMENT_TYPE_ALREADY_EXISTS');
       throw error;
     }
   }
@@ -808,7 +809,7 @@ export class EnrollmentsService {
     await this.assertDocumentTypeAllowed(input.studentId, input.documentTypeId);
     try { return mapDocument((await this.repository.upsertStudentDocument(input))!); }
     catch (error) {
-      if ((error as { code?: string }).code === '23503') throw new EnrollmentsModuleError('Student or document type not found', 404, 'DOCUMENT_OWNER_NOT_FOUND');
+      if (isForeignKeyViolation(error)) throw new EnrollmentsModuleError('Student or document type not found', 404, 'DOCUMENT_OWNER_NOT_FOUND');
       throw error;
     }
   }

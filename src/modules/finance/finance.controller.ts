@@ -261,6 +261,7 @@ export default async function financeController(
       const result = await withService(request, (service) => service.recordManualPayment({
         ...body,
         actorUserId: request.user!.userId,
+        actorRole: request.claims!.role,
       }));
       const receiptJobId = await enqueueReceipt(pdfQueue, request.claims!.schemaName, result.payment.id);
       return reply.code(201).send({ ...result, receiptJobId });
@@ -766,7 +767,7 @@ export default async function financeController(
       checkStudentAccess(request, studentId);
       const { school_year_id: schoolYearId } = schoolYearQuerySchema.parse(request.query);
       return reply.send({ financialStatus: await withService(request, (service) =>
-        service.getFinancialStatus(studentId, schoolYearId)) });
+        service.getFinancialStatusForYear(studentId, schoolYearId)) });
     } catch (error) { return handleError(request, reply, error); }
   });
 

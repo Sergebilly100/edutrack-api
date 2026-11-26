@@ -156,6 +156,8 @@ describe('reçu de paiement : données (getReceiptPayload)', () => {
         enrollment_total_amount: null, enrollment_parent_alerts_amount: null, show_parent_alerts_on_receipt: null, created_at: '2026-11-05T09:00:00.000Z',
       }),
       hasConfirmedEnrollment: vi.fn().mockResolvedValue(true),
+      // Fix-Lot 3 (F2-U2-01) : le reçu passe par l'aiguillage année active / clôturée.
+      getSchoolYearStatus: vi.fn().mockResolvedValue('active'),
       getAmountDueContext: vi.fn().mockResolvedValue({
         student_id: 'stu', student_name: 'KOFFI Mohamed Ady', student_matricule: 'ETS-234982', class_id: 'c', class_name: '6ème A', school_year_id: 'year', plan_id: 'p',
         plan_total_amount: '350000', registration_amount: '0', currency: 'FCFA', override_total_amount: null, discount_amount: discount,

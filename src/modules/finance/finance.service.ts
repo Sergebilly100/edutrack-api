@@ -36,6 +36,7 @@ import type {
   UpsertTuitionPlanInput,
   ChangeHistoryQuery,
 } from './finance.types.js';
+import { isUniqueViolation } from '../../shared/utils/db-errors.js';
 
 /** Élèves qui auraient un trop-perçu avec le tarif demandé (audit F-T7-20). */
 export type TuitionPlanOverpaymentContext = {
@@ -50,6 +51,9 @@ export class FinanceModuleError extends Error {
   }
 }
 
+/** Fenêtre de rétrodatage d'un paiement saisi à la caisse (décision de Serge du 26/11/2026). */
+const PAYMENT_BACKDATE_MAX_DAYS = 30;
+
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
 const iso = (value: string | Date | null): string | null => value ? new Date(value).toISOString() : null;
 export type FinancialActor = { userId: string; role: string };
@@ -57,6 +61,7 @@ export type FinancialActor = { userId: string; role: string };
 const STUDENT_HISTORY_ACTIONS = [
   'tuition.override.created', 'tuition.override.withdrawn',
   'tuition.student_schedule.created', 'tuition.student_schedule.updated', 'tuition.student_schedule.reset',
+  'payment.backdated',
 ] as const;
 
 /** Plan de frais tel qu'il est journalisé (montants et échéances, sans identifiants internes). */
@@ -89,6 +94,10 @@ const scheduleAuditPayload = (agreement: StudentTuitionScheduleAgreement) => ({
   reason: agreement.reason,
   scheduleSteps: agreement.scheduleSteps,
 });
+/** Minimum de caisse fixé avec un accord : ancien et nouveau montant (null = règle par défaut du plan). */
+type EnrollmentMinimumChange = { previous: number | null; current: number | null };
+const minimumAuditFields = (change: EnrollmentMinimumChange | null) =>
+  change ? { enrollmentMinimumAmount: change.current, previousEnrollmentMinimumAmount: change.previous } : {};
 const overrideAuditPayload = (override: TuitionOverride, withdrawalReason?: string) => ({
   overrideId: override.id, studentId: override.studentId, schoolYearId: override.schoolYearId,
   type: override.overrideTotalAmount === null ? 'discount' : 'custom_total',
@@ -201,10 +210,10 @@ export class FinanceService {
     repository: FinanceRepository,
     input: { studentId: string; schoolYearId: string; enrollmentMinimumAmount?: number | null },
     remainingTuitionAfterAgreement: number
-  ): Promise<void> {
-    if (input.enrollmentMinimumAmount === undefined) return;
+  ): Promise<EnrollmentMinimumChange | null> {
+    if (input.enrollmentMinimumAmount === undefined) return null;
     const pending = await repository.hasPendingEnrollment(input.studentId, input.schoolYearId);
-    if (!pending && input.enrollmentMinimumAmount === null) return;
+    if (!pending && input.enrollmentMinimumAmount === null) return null;
     if (!pending) {
       throw new FinanceModuleError(
         'Le montant minimum à l’inscription ne concerne que les inscriptions en attente de caisse.',
@@ -219,7 +228,10 @@ export class FinanceService {
         'ENROLLMENT_MINIMUM_EXCEEDS_DUE'
       );
     }
+    // Audit F2-U2-04 : l'ancien minimum est relu AVANT l'écriture pour être consigné au journal (avant / après).
+    const previous = (await this.amountDueWith(repository, input.studentId, input.schoolYearId, true)).custom_minimum_amount;
     await repository.setEnrollmentCustomMinimum(input.studentId, input.schoolYearId, input.enrollmentMinimumAmount);
+    return { previous: previous === null ? null : FinanceRepository.toNumber(previous), current: input.enrollmentMinimumAmount };
   }
 
   /** Preview for the enrollment confirmation screen; never contributes to aggregate finance. */
@@ -419,14 +431,67 @@ export class FinanceService {
     };
   }
 
+  /**
+   * Une référence de paiement (Mobile Money…) ne correspond qu'à un seul paiement confirmé : même règle que l'import
+   * (F-T7-17), appliquée aussi à la caisse (audit F2-U2-08). Sans cela, une relance après coupure encaissait deux fois
+   * la même transaction. Verrou sur la référence puis contrôle.
+   */
+  /**
+   * Date d'un paiement saisi à la caisse (demande de Serge du 26/11/2026). Règles validées : jamais dans le futur, pas
+   * avant le début de l'année scolaire, au plus `PAYMENT_BACKDATE_MAX_DAYS` jours en arrière, même droit que l'encaissement.
+   * Retourne `undefined` pour « aujourd'hui » (heure réelle conservée) ; sinon la date rétrodatée, dont l'heure n'est pas connue.
+   */
+  private async resolvePaymentDate(repository: FinanceRepository, requested: string | undefined, schoolYearId: string): Promise<string | undefined> {
+    if (!requested) return undefined;
+    const today = await repository.getBusinessToday();
+    if (requested === today) return undefined;
+    if (requested > today) {
+      throw new FinanceModuleError('La date du paiement ne peut pas être dans le futur.', 400, 'PAYMENT_DATE_IN_FUTURE');
+    }
+    const oldest = new Date(`${today}T12:00:00Z`);
+    oldest.setUTCDate(oldest.getUTCDate() - PAYMENT_BACKDATE_MAX_DAYS);
+    const oldestIso = oldest.toISOString().slice(0, 10);
+    if (requested < oldestIso) {
+      throw new FinanceModuleError(
+        `Un paiement ne peut pas être daté de plus de ${PAYMENT_BACKDATE_MAX_DAYS} jours en arrière (au plus tôt le ${oldestIso}).`,
+        400,
+        'PAYMENT_DATE_TOO_OLD'
+      );
+    }
+    const year = await repository.getSchoolYearDateRange(schoolYearId);
+    if (year && requested < year.startDate) {
+      throw new FinanceModuleError(
+        `La date du paiement ne peut pas précéder le début de l'année scolaire (${year.startDate}).`,
+        400,
+        'PAYMENT_DATE_BEFORE_SCHOOL_YEAR'
+      );
+    }
+    return requested;
+  }
+
+  private async assertPaymentReferenceUnused(repository: FinanceRepository, reference: string | undefined): Promise<void> {
+    const value = reference?.trim();
+    if (!value) return;
+    await repository.lockPaymentReference(value);
+    if (await repository.hasConfirmedPaymentReference(value)) {
+      throw new FinanceModuleError(
+        `La référence « ${value} » correspond déjà à un paiement confirmé. Vérifiez qu'il ne s'agit pas d'un doublon.`,
+        409,
+        'PAYMENT_REFERENCE_ALREADY_USED'
+      );
+    }
+  }
+
   async recordManualPayment(input: {
     studentId: string;
     schoolYearId: string;
     amount: number;
     method: PaymentMethod;
     actorUserId: string;
+    actorRole?: string;
     providerReference?: string;
     schoolReceiptReference?: string;
+    paymentDate?: string;
   }) {
     return this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
@@ -435,6 +500,8 @@ export class FinanceService {
       // saisies simultanées (double clic, deux postes) ne peuvent pas lire le
       // même reste dû. Le verrou est libéré à la fin de la transaction.
       await repository.lockStudentYearPayments(input.studentId, input.schoolYearId);
+      await service.assertPaymentReferenceUnused(repository, input.providerReference);
+      const backdatedTo = await service.resolvePaymentDate(repository, input.paymentDate, input.schoolYearId);
       // Un encaissement doit correspondre à ce qui est attendu : jamais au-delà
       // du reste dû (audit F-T2-04).
       const { remainingDue } = await service.getFinancialStatusForYear(input.studentId, input.schoolYearId);
@@ -455,10 +522,25 @@ export class FinanceService {
       }
       const payment = await repository.insertPayment({
         ...input,
+        paymentDate: backdatedTo,
         source: 'cashier_manual',
         confirmedByUserId: input.actorUserId,
         receiptNumber: await repository.nextReceiptNumber(),
       });
+      if (backdatedTo) {
+        // Un paiement rétrodaté modifie le journal d'un jour déjà clos : on consigne QUI l'a saisi, QUAND et pour quelle date.
+        await repository.recordFinancialAudit({
+          actorUserId: input.actorUserId,
+          actorRole: input.actorRole ?? 'unknown',
+          action: 'payment.backdated',
+          before: null,
+          after: {
+            paymentId: payment.id, studentId: input.studentId, schoolYearId: input.schoolYearId,
+            amount, method: input.method, receiptNumber: payment.receipt_number,
+            paymentDate: backdatedTo, recordedAt: new Date().toISOString(),
+          },
+        });
+      }
       const financialStatus = await service.getFinancialStatusForYear(input.studentId, input.schoolYearId);
       if (financialStatus.remainingDue === 0) {
         await repository.unblockReEnrollmentsAfterSettlement(input.studentId, input.schoolYearId);
@@ -470,13 +552,25 @@ export class FinanceService {
     });
   }
 
+  /**
+   * Montant dû d'un élève pour une année, active OU clôturée (dette antérieure encaissable, F-T12-13). Aiguillage
+   * unique des lectures qui passaient par `getAmountDue` (actif seulement) : liste des paiements, relevé, reçu,
+   * annulation. Avant, elles répondaient 409 `TUITION_PLAN_REQUIRED` pour une année clôturée alors que
+   * l'encaissement, lui, réussissait (audit F2-U2-01).
+   */
+  private async getAmountDueForYear(studentId: string, schoolYearId: string) {
+    return (await this.repository.getSchoolYearStatus(schoolYearId)) === 'closed'
+      ? this.amountDueWith(this.repository, studentId, schoolYearId, false, true)
+      : this.getAmountDue(studentId, schoolYearId);
+  }
+
   async listPayments(studentId: string, schoolYearId: string) {
-    await this.getAmountDue(studentId, schoolYearId);
+    await this.getAmountDueForYear(studentId, schoolYearId);
     return (await this.repository.listPayments(studentId, schoolYearId)).map(mapPayment);
   }
 
   async getStudentAccountStatement(studentId: string, schoolYearId: string) {
-    const due = await this.getAmountDue(studentId, schoolYearId);
+    const due = await this.getAmountDueForYear(studentId, schoolYearId);
     const payments = (await this.repository.listPaymentsChronological(studentId, schoolYearId)).map(mapPayment);
     return {
       student: {
@@ -696,6 +790,7 @@ export class FinanceService {
       // Audit F-T7-21 : même verrou que la caisse et l'import, sinon un
       // encaissement simultané pour le même élève lirait le même reste dû.
       await repository.lockStudentYearPayments(enrollment.student_id, enrollment.school_year_id);
+      await this.assertPaymentReferenceUnused(repository, input.providerReference);
       const due = await this.amountDueWith(repository, enrollment.student_id, enrollment.school_year_id, true);
       const alreadyPaid = await repository.getConfirmedPaid(enrollment.student_id, enrollment.school_year_id);
       const remainingDue = Math.max(0, Math.round((due.totalDue - alreadyPaid) * 100) / 100);
@@ -796,7 +891,7 @@ export class FinanceService {
       }
       const payment = await repository.cancelPayment(id, actorUserId, reason);
       if (!payment) throw new FinanceModuleError('Payment cancellation conflict', 409, 'PAYMENT_CANCELLATION_CONFLICT');
-      const financialStatus = await new FinanceService(repository).getFinancialStatus(
+      const financialStatus = await new FinanceService(repository).getFinancialStatusForYear(
         payment.student_id,
         payment.school_year_id
       );
@@ -833,6 +928,9 @@ export class FinanceService {
     try {
       return await this.repository.db.transaction(async (tx) => {
         const repository = new FinanceRepository(tx as FinanceDb);
+        // Audit F2-U2-02 : même verrou élève-année que la caisse, pris EN PREMIER (même ordre : pas d'interblocage) ; sans lui,
+        // un encaissement lu avant l'accord le dépassait (trop-perçu silencieux).
+        await repository.lockStudentYearPayments(input.studentId, input.schoolYearId);
         const context = await new FinanceService(repository).getAmountDueForAgreement(input.studentId, input.schoolYearId);
         if (input.discountAmount !== undefined && input.discountAmount > context.planTotalAmount) {
           throw new FinanceModuleError(
@@ -859,14 +957,14 @@ export class FinanceService {
             'STUDENT_SCHEDULE_TOTAL_MISMATCH'
           );
         }
-        await this.applyEnrollmentMinimum(repository, input, Math.max(0, adjustedTuitionAmount - confirmedPaid));
+        const minimumChange = await this.applyEnrollmentMinimum(repository, input, Math.max(0, adjustedTuitionAmount - confirmedPaid));
         const override = await repository.createTuitionOverride(input);
         const overrideId = (override as { id: string }).id;
         // `createTuitionOverride` renvoie la ligne brute (student_id…) : le journal lit l'ajustement
         // converti, sinon élève, année et montants étaient perdus (constaté le 16/11).
         const createdOverride = await repository.getActiveTuitionOverride(input.studentId, input.schoolYearId);
         if (!createdOverride) throw new Error('Tuition override not found after creation');
-        await repository.recordTuitionOverrideAudit({ actorUserId: input.grantedByUserId, actorRole: input.actorRole, action: 'tuition.override.created', before: null, after: overrideAuditPayload(createdOverride) });
+        await repository.recordTuitionOverrideAudit({ actorUserId: input.grantedByUserId, actorRole: input.actorRole, action: 'tuition.override.created', before: null, after: { ...overrideAuditPayload(createdOverride), ...minimumAuditFields(minimumChange) } });
         const amountLabel = input.overrideTotalAmount !== undefined
           ? `montant personnalisé ${input.overrideTotalAmount} FCFA`
           : `remise ${input.discountAmount} FCFA`;
@@ -881,7 +979,7 @@ export class FinanceService {
         return { override };
       });
     } catch (error) {
-      if ((error as { code?: string }).code === '23505') {
+      if (isUniqueViolation(error)) {
         throw new FinanceModuleError(
           'Un ajustement individuel actif existe déjà pour cet élève et cette année. Retirez-le avant d’en accorder un nouveau.',
           409,
@@ -905,6 +1003,9 @@ export class FinanceService {
   }) {
     return this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
+      // Audit F2-U2-02 : même verrou élève-année que la caisse, pris EN PREMIER (même ordre : pas d'interblocage) ; sans lui,
+      // un encaissement lu avant l'accord le dépassait (trop-perçu silencieux).
+      await repository.lockStudentYearPayments(input.studentId, input.schoolYearId);
       const service = new FinanceService(repository);
       const current = await repository.getActiveTuitionOverride(input.studentId, input.schoolYearId);
       if (!current) {
@@ -923,7 +1024,7 @@ export class FinanceService {
       if (schedule && !isValidCumulativeSchedule(schedule.scheduleSteps, adjustedTuitionAmount)) {
         throw new FinanceModuleError('Modifiez ou réinitialisez d’abord l’échéancier négocié : son total ne correspondrait plus à cet ajustement.', 409, 'STUDENT_SCHEDULE_TOTAL_MISMATCH');
       }
-      await this.applyEnrollmentMinimum(repository, input, Math.max(0, adjustedTuitionAmount - confirmedPaid));
+      const minimumChange = await this.applyEnrollmentMinimum(repository, input, Math.max(0, adjustedTuitionAmount - confirmedPaid));
       const closureReason = `Remplacé : ${input.reason}`;
       const withdrawn = await repository.withdrawTuitionOverride(current.id, input.grantedByUserId, closureReason);
       if (!withdrawn) throw new FinanceModuleError('Cet ajustement a été modifié entre-temps. Actualisez le registre.', 409, 'TUITION_OVERRIDE_CONCURRENT_UPDATE');
@@ -936,7 +1037,7 @@ export class FinanceService {
       });
       await repository.recordTuitionOverrideAudit({
         actorUserId: input.grantedByUserId, actorRole: input.actorRole,
-        action: 'tuition.override.created', before: overrideAuditPayload(current), after: overrideAuditPayload(createdOverride),
+        action: 'tuition.override.created', before: overrideAuditPayload(current), after: { ...overrideAuditPayload(createdOverride), ...minimumAuditFields(minimumChange) },
       });
       await new FinancialCacheService(new FinancialCacheRepository(tx as FinanceDb)).recalcStudent(input.studentId, input.schoolYearId);
       return { override };
@@ -961,6 +1062,9 @@ export class FinanceService {
   async withdrawTuitionOverride(input: { studentId: string; schoolYearId: string; reason: string; actorUserId: string; actorRole: string; scheduleResolution: 'keep' | 'reset' | 'replace'; installments?: Array<{ dueDate: string; amount: number }> }) {
     return this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb); const service = new FinanceService(repository);
+      // Audit F2-U2-02 : même verrou élève-année que la caisse, pris EN PREMIER (même ordre : pas d'interblocage) ; sans lui,
+      // un encaissement lu avant l'accord le dépassait (trop-perçu silencieux).
+      await repository.lockStudentYearPayments(input.studentId, input.schoolYearId);
       const preview = await service.previewTuitionOverrideWithdrawal(input.studentId, input.schoolYearId);
       if (preview.potentialOverpayment) throw new FinanceModuleError('Le retrait créerait un trop-perçu. Traitez d’abord le remboursement, l’avoir ou la réaffectation comptable.', 409, 'TUITION_OVERRIDE_WITHDRAWAL_OVERPAYMENT');
       if (preview.schedule.present && !preview.schedule.compatible && input.scheduleResolution === 'keep') throw new FinanceModuleError('L’échéancier négocié doit être remplacé ou abandonné avant le retrait.', 409, 'STUDENT_SCHEDULE_TOTAL_MISMATCH');
@@ -1010,6 +1114,9 @@ export class FinanceService {
     try {
       return await this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
+      // Audit F2-U2-02 : même verrou élève-année que la caisse, pris EN PREMIER (même ordre : pas d'interblocage) ; sans lui,
+      // un encaissement lu avant l'accord le dépassait (trop-perçu silencieux).
+      await repository.lockStudentYearPayments(input.studentId, input.schoolYearId);
       const due = await new FinanceService(repository).getAmountDueForAgreement(input.studentId, input.schoolYearId);
       const schoolYear = await repository.getSchoolYearDateRange(input.schoolYearId);
       if (!schoolYear) throw new FinanceModuleError('Année scolaire introuvable.', 404, 'SCHOOL_YEAR_NOT_FOUND');
@@ -1053,7 +1160,7 @@ export class FinanceService {
         );
       }
       const previous = await repository.getStudentTuitionScheduleAgreement(input.studentId, input.schoolYearId);
-      await this.applyEnrollmentMinimum(repository, input, remainingToPlan);
+      const minimumChange = await this.applyEnrollmentMinimum(repository, input, remainingToPlan);
       const agreement = await repository.replaceStudentTuitionSchedule({
         ...input,
         scheduleSteps,
@@ -1063,14 +1170,14 @@ export class FinanceService {
         actorRole: input.actorRole,
         action: previous ? 'tuition.student_schedule.updated' : 'tuition.student_schedule.created',
         before: previous ? scheduleAuditPayload(previous) : null,
-        after: scheduleAuditPayload(agreement),
+        after: { ...scheduleAuditPayload(agreement), ...minimumAuditFields(minimumChange) },
       });
       await new FinancialCacheService(new FinancialCacheRepository(tx as FinanceDb))
         .recalcStudent(input.studentId, input.schoolYearId);
         return { agreement, totalTuitionAmount: tuitionAmount, confirmedPaid, remainingToPlan, currency: due.currency };
       });
     } catch (error) {
-      if ((error as { code?: string }).code === '23505') {
+      if (isUniqueViolation(error)) {
         throw new FinanceModuleError(
           'Cet échéancier a été modifié par un autre utilisateur. Actualisez le registre avant de réessayer.',
           409,
@@ -1086,6 +1193,9 @@ export class FinanceService {
   }) {
     return this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
+      // Audit F2-U2-02 : même verrou élève-année que la caisse, pris EN PREMIER (même ordre : pas d'interblocage) ; sans lui,
+      // un encaissement lu avant l'accord le dépassait (trop-perçu silencieux).
+      await repository.lockStudentYearPayments(input.studentId, input.schoolYearId);
       await new FinanceService(repository).getAmountDueForAgreement(input.studentId, input.schoolYearId);
       const deletedAgreement = await repository.deleteStudentTuitionSchedule(input.studentId, input.schoolYearId, input.actorUserId, input.reason);
       if (deletedAgreement) {
@@ -1253,7 +1363,7 @@ export class FinanceService {
   async getReceiptPayload(paymentId: string) {
     const payment = await this.repository.getReceiptContext(paymentId);
     if (!payment) throw new FinanceModuleError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
-    const status = await this.getFinancialStatus(payment.student_id, payment.school_year_id);
+    const status = await this.getFinancialStatusForYear(payment.student_id, payment.school_year_id);
     // Situation APRÈS ce paiement : mêmes mouvements chronologiques et même règle que le relevé de compte
     // (calculateRunningBalances) ; le total dû tient compte des remises comme le détail financier de l'élève.
     const movements = calculateRunningBalances(

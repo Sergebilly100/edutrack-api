@@ -121,6 +121,11 @@ export const recordPaymentBodySchema = z.object({
   method: paymentMethodSchema,
   providerReference: z.string().trim().min(1).max(255).optional(),
   schoolReceiptReference: z.string().trim().min(1).max(255).optional(),
+  /**
+   * Date à laquelle le paiement a réellement eu lieu (saisie de paiements reçus les jours précédents). Absente :
+   * aujourd'hui. Jamais dans le futur ; fenêtre et début d'année contrôlés par le service (audit : demande du 26/11).
+   */
+  paymentDate: civilDateSchema.optional(),
 }).strict();
 
 export const confirmEnrollmentPaymentBodySchema = z.object({

@@ -875,6 +875,16 @@ export class FinanceRepository {
     return rows<{ status: string }>(result)[0]?.status ?? null;
   }
 
+  /**
+   * Verrou transactionnel sur une référence de paiement (Mobile Money…). Le verrou élève-année ne suffit pas : deux
+   * élèves différents peuvent recevoir la même référence en même temps (audit F2-U2-08).
+   */
+  async lockPaymentReference(reference: string): Promise<void> {
+    await this.db.execute(sql`
+      SELECT pg_advisory_xact_lock(hashtextextended(${`payment-reference:${reference.trim().toLowerCase()}`}, 0))
+    `);
+  }
+
   async lockStudentYearPayments(studentId: string, schoolYearId: string): Promise<void> {
     await this.db.execute(sql`
       SELECT pg_advisory_xact_lock(hashtextextended(${`payments:${studentId}:${schoolYearId}`}, 0))
@@ -991,6 +1001,12 @@ export class FinanceRepository {
 
   async recordTuitionOverrideAudit(input: { actorUserId: string; actorRole: string; action: 'tuition.override.created' | 'tuition.override.withdrawn'; before: Record<string, unknown> | null; after: Record<string, unknown> }) {
     await this.recordFinancialAudit(input);
+  }
+
+  /** Date du jour dans le fuseau de l'école (même règle que le numéro de reçu et le journal de caisse). */
+  async getBusinessToday(): Promise<string> {
+    const result = await this.db.execute<{ today: string }>(sql`SELECT (${BUSINESS_DATE_SQL})::text AS today`);
+    return rows<{ today: string }>(result)[0]!.today;
   }
 
   async getSchoolYearDateRange(schoolYearId: string): Promise<{ startDate: string; endDate: string } | null> {
