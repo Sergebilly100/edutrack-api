@@ -13,7 +13,7 @@
  * - Année plateforme (console) : du 1er septembre au 31 août, identique pour toutes les écoles.
  */
 
-import type { SchoolBillingCycle, SchoolSmsMode } from './school-plan.js';
+import { BILLING_CYCLE_MONTHS, type SchoolBillingCycle, type SchoolSmsMode } from './school-plan.js';
 
 /** Mois au format `AAAA-MM`. */
 export type MonthKey = string;
@@ -102,9 +102,31 @@ export const planInForce = (versions: readonly PlanVersion[], month: MonthKey): 
   return current;
 };
 
-/** Montant dû pour un mois : équivalent mensuel du plan en vigueur, 0 avant la création de l'école. */
-export const monthlyDueFcfa = (versions: readonly PlanVersion[], month: MonthKey): number =>
-  planInForce(versions, month)?.monthlyEquivalentFcfa ?? 0;
+const monthsBetween = (from: MonthKey, to: MonthKey): number => {
+  const a = MONTH_KEY.exec(from);
+  const b = MONTH_KEY.exec(to);
+  if (!a || !b) throw new Error(`Mois invalide : ${from} / ${to}`);
+  return (Number(b[1]) * 12 + Number(b[2])) - (Number(a[1]) * 12 + Number(a[2]));
+};
+
+/**
+ * Montant dû pour un mois (0 avant la création de l'école). Audit F2-U5-04a : un montant négocié de 100 000 FCFA par
+ * an ne se divise pas en 12 × 8 333 = 99 996. Le montant de la période est réparti par ARRONDIS CUMULÉS sur les mois
+ * de la période (8 333 puis 8 334 selon le rang), de sorte que la somme des mois d'une période est EXACTEMENT le montant
+ * négocié. Le rang du mois se compte depuis le mois de prise d'effet de la version, par période de `cycle` mois.
+ */
+export const monthlyDueFcfa = (versions: readonly PlanVersion[], month: MonthKey): number => {
+  const plan = planInForce(versions, month);
+  if (!plan) return 0;
+  const cycleMonths = BILLING_CYCLE_MONTHS[plan.billingCycle] ?? 1;
+  if (plan.amountFcfa <= 0) return plan.monthlyEquivalentFcfa;
+  if (cycleMonths <= 1) return plan.amountFcfa;
+  const rank = (Math.max(0, monthsBetween(monthKeyOf(plan.effectiveFrom), month)) % cycleMonths) + 1;
+  return Math.round((plan.amountFcfa * rank) / cycleMonths) - Math.round((plan.amountFcfa * (rank - 1)) / cycleMonths);
+};
+
+/** Mois suivis d'un surplus de versement : au plus cinq ans, pour borner la boucle. */
+const SURPLUS_CARRY_MAX_MONTHS = 60;
 
 /**
  * Calendrier de facturation de `fromMonth` à `toMonth`. `asOfMonth` est le mois de référence :
@@ -119,16 +141,25 @@ export const buildBillingCalendar = (input: {
   toMonth: MonthKey;
   asOfMonth: MonthKey;
 }): BillingCalendar => {
+  // Audit F2-U5-04b : un versement SANS période (anciennes données ; l'API l'exige désormais) compte à partir du mois de sa
+  // date, comme s'il couvrait « à partir de maintenant », au lieu de ne solder aucun mois.
   const attached = input.payments
-    .filter((payment) => payment.periodFrom && payment.periodTo && payment.amountFcfa > 0)
-    .map((payment) => ({ ...payment, from: monthKeyOf(payment.periodFrom!), to: monthKeyOf(payment.periodTo!) }))
+    .filter((payment) => payment.amountFcfa > 0)
+    .map((payment) => {
+      const from = payment.periodFrom ? monthKeyOf(payment.periodFrom) : monthKeyOf(payment.paidAt);
+      const to = payment.periodTo ? monthKeyOf(payment.periodTo) : from;
+      return { ...payment, from, to };
+    })
     .filter((payment) => payment.from <= payment.to)
     .sort((a, b) => (a.paidAt === b.paidAt ? a.id.localeCompare(b.id) : a.paidAt.localeCompare(b.paidAt)));
 
   const covered = new Map<MonthKey, number>();
   for (const payment of attached) {
     let amountLeft = payment.amountFcfa;
-    for (let cursor = payment.from; cursor <= payment.to && amountLeft > 0; cursor = addMonths(cursor, 1)) {
+    // Audit F2-U5-04c (Q2-U5-2) : le surplus au-delà de la période déclarée est REPORTÉ sur les mois suivants (jusqu'à
+    // épuisement, dans la limite de `SURPLUS_CARRY_MAX_MONTHS`) au lieu de disparaître ; un manque laisse un mois « partiel ».
+    const horizon = addMonths(payment.to, SURPLUS_CARRY_MAX_MONTHS);
+    for (let cursor = payment.from; cursor <= horizon && amountLeft > 0; cursor = addMonths(cursor, 1)) {
       const missing = Math.max(0, monthlyDueFcfa(input.versions, cursor) - (covered.get(cursor) ?? 0));
       const allocated = Math.min(missing, amountLeft);
       if (allocated > 0) {

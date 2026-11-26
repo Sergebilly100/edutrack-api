@@ -108,8 +108,10 @@ export const readSchoolPlan = async (db: QueryExecutor, tenantId: string): Promi
  * Écrit le plan d'une école (création ou modification). Sans souscription, en crée une
  * qui démarre à `periodStart` (fin de l'essai à la création).
  *
- * Version d'historique : en vigueur depuis la création de l'école (`school_creation`) ou depuis
- * aujourd'hui (modification). Deux écritures le même jour : la dernière remplace la première.
+ * Version d'historique : en vigueur depuis la création de l'école (`school_creation`, ou la fin de l'essai gratuit :
+ * aucune échéance pendant l'essai, Q2-U5-5), depuis le 1er du mois suivant (`next_month`, défaut d'une modification,
+ * Q2-U5-1) ou depuis aujourd'hui (`today`, sur choix explicite). Deux écritures prenant effet le même jour : la
+ * dernière remplace la première.
  *
  * La commission n'est écrite qu'en mode abonnement : la changer hors de ce mode réécrirait
  * rétroactivement la part des anciens paiements sans part mémorisée (`getCommissionDue`).
@@ -118,12 +120,40 @@ export const writeSchoolPlan = async (
   db: QueryExecutor,
   tenantId: string,
   config: SchoolPlanConfig,
-  options: { periodStart?: Date; effectiveFrom?: 'school_creation' | 'today'; actorId?: string | null } = {}
+  options: {
+    periodStart?: Date;
+    effectiveFrom?: 'school_creation' | 'today' | 'next_month';
+    /** Fin de l'essai gratuit : première date facturée à la création (Q2-U5-5). Absente : la création de l'école. */
+    billedFrom?: Date | null;
+    actorId?: string | null;
+  } = {}
 ): Promise<void> => {
   const months = BILLING_CYCLE_MONTHS[config.billingCycle];
   const mrrFcfa = monthlyEquivalentFcfa(config.amountFcfa, config.billingCycle);
   const flags = featureFlagsForSmsMode(config.smsMode);
   const writesCommission = config.smsMode === 'subscription';
+
+  const effectiveFrom = options.effectiveFrom ?? 'next_month';
+  // Une première version PRISE D'EFFET PLUS TARD laisserait le mois en cours sans plan (« rien de dû avant la première
+  // version ») : on mémorise d'abord le plan actuel, à la date de création de l'école, s'il n'y a pas encore d'historique.
+  if (effectiveFrom === 'next_month') {
+    const hasHistory = getRowsUntyped<{ present: boolean }>(await db.execute(sql`
+      SELECT EXISTS (SELECT 1 FROM public.school_plan_history WHERE tenant_id = ${tenantId}::uuid) AS present
+    `))[0]?.present === true;
+    if (!hasHistory) {
+      const current = await readSchoolPlan(db, tenantId);
+      await db.execute(sql`
+        INSERT INTO public.school_plan_history (
+          tenant_id, effective_from, amount_per_period_fcfa, billing_cycle, monthly_equivalent_fcfa,
+          max_teachers, max_staff, sms_mode, commission_pct, actor_id
+        )
+        SELECT t.id, t.created_at::date, ${current.amountFcfa}, ${current.billingCycle}, ${current.monthlyEquivalentFcfa},
+               ${current.maxTeachers}, ${current.maxStaff}, ${current.smsMode}, ${current.commissionPct}, ${options.actorId ?? null}::uuid
+        FROM public.tenants t WHERE t.id = ${tenantId}::uuid
+        ON CONFLICT (tenant_id, effective_from) DO NOTHING
+      `);
+    }
+  }
 
   const tenantResult = await db.execute(sql`
     UPDATE public.tenants
@@ -189,7 +219,9 @@ export const writeSchoolPlan = async (
   `);
 
   // Commission lue après l'écriture : hors plan 3, c'est la commission conservée.
-  const fromSchoolCreation = options.effectiveFrom === 'school_creation';
+  const fromSchoolCreation = effectiveFrom === 'school_creation';
+  const fromNextMonth = effectiveFrom === 'next_month';
+  const billedFrom = options.billedFrom ? options.billedFrom.toISOString().slice(0, 10) : null;
   await db.execute(sql`
     INSERT INTO public.school_plan_history (
       tenant_id, effective_from, amount_per_period_fcfa, billing_cycle, monthly_equivalent_fcfa,
@@ -197,7 +229,11 @@ export const writeSchoolPlan = async (
     )
     SELECT
       t.id,
-      CASE WHEN ${fromSchoolCreation} THEN t.created_at::date ELSE CURRENT_DATE END,
+      CASE
+        WHEN ${fromSchoolCreation} THEN COALESCE(${billedFrom}::date, t.created_at::date)
+        WHEN ${fromNextMonth} THEN (date_trunc('month', CURRENT_DATE) + INTERVAL '1 month')::date
+        ELSE CURRENT_DATE
+      END,
       ${config.amountFcfa}, ${config.billingCycle}, ${mrrFcfa},
       ${config.maxTeachers}, ${config.maxStaff}, ${config.smsMode},
       COALESCE(f.commission_pct, 0), ${options.actorId ?? null}::uuid
@@ -229,7 +265,7 @@ export const updateSchoolPlan = async (
 
   return publicDb.transaction(async (tx) => {
     const before = await readSchoolPlan(tx, tenantId);
-    await writeSchoolPlan(tx, tenantId, config, { actorId });
+    await writeSchoolPlan(tx, tenantId, config, { actorId, effectiveFrom: body.effective_from ?? 'next_month' });
     const after = await readSchoolPlan(tx, tenantId);
     await tx.execute(sql`
       INSERT INTO public.audit_financial_events (

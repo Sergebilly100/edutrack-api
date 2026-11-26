@@ -229,11 +229,6 @@ export class PermissionsService {
     return this.getSchoolConfig(schemaName);
   }
 
-  async updateLimits(schemaName: string, input: { maxAdminPositions: number }) {
-    await this.repository.updateMaxAdminPositions(schemaName, input.maxAdminPositions);
-    return this.getConfig(schemaName);
-  }
-
   async listPositions(schemaName: string) {
     const schoolConfig = await this.repository.getSchoolConfigBySchemaName(schemaName);
     if (!schoolConfig) {

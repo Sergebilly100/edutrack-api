@@ -46,6 +46,11 @@ export const schoolPlanConfigSchema = z
     max_staff: z.coerce.number().int().min(1).max(SCHOOL_PLAN_LIMITS.maxStaff),
     sms_mode: z.enum(SCHOOL_SMS_MODES),
     commission_pct: z.coerce.number().min(0).max(100).optional(),
+    /**
+     * Prise d'effet d'une MODIFICATION de plan (Q2-U5-1, décision du 26/11/2026) : le 1er du mois suivant par défaut (un
+     * relèvement le 30 ne facture plus le mois entier) ; `today` seulement sur choix explicite du super-admin.
+     */
+    effective_from: z.enum(['next_month', 'today']).optional(),
   })
   .refine((value) => value.sms_mode !== 'subscription' || value.commission_pct !== undefined, {
     message: 'La commission est requise quand les SMS passent par abonnement',

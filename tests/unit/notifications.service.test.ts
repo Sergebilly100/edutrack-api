@@ -565,7 +565,7 @@ describe('handleStudentAbsent - feature monétisée', () => {
     );
   });
 
-  it("incremente l'usage SMS apres l'envoi", async () => {
+  it("ne compte plus l'usage SMS à la mise en file : il voyage dans le job et le worker le compte à l'envoi (F2-U5-06)", async () => {
     vi.spyOn(SubscriptionsRepository.prototype, 'listParentAlertContactsByStudent').mockResolvedValue([
       makeActiveContact({ subscription_status: 'active', ends_at: '2099-12-31', subscription_id: 'sub-1' }),
     ]);
@@ -574,12 +574,17 @@ describe('handleStudentAbsent - feature monétisée', () => {
     const service = makeService();
     await service.handleStudentAbsent(baseStudentPayload);
 
-    expect(incrementSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ type: 'sms', subscriptionId: 'sub-1' })
+    expect(incrementSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'sms' }));
+    expect(smsQueue.add).toHaveBeenCalledWith(
+      'send-sms',
+      expect.objectContaining({
+        usageUpdate: expect.objectContaining({ subscriptionId: 'sub-1' }),
+      }),
+      expect.anything()
     );
   });
 
-  it("incremente aussi l'usage email si un email est envoye", async () => {
+  it("incremente l'usage email à l'envoi ; le SMS est compté par le worker", async () => {
     vi.spyOn(SubscriptionsRepository.prototype, 'listParentAlertContactsByStudent').mockResolvedValue([
       makeActiveContact({
         subscription_status: 'active',
@@ -593,7 +598,7 @@ describe('handleStudentAbsent - feature monétisée', () => {
     const service = makeService();
     await service.handleStudentAbsent(baseStudentPayload);
 
-    expect(incrementSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'sms' }));
+    expect(incrementSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'sms' }));
     expect(incrementSpy).toHaveBeenCalledWith(expect.objectContaining({ type: 'email' }));
   });
 

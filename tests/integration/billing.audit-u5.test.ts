@@ -81,14 +81,14 @@ describe('A. calendrier de facturation (fonctions pures)', () => {
     expect(calendar.totals.coveredFcfa).toBeGreaterThan(0); // ROUGE : 0, le mois reste « unpaid »
   });
 
-  it('caractérisation F2-U5-04c (Q2-U5-2) : le surplus au-delà de la période déclarée disparaît sans avertissement', () => {
+  it('F2-U5-04c (Q2-U5-2) : le surplus au-delà de la période déclarée est reporté sur les mois suivants', () => {
     const calendar = buildBillingCalendar({
       versions: [version({ billingCycle: 'monthly', amountFcfa: 100_000, monthlyEquivalentFcfa: 100_000 })],
       payments: [payment({ amountFcfa: 300_000, periodFrom: '2026-09-01', periodTo: '2026-09-30' })],
       fromMonth: '2026-09', toMonth: '2026-12', asOfMonth: '2026-12',
     });
-    expect(calendar.totals.coveredFcfa).toBe(100_000); // 200 000 encaissés ne couvrent aucun mois
-    expect(calendar.totals.overdueMonths).toBe(3);     // oct., nov., déc. restent en retard
+    expect(calendar.totals.coveredFcfa).toBe(300_000); // 100 000 pour septembre + 200 000 reportés sur octobre et novembre
+    expect(calendar.totals.overdueMonths).toBe(1);     // seul décembre reste en retard
   });
 
   it('caractérisation Q2-U5-1 : un changement de plan le 20 s\'applique à tout le mois (pas de prorata)', () => {
@@ -379,7 +379,7 @@ describe('B2b. versement d\'une école à IvoirEdu : un seul enregistrement par 
 });
 
 describe('B3. quotas SMS', () => {
-  it('F2-U5-03 : « SMS / mois max » (console) limite réellement l\'envoi : au-delà du quota, plus de SMS', async () => {
+  it('F2-U5-03 (décision Q2-U5-6 : alerte seulement) : « SMS / mois max » est un seuil d\'alerte, il ne bloque aucun envoi', async () => {
     expect((await putPlan({ sms_mode: 'free' })).status).toBe(200);
     await queryPublic(`UPDATE public.tenants SET max_sms_per_month = 1 WHERE id = $1::uuid`, [tenantId]);
     for (let i = 0; i < 3; i += 1) {
@@ -391,7 +391,7 @@ describe('B3. quotas SMS', () => {
     const result = await defaultSmsSender({
       to: '2250700099999', message: 'IvoirEdu: test quota', type: 'student_absent_parent', schemaName: TEST_SCHEMA_NAME,
     });
-    expect(result.status).not.toBe('sent'); // ROUGE : 3 SMS déjà partis pour un quota de 1, le 4e part
+    expect(result.status).toBe('sent'); // seuil d'alerte : l'envoi n'est jamais bloqué par ce champ
     await queryTenant(`DELETE FROM ${tenantTable('notifications_log')} WHERE message = 'quota test'`);
   });
 
@@ -404,11 +404,11 @@ describe('B3. quotas SMS', () => {
     expect(await isSchoolSmsSendingEnabled(db, TEST_SCHEMA_NAME)).toBe(false);
   });
 
-  it('caractérisation F2-U5-08 : école sans ligne school_sms_features - la console la lit en plan 1, l\'envoi la laisse passer', async () => {
+  it('F2-U5-08 : école sans ligne school_sms_features - la console la lit en plan 1 et l\'envoi est retenu (même lecture)', async () => {
     await queryPublic(`DELETE FROM public.school_sms_features WHERE tenant_id = $1::uuid`, [tenantId]);
     const plan = await readSchoolPlan(db, tenantId);
     expect(plan.smsMode).toBe('disabled');
-    expect(await isSchoolSmsSendingEnabled(db, TEST_SCHEMA_NAME)).toBe(true); // deux lectures du même état
+    expect(await isSchoolSmsSendingEnabled(db, TEST_SCHEMA_NAME)).toBe(false); // une seule lecture du même état
     await putPlan({ sms_mode: 'free' });
   });
 });
@@ -606,15 +606,10 @@ describe('B6. quotas à la limite (professeurs et staff) : jamais plus que le pl
 });
 
 describe('B5. second écrivain du quota staff et facturation d\'un essai', () => {
-  it('F2-U5-05 : PATCH /permissions/config/limits ne laisse pas l\'historique du plan en retard sur le quota réel', async () => {
+  it('F2-U5-05 : la route orpheline PATCH /permissions/config/limits (second écrivain du quota staff) a disparu', async () => {
     expect((await putPlan({ sms_mode: 'free', max_staff: 5 })).status).toBe(200);
     const response = await request().patch('/api/v1/permissions/config/limits').set(adminHeaders).send({ max_admin_positions: 9 });
-    expect(response.status, JSON.stringify(response.body)).toBe(200);
-    const [tenant] = await queryPublic<{ max_admin_positions: number }>(`SELECT max_admin_positions FROM public.tenants WHERE id = $1::uuid`, [tenantId]);
-    const [history] = await queryPublic<{ max_staff: number }>(
-      `SELECT max_staff FROM public.school_plan_history WHERE tenant_id = $1::uuid ORDER BY effective_from DESC LIMIT 1`, [tenantId]
-    );
-    expect(history?.max_staff).toBe(tenant!.max_admin_positions); // ROUGE : 5 contre 9
+    expect(response.status).toBe(404);
   });
 
   it('F2-U5-09 : une école en essai gratuit n\'a rien à payer pendant l\'essai (le calendrier démarre à la fin de l\'essai)', async () => {

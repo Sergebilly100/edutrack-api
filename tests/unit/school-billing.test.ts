@@ -91,7 +91,7 @@ describe('facturation : calendrier et imputation des paiements', () => {
     });
   });
 
-  it('les mois à venir ne comptent pas dans le reste dû ; un paiement sans période n’est pas imputé', () => {
+  it('les mois à venir ne comptent pas dans le reste dû ; un paiement sans période couvre le mois où il est fait (F2-U5-02)', () => {
     const calendar = buildBillingCalendar({
       versions: history,
       payments: [payment('p1', '2025-09-10', 10_000, null, null)],
@@ -99,9 +99,9 @@ describe('facturation : calendrier et imputation des paiements', () => {
       toMonth: '2025-11',
       asOfMonth: '2025-10',
     });
-    expect(calendar.months.map((month) => month.status)).toEqual(['unpaid', 'unpaid', 'future']);
+    expect(calendar.months.map((month) => month.status)).toEqual(['paid', 'unpaid', 'future']);
     expect(calendar.months[1]!.isCurrent).toBe(true);
-    expect(calendar.totals.remainingToDateFcfa).toBe(20_000);
+    expect(calendar.totals.remainingToDateFcfa).toBe(10_000);
     expect(calendar.totals.yearDueFcfa).toBe(30_000);
   });
 

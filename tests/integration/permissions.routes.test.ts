@@ -606,23 +606,10 @@ describe('permissions routes', () => {
     await app.close();
   });
 
-  // ── Cas 19 : PATCH /config/limits autorise le super_admin ────────────────
+  // ── Cas 19/20 : la route orpheline /config/limits n'existe plus (F2-U5-05) ──
 
-  it('PATCH /api/v1/permissions/config/limits autorise le super_admin à modifier les limites', async () => {
+  it('PATCH /api/v1/permissions/config/limits n\'existe plus (404)', async () => {
     makeSuperAdminToken();
-
-    // super_admin: resolveEffectivePermissions retourne ALL sans appel DB (pas de getSchoolConfig dans auth)
-    // Mais requirePermission('settings.school') → authenticateRequest → withTenantSchema → resolveEffectivePermissions
-    // Pour super_admin: retourne directement sans dbExecute
-    // Puis controller → withTenantSchema → updateLimits → updateMaxAdminPositions (1) + getConfig (5)
-    mocks.dbExecute
-      .mockResolvedValueOnce({ rows: [] })                        // updateMaxAdminPositions: UPDATE (void, rows ignoré)
-      .mockResolvedValueOnce({ rows: [defaultSchoolConfigRow] }) // getConfig: getSchoolConfigBySchemaName
-      .mockResolvedValueOnce({ rows: [] })                        // getConfig: listPositions
-      .mockResolvedValueOnce({ rows: [] })                        // getConfig: listAdministrativeUsers
-      .mockResolvedValueOnce({ rows: [{ count: 0 }] })           // getConfig: countActiveUsers
-      .mockResolvedValueOnce({ rows: [{ count: 0 }] });          // getConfig: countActiveAdministrativeUsers
-
     const app = await buildApp();
 
     const response = await app.inject({
@@ -632,32 +619,7 @@ describe('permissions routes', () => {
       body: JSON.stringify({ max_admin_positions: 5 }),
     });
 
-    expect(response.statusCode).toBe(200);
-
-    await app.close();
-  });
-
-  // ── Cas 20 : PATCH /config/limits refuse le director (403) ───────────────
-
-  it('PATCH /api/v1/permissions/config/limits refuse le director (403)', async () => {
-    makeDirectorToken();
-
-    // director a settings.school → passe requirePermission
-    // mais le controller vérifie role !== 'super_admin' → FORBIDDEN
-    mocks.dbExecute.mockResolvedValueOnce({ rows: [defaultSchoolConfigRow] }); // auth
-
-    const app = await buildApp();
-
-    const response = await app.inject({
-      method: 'PATCH',
-      url: '/api/v1/permissions/config/limits',
-      headers: { authorization: 'Bearer valid-token', 'content-type': 'application/json' },
-      body: JSON.stringify({ max_admin_positions: 5 }),
-    });
-
-    expect(response.statusCode).toBe(403);
-    const body = JSON.parse(response.body) as { code: string };
-    expect(body.code).toBe('FORBIDDEN');
+    expect(response.statusCode).toBe(404);
 
     await app.close();
   });

@@ -84,10 +84,10 @@ describe('facturation par année scolaire : fiche école et console', () => {
        VALUES ($1, $2::date, 20000, 'monthly', 20000, 20, 2, 'free', 0)`, [tenantId, `${currentStart}-01-15`]
     );
 
-    // Deux modifications le même jour (année N) : une seule version, la dernière.
+    // Deux modifications le même jour (année N), prises d'effet immédiate (le défaut est le 1er du mois suivant, Q2-U5-1) : une seule version, la dernière.
     for (const amount of [60_000, 90_000]) {
       const updated = await request().put(`/api/v1/admin/schools/${tenantId}/plan`).set(admin).send({
-        amount_fcfa: amount, billing_cycle: 'quarterly', max_teachers: 20, max_staff: 2, sms_mode: 'free',
+        amount_fcfa: amount, billing_cycle: 'quarterly', max_teachers: 20, max_staff: 2, sms_mode: 'free', effective_from: 'today',
       });
       expect(updated.status, JSON.stringify(updated.body)).toBe(200);
     }

@@ -311,6 +311,7 @@ describe('admin V3 routes', () => {
   });
 
   it('POST /api/v1/admin/schools/:tenantId/payments enregistre un paiement manuel', async () => {
+    mocks.addManualPayment.mockResolvedValueOnce({ replayed: false, surplusFcfa: 0 });
     const app = await buildApp();
     const response = await app.inject({
       method: 'POST',
@@ -319,11 +320,13 @@ describe('admin V3 routes', () => {
         date: '2026-04-23',
         amount_fcfa: 15000,
         provider: 'manual',
+        period_from: '2026-04-01',
+        period_to: '2026-04-30',
       },
     });
 
     expect(response.statusCode).toBe(201);
-    expect(response.json()).toEqual({ success: true });
+    expect(response.json()).toEqual({ success: true, replayed: false });
     expect(mocks.addManualPayment).toHaveBeenCalledTimes(1);
     await app.close();
   });

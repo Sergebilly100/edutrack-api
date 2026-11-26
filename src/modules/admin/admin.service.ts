@@ -45,7 +45,7 @@ import { processInBatches } from '../../shared/utils/batch-process.js';
 import { ensureAdminPublicInfrastructure } from './admin.infrastructure.service.js';
 import { readSchoolPlan, toSchoolPlanConfig, writeSchoolPlan } from './admin.school-plan.js';
 import { SCHOOL_SMS_MODES, SMS_MODE_SQL, type SchoolBillingCycle, type SchoolSmsMode } from '../../shared/utils/school-plan.js';
-import { addMonths, monthKeyOf, monthRange, monthlyDueFcfa, planInForce } from '../../shared/utils/school-billing.js';
+import { addMonths, buildBillingCalendar, monthKeyOf, monthRange, monthlyDueFcfa, planInForce } from '../../shared/utils/school-billing.js';
 import {
   isPaidWithin,
   loadBillingPayments,
@@ -629,7 +629,8 @@ export const getTenantStats = async (
         (
           SELECT COUNT(*)::int
           FROM notifications_log n
-          WHERE n.status IN ('sent', 'delivered')
+          WHERE n.channel = 'sms' -- audit F2-U5-10 : seulement des SMS (ni e-mails ni notifications internes)
+            AND n.status IN ('sent', 'delivered')
             AND n.created_at >= NOW() - INTERVAL '30 days'
         ) AS sms_sent_30d
       FROM users u
@@ -717,6 +718,8 @@ type SchoolSubscriptionSnapshot = {
   paidCurrentPeriodFcfa: number;
   remainingCurrentPeriodFcfa: number;
   nextDueDate: string | null;
+  /** Reste dû sur les mois échus (jusqu'au mois en cours inclus) : base de la relance de paiement. */
+  overdueFcfa: number;
 };
 
 const getSchoolUsageMetrics = async (
@@ -932,7 +935,31 @@ const getSchoolSubscriptionSnapshot = async (
   const mrr = parseNumeric(row?.mrr_fcfa);
   // Montant négocié dû sur la période en cours (mois, trimestre, semestre ou année).
   const amountPerPeriodFcfa = parseNumeric(row?.amount_per_period_fcfa);
-  const paidCurrentPeriodFcfa = parseNumeric(row?.paid_current_period_fcfa);
+
+  // Audit F2-U5-02 : « payé », « reste » et « échéance » viennent du CALENDRIER de facturation (règle unique, imputation par la
+  // période déclarée de chaque versement), plus de la date de saisie des versements : payer le mois dernier aujourd'hui ne
+  // « payait » pas le mois dernier et faisait redevenir sa période courante.
+  const today = todayIso();
+  const currentMonth = monthKeyOf(today);
+  const versions = (await loadPlanHistories(publicDb, [tenantId])).get(tenantId) ?? [];
+  const payments = (await loadBillingPayments(publicDb, [tenantId])).get(tenantId) ?? [];
+  const firstMonth = versions[0] ? monthKeyOf(versions[0].effectiveFrom) : currentMonth;
+  const calendar = buildBillingCalendar({
+    versions,
+    payments,
+    fromMonth: firstMonth < currentMonth ? firstMonth : currentMonth,
+    toMonth: addMonths(currentMonth, 24),
+    asOfMonth: currentMonth,
+  });
+  const periodStartMonth = row?.current_period_start ? monthKeyOf(row.current_period_start) : currentMonth;
+  const periodEndDate = row?.current_period_end ? new Date(row.current_period_end) : null;
+  const periodEndMonth = periodEndDate && !Number.isNaN(periodEndDate.getTime())
+    ? monthKeyOf(new Date(periodEndDate.getTime() - 24 * 60 * 60 * 1000).toISOString())
+    : currentMonth;
+  const inPeriod = calendar.months.filter((month) => month.month >= periodStartMonth && month.month <= (periodEndMonth < periodStartMonth ? periodStartMonth : periodEndMonth));
+  const paidCurrentPeriodFcfa = inPeriod.reduce((sum, month) => sum + month.coveredFcfa, 0);
+  const remainingCurrentPeriodFcfa = inPeriod.reduce((sum, month) => sum + month.remainingFcfa, 0);
+  const firstUnpaid = calendar.months.find((month) => month.dueFcfa > 0 && month.remainingFcfa > 0);
   return {
     mrrFcfa: mrr,
     amountPerPeriodFcfa,
@@ -941,8 +968,9 @@ const getSchoolSubscriptionSnapshot = async (
     currentPeriodEnd: row?.current_period_end ?? null,
     billingCycle: row?.billing_cycle ?? null,
     paidCurrentPeriodFcfa,
-    remainingCurrentPeriodFcfa: Math.max(0, amountPerPeriodFcfa - paidCurrentPeriodFcfa),
-    nextDueDate: row?.next_due_date ?? null,
+    remainingCurrentPeriodFcfa,
+    nextDueDate: firstUnpaid ? `${firstUnpaid.month}-01` : (row?.next_due_date ?? null),
+    overdueFcfa: calendar.totals.remainingToDateFcfa,
   };
 };
 
@@ -1080,6 +1108,8 @@ export const createSchool = async (
     await writeSchoolPlan(publicDb, tenant.id, planConfig, {
       periodStart: trialEndsAt ?? now,
       effectiveFrom: 'school_creation',
+      // Q2-U5-5 : aucune échéance avant la fin de l'essai gratuit.
+      billedFrom: trialEndsAt ?? null,
     });
 
     await invalidateTenantCache({ subdomain: payload.subdomain, schemaName });
@@ -2168,6 +2198,21 @@ export const listAllRecentPayments = async (
   }));
 };
 
+export type ManualPaymentResult = {
+  /** Versement déjà enregistré (même référence, ou mêmes date, montant, canal et période) : rien n'a été écrit. */
+  replayed: boolean;
+  /** Part du versement qui dépasse le dû de sa période : reportée sur les mois suivants (Q2-U5-2). */
+  surplusFcfa: number;
+};
+
+/**
+ * Enregistre le versement d'une école à IvoirEdu (audit F2-U5-12, F2-U5-02, F2-U5-04).
+ * - transaction + verrou de l'école : deux envois simultanés ne créent qu'une ligne ;
+ * - rejeu : même référence (ou mêmes date, montant, canal et période) = même versement, aucune écriture ;
+ * - la période en cours de l'abonnement n'est JAMAIS reculée par un versement d'une période antérieure
+ *   (avant, payer le mois dernier faisait redevenir « en retard » l'échéance du mois dernier et autorisait une relance) ;
+ * - consigné au journal financier avec son auteur.
+ */
 export const addManualPayment = async (
   publicDb: TenantDb,
   tenantId: string,
@@ -2176,96 +2221,144 @@ export const addManualPayment = async (
     amount_fcfa: number;
     provider: 'manual' | 'mtn_momo' | 'orange_money';
     reference?: string;
-    period_from?: string;
-    period_to?: string;
-  }
-): Promise<void> => {
-  const subscriptionResult = await publicDb.execute<{ id: string }>(sql`
-    SELECT id
-    FROM public.subscriptions
-    WHERE tenant_id = ${tenantId}
-    ORDER BY created_at DESC
-    LIMIT 1
-  `);
-  let subscriptionId = getRows<{ id: string }>(subscriptionResult)[0]?.id;
+    period_from: string;
+    period_to: string;
+  },
+  actor: { userId: string | null } = { userId: null }
+): Promise<ManualPaymentResult> => {
+  const outcome = await publicDb.transaction(async (tx) => {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`school-payment:${tenantId}`}))`);
 
-  if (!subscriptionId) {
-    const now = new Date();
-    const nextMonth = new Date(now);
-    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const subscriptionResult = await tx.execute<{ id: string }>(sql`
+      SELECT id
+      FROM public.subscriptions
+      WHERE tenant_id = ${tenantId}
+      ORDER BY created_at DESC
+      LIMIT 1
+    `);
+    let subscriptionId = getRows<{ id: string }>(subscriptionResult)[0]?.id;
 
-    const createSubscriptionResult = await publicDb.execute<{ id: string }>(sql`
-      INSERT INTO public.subscriptions (
-        tenant_id,
-        status,
-        mrr_fcfa,
-        billing_cycle,
-        current_period_start,
-        current_period_end
-      )
+    if (!subscriptionId) {
+      const now = new Date();
+      const nextMonth = new Date(now);
+      nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+
+      const createSubscriptionResult = await tx.execute<{ id: string }>(sql`
+        INSERT INTO public.subscriptions (
+          tenant_id,
+          status,
+          mrr_fcfa,
+          billing_cycle,
+          current_period_start,
+          current_period_end
+        )
+        VALUES (
+          ${tenantId},
+          'active',
+          0,
+          'monthly',
+          ${now},
+          ${nextMonth}
+        )
+        RETURNING id
+      `);
+
+      subscriptionId = getRows<{ id: string }>(createSubscriptionResult)[0]?.id;
+    }
+
+    if (!subscriptionId) {
+      throw new Error('Tenant not found');
+    }
+
+    const reference = payload.reference?.trim() || null;
+    const duplicate = await tx.execute<{ id: string }>(reference
+      ? sql`
+        SELECT id FROM public.payment_events
+        WHERE subscription_id = ${subscriptionId} AND status = 'success'
+          AND provider = ${payload.provider} AND lower(btrim(provider_ref)) = lower(${reference})
+        LIMIT 1`
+      : sql`
+        SELECT id FROM public.payment_events
+        WHERE subscription_id = ${subscriptionId} AND status = 'success'
+          AND provider = ${payload.provider} AND amount_fcfa = ${payload.amount_fcfa}
+          AND created_at::date = ${payload.date}::date
+          AND period_from::date = ${payload.period_from}::date AND period_to::date = ${payload.period_to}::date
+        LIMIT 1`);
+    if (getRows<{ id: string }>(duplicate)[0]) return { replayed: true, surplusFcfa: 0, tenantRow: null };
+
+    await tx.execute(sql`
+      INSERT INTO public.payment_events (subscription_id, amount_fcfa, provider, provider_ref, status, created_at, period_from, period_to)
       VALUES (
-        ${tenantId},
-        'active',
-        0,
-        'monthly',
-        ${now},
-        ${nextMonth}
+        ${subscriptionId},
+        ${payload.amount_fcfa},
+        ${payload.provider},
+        ${reference},
+        'success',
+        ${payload.date},
+        ${payload.period_from},
+        ${payload.period_to}
       )
-      RETURNING id
     `);
 
-    subscriptionId = getRows<{ id: string }>(createSubscriptionResult)[0]?.id;
-  }
-
-  if (!subscriptionId) {
-    throw new Error('Tenant not found');
-  }
-
-  await publicDb.execute(sql`
-    INSERT INTO public.payment_events (subscription_id, amount_fcfa, provider, provider_ref, status, created_at, period_from, period_to)
-    VALUES (
-      ${subscriptionId},
-      ${payload.amount_fcfa},
-      ${payload.provider},
-      ${payload.reference ?? null},
-      'success',
-      ${payload.date},
-      ${payload.period_from ?? null},
-      ${payload.period_to ?? null}
-    )
-  `);
-
-  if (payload.period_from && payload.period_to) {
-    await publicDb.execute(sql`
+    // La période en cours n'avance que si ce versement va PLUS LOIN que la période déjà enregistrée.
+    await tx.execute(sql`
       UPDATE public.subscriptions
-      SET current_period_start = ${payload.period_from},
-          current_period_end = ${payload.period_to},
+      SET current_period_start = CASE
+            WHEN ${payload.period_to}::date > current_period_end::date THEN ${payload.period_from}::timestamptz
+            ELSE current_period_start END,
+          current_period_end = GREATEST(current_period_end, ${payload.period_to}::timestamptz),
           status = 'active'
       WHERE id = ${subscriptionId}
     `);
-  }
 
-  const tenantResult = await publicDb.execute<{ schema_name: string; name: string }>(sql`
-    SELECT schema_name, name
-    FROM public.tenants
-    WHERE id = ${tenantId}
-    LIMIT 1
-  `);
-  const tenantRow = getRows<{ schema_name: string; name: string }>(tenantResult)[0];
-  if (tenantRow) {
+    // Surplus : ce qui dépasse le dû des mois de la période (reporté ensuite par le calendrier de facturation).
+    const versions = (await loadPlanHistories(tx, [tenantId])).get(tenantId) ?? [];
+    const periodDue = monthRange(monthKeyOf(payload.period_from), monthKeyOf(payload.period_to))
+      .reduce((sum, month) => sum + monthlyDueFcfa(versions, month), 0);
+    const surplusFcfa = Math.max(0, payload.amount_fcfa - periodDue);
+
+    await tx.execute(sql`
+      INSERT INTO public.audit_financial_events (tenant_id, actor_id, actor_role, action, payload_before, payload_after)
+      VALUES (
+        ${tenantId}::uuid, ${actor.userId}::uuid, 'super_admin', 'school_payment_recorded', NULL,
+        ${JSON.stringify({
+          amountFcfa: payload.amount_fcfa, provider: payload.provider, reference,
+          paymentDate: payload.date, periodFrom: payload.period_from, periodTo: payload.period_to,
+          surplusFcfa, recordedAt: new Date().toISOString(),
+        })}::jsonb
+      )
+    `);
+
+    const tenantResult = await tx.execute<{ schema_name: string; name: string }>(sql`
+      SELECT schema_name, name
+      FROM public.tenants
+      WHERE id = ${tenantId}
+      LIMIT 1
+    `);
+    return { replayed: false, surplusFcfa, tenantRow: getRows<{ schema_name: string; name: string }>(tenantResult)[0] ?? null };
+  });
+
+  if (outcome.tenantRow) {
     emit('subscription.revenue_payout', {
       tenantId,
-      schemaName: tenantRow.schema_name,
-      schoolName: tenantRow.name,
+      schemaName: outcome.tenantRow.schema_name,
+      schoolName: outcome.tenantRow.name,
       amountFcfa: payload.amount_fcfa,
       paymentDate: payload.date,
       provider: payload.provider,
       reference: payload.reference ?? null,
-      periodFrom: payload.period_from ?? null,
-      periodTo: payload.period_to ?? null,
+      periodFrom: payload.period_from,
+      periodTo: payload.period_to,
     });
   }
+  return { replayed: outcome.replayed, surplusFcfa: outcome.surplusFcfa };
 };
+
+/**
+ * Coût unitaire d'un SMS payé par IvoirEdu (FCFA), pour l'estimation de la console. Réglable par `SMS_UNIT_COST_FCFA` (le
+ * fournisseur change, le coût aussi) ; 12 par défaut : l'ancienne constante codée en dur (audit F2-U5-10).
+ */
+const SMS_UNIT_COST_FCFA = Number(process.env.SMS_UNIT_COST_FCFA ?? 12) || 12;
 
 const toDateLabel = (value: string | null): string => {
   if (!value) {
@@ -2291,7 +2384,8 @@ export const sendSchoolPaymentReminder = async (
 
   const subscription = await getSchoolSubscriptionSnapshot(publicDb, tenantId);
 
-  if (!subscription.nextDueDate || subscription.remainingCurrentPeriodFcfa <= 0) {
+  // Relance fondée sur les mois ÉCHUS non soldés du calendrier (et non sur la période en cours de l'abonnement).
+  if (!subscription.nextDueDate || subscription.overdueFcfa <= 0) {
     throw new Error('Aucune relance requise pour cette école');
   }
 
@@ -2317,7 +2411,7 @@ export const sendSchoolPaymentReminder = async (
     schoolName: tenant.name ?? 'École',
     periodLabel,
     dueDate: toDateLabel(subscription.nextDueDate),
-    remainingAmountFcfa: subscription.remainingCurrentPeriodFcfa,
+    remainingAmountFcfa: subscription.overdueFcfa,
     directorPhone: contact.phone,
     directorEmail: contact.email,
   });
@@ -2364,6 +2458,7 @@ export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardR
             COUNT(*) FILTER (WHERE nl.status = 'delivered')::int AS delivered,
             COUNT(*)::int AS total
           FROM ${schema}.notifications_log nl
+          WHERE nl.channel = 'sms'
         `));
         const stats = getRows<{ sent: number; delivered: number; total: number }>(statsResult)[0] ?? {
           sent: 0,
@@ -2402,6 +2497,7 @@ export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardR
             nl.status::text AS status,
             nl.message
           FROM ${sql.identifier(tenant.schema_name)}.notifications_log nl
+          WHERE nl.channel = 'sms'
           ORDER BY COALESCE(nl.sent_at, nl.created_at) DESC
           LIMIT 20
         `);
@@ -2426,7 +2522,7 @@ export const getSmsDashboard = async (publicDb: TenantDb): Promise<SmsDashboardR
     sentThisMonth,
     deliveryRate: total > 0 ? Number(((delivered / total) * 100).toFixed(2)) : 0,
     activeSchools: bySchool.filter((row) => row.sent > 0).length,
-    estimatedCostFcfa: sentThisMonth * 12,
+    estimatedCostFcfa: sentThisMonth * SMS_UNIT_COST_FCFA,
     bySchool: bySchool.map((row) => ({
       tenantId: row.tenant_id,
       school: row.school,
@@ -2836,13 +2932,18 @@ export const syncSchoolSmsCommission = async (
   const config = await getTenantSmsFeatureConfig(publicDb, tenantId);
   const commissionPct = config?.commission_pct ?? 0;
 
-  const revenue = await withTenantSchema(tenant.schema_name, async (tenantDb) => {
+  // Audit F2-U5-01 (Q2-U5-3, décision du 26/11/2026) : UNE SEULE règle de commission due : les encaissements du mois, avec
+  // la part mémorisée au paiement (source `getCommissionDue`, celle de la page « Revenus abonnements » de l'école, que
+  // l'école lit et verse). La console la recopie. Avant : « revenu proratisé × taux ACTUEL » écrasait le dû (600 d'un côté,
+  // 200 de l'autre, et un changement de taux réécrivait un mois déjà encaissé).
+  const { due, total } = await withTenantSchema(tenant.schema_name, async (tenantDb) => {
     const repository = new SubscriptionsRepository(tenantDb);
-    return repository.computeMonthlyRevenue(month);
+    const [commissionDue, summary] = await Promise.all([
+      repository.getCommissionDue({ tenantId, fromMonth: month, toMonth: month }),
+      repository.getRevenueSummary({ tenantId, month }),
+    ]);
+    return { due: commissionDue, total: summary.total_collected_fcfa };
   });
-
-  const total = revenue.total_subscriptions_fcfa;
-  const due = Math.round((total * commissionPct) / 100);
   const periodMonth = monthStart(month);
   const beforeResult = await publicDb.execute<{
     period_month: string;

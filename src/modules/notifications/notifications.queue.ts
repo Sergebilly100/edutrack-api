@@ -15,6 +15,7 @@ import {
 } from './notifications.sms.js';
 import { workerRunOptions } from '../../shared/queue/process-role.js';
 import { logger, logSwallowed } from '../../shared/observability/logger.js';
+import { SubscriptionsRepository } from '../subscriptions/subscriptions.repository.js';
 
 export const NOTIFICATIONS_QUEUE_NAME = 'notifications-sms';
 
@@ -71,6 +72,15 @@ export type NotificationSmsJobData = {
     teacherId: string;
     scheduleId: string;
     date: string;
+  };
+  /**
+   * Usage mensuel d'un abonné « Alertes Parents » à compter QUAND le SMS est réellement parti (audit F2-U5-06) : avant,
+   * il était compté à la mise en file, donc un SMS en échec définitif consommait le plafond de l'abonné.
+   */
+  usageUpdate?: {
+    studentId: string;
+    subscriptionId: string;
+    month: string;
   };
   parentAccessSentUpdate?: {
     parentId: string;
@@ -590,6 +600,9 @@ export const processNotificationJob = async (
 
         if (data.qrAlertSentUpdate) {
           await deps.repository.markQrAlertSent(tenantDb, data.qrAlertSentUpdate);
+        }
+        if (data.usageUpdate) {
+          await new SubscriptionsRepository(tenantDb as never).incrementUsage({ ...data.usageUpdate, type: 'sms' });
         }
         return;
       }

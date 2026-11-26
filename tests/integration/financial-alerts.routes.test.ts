@@ -5,7 +5,7 @@ import {
   FinancialAlertsRepository,
   FinancialAlertsService,
 } from '../../src/modules/finance/financial-alerts.service.js';
-import { getAuthHeaders, queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
+import { enableFreeParentPortal, getAuthHeaders, queryTenant, request, tenantTable, TEST_SCHEMA_NAME } from './setup.js';
 
 const suffix = String(Date.now());
 
@@ -14,6 +14,8 @@ type IdRow = { id: string };
 describe('financial alerts integration (6b)', () => {
   it('crée une notification in-app pour une règle in_app, mais pas pour une règle sms', async () => {
     const headers = await getAuthHeaders('director');
+    // F2-U5-08 : une école sans ligne school_sms_features est lue en plan 1 - la ligne doit exister.
+    await enableFreeParentPortal();
 
     // Année active + classe + deux élèves (un en retard, un à jour)
     await queryTenant(`UPDATE ${tenantTable('school_years')} SET status='closed' WHERE status='active'`);

@@ -5,7 +5,6 @@ import { withTenantSchema } from '../../shared/database/db.js';
 import {
   authenticateRequest,
   requirePermission,
-  requireSuperAdmin,
 } from '../../shared/middleware/auth.middleware.js';
 
 import { PermissionsModuleError, buildPermissionsService } from './permissions.service.js';
@@ -19,7 +18,6 @@ import {
   resetAdministrativeUserPasswordBodySchema,
   removeAssignmentParamsSchema,
   updateAdministrativeUserBodySchema,
-  updateLimitsBodySchema,
   updatePositionBodySchema,
   updateSchoolConfigBodySchema,
 } from './permissions.types.js';
@@ -134,30 +132,6 @@ export default async function permissionsController(app: FastifyInstance): Promi
             ...(body.studentAssignmentEnabled !== undefined
               ? { studentAssignmentEnabled: body.studentAssignmentEnabled }
               : {}),
-          });
-        });
-
-        return reply.send(result);
-      } catch (error) {
-        return handleError(request, reply, error);
-      }
-    }
-  );
-
-  app.patch(
-    '/api/v1/permissions/config/limits',
-    // Limite plateforme : réservée au super-admin. La règle est portée par le
-    // guard (et non par un check dans le handler) pour qu'elle soit alignée avec
-    // ce que l'Ut expose - un directeur ne doit pas voir un bouton qui renvoie 403.
-    { preHandler: requireSuperAdmin },
-    async (request, reply) => {
-      try {
-        const claims = request.claims!;
-        const body = updateLimitsBodySchema.parse(request.body ?? {});
-
-        const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
-          return buildPermissionsService(tenantDb).updateLimits(claims.schemaName, {
-            maxAdminPositions: body.max_admin_positions,
           });
         });
 

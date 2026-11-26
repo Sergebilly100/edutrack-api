@@ -21,7 +21,6 @@ import {
   requireParent,
   requirePermission,
   requireRole,
-  requireSuperAdmin,
   requireTeacher,
   requireTeacherOrDirector,
   requireStaffPermission,
@@ -39,7 +38,6 @@ const guards: Array<[string, (request: never, reply: never) => Promise<unknown>]
   ['requireTeacherOrDirector', requireTeacherOrDirector as never],
   ['requireStaffPermission', requireStaffPermission('schedule.view') as never],
   ['requireTeacherOrStaffPermission', requireTeacherOrStaffPermission(['schedule.view']) as never],
-  ['requireSuperAdmin', requireSuperAdmin as never],
   ['requireParent', requireParent as never],
 ];
 

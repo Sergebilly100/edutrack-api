@@ -638,6 +638,7 @@ const toSmsJobData = (params: {
     scheduleId: string;
     date: string;
   };
+  usageUpdate?: { studentId: string; subscriptionId: string; month: string };
 }): NotificationSmsJobData => {
   return {
     type: 'send-sms',
@@ -649,6 +650,7 @@ const toSmsJobData = (params: {
     recipientPhone: params.to,
     queueRef: params.queueRef,
     qrAlertSentUpdate: params.qrAlertSentUpdate,
+    usageUpdate: params.usageUpdate,
   };
 };
 
@@ -1603,8 +1605,36 @@ export class NotificationsService {
     }
   }
 
+  /**
+   * Audit F2-U5-07 : « déjà notifié ? » était lu bien avant l'insertion du journal `queued` : trois traitements simultanés de
+   * la même absence mettaient 3 SMS en file (le `jobId` déterministe de BullMQ ne protège pas un travail rejoué ou le repli
+   * sans file). Un verrou consultatif sur (école, élève, cours, jour), tenu sur la connexion qui lit ET écrit, sérialise les
+   * traitements : le second relit le journal du premier et s'arrête.
+   */
   async handleStudentAbsent(payload: StudentAbsentPayload): Promise<void> {
     await this.deps.withTenantSchema(payload.schemaName, async (tenantDb) => {
+      const lockKey = `student-absent:${payload.schemaName}:${payload.studentId}:${payload.scheduleId}:${payload.date}`;
+      const executor = tenantDb as NodePgDatabase<Record<string, unknown>>;
+      // Sans connexion SQL réelle (tests qui simulent la base), pas de verrou : le traitement reste identique.
+      if (typeof executor.execute !== 'function') {
+        await this.processStudentAbsent(tenantDb, payload);
+        return;
+      }
+      await executor.execute(sql`SELECT pg_advisory_lock(hashtextextended(${lockKey}, 0))`);
+      try {
+        await this.processStudentAbsent(tenantDb, payload);
+      } finally {
+        try {
+          await executor.execute(sql`SELECT pg_advisory_unlock(hashtextextended(${lockKey}, 0))`);
+        } catch (error) {
+          logSwallowed('notifications.student-absent-unlock', error);
+        }
+      }
+    });
+  }
+
+  private async processStudentAbsent(tenantDb: TenantDbLike, payload: StudentAbsentPayload): Promise<void> {
+    {
       // Audit F-T2-06 : une re-soumission de l'appel après l'envoi (job différé terminé) ou un
       // nouvel essai du job ne doit pas renvoyer un SMS pour la même absence (élève, cours, jour).
       if (
@@ -1863,7 +1893,6 @@ export class NotificationsService {
           metadata: { studentId: payload.studentId, date: payload.date },
         });
 
-        let smsQueued = false;
         try {
           await this.deps.smsQueue.add(
             'send-sms',
@@ -1874,6 +1903,9 @@ export class NotificationsService {
               notificationType: 'student_absent_parent',
               schemaName: payload.schemaName,
               relatedId: payload.scheduleId,
+              usageUpdate: feature.monetize_parent_alerts && contact.subscription_id
+                ? { studentId: payload.studentId, subscriptionId: contact.subscription_id, month: currentMonth }
+                : undefined,
             }),
             {
               jobId: queueRef,
@@ -1883,7 +1915,6 @@ export class NotificationsService {
               removeOnFail: { count: 1000 },
             }
           );
-          smsQueued = true;
         } catch (error) {
           logSwallowed('notifications.enqueue-sms', error);
           await this.deps.repository.updateNotificationLogStatus(tenantDb, {
@@ -1892,14 +1923,7 @@ export class NotificationsService {
           });
         }
 
-        if (smsQueued && feature.monetize_parent_alerts && contact.subscription_id) {
-          await subscriptionsRepository.incrementUsage({
-            studentId: payload.studentId,
-            subscriptionId: contact.subscription_id,
-            month: currentMonth,
-            type: 'sms',
-          });
-        }
+        // Audit F2-U5-06 : l'usage de l'abonné est compté par le worker, au statut « sent » (voir `usageUpdate`).
 
         if (!contact.parent_email) {
           await this.deps.repository.insertNotificationLog(tenantDb, {
@@ -1962,7 +1986,7 @@ export class NotificationsService {
           });
         }
       }
-    });
+    }
   }
 
   async handleEnrollmentDocumentsMissing(

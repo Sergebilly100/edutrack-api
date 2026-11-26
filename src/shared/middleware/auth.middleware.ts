@@ -281,27 +281,6 @@ export const requireDirector = async (
   request.claims = claims;
 };
 
-export const requireSuperAdmin = async (
-  request: FastifyRequest,
-  reply: FastifyReply
-): Promise<GuardResult> => {
-  await authenticateRequest(request, reply);
-  if (reply.sent) {
-    return;
-  }
-
-  const claims = request.auth;
-  if (!claims) {
-    return unauthorized(reply, 'Unauthorized');
-  }
-
-  if (!isPlatformAdmin(claims)) {
-    return forbidden(reply, 'Super admin required');
-  }
-
-  request.claims = claims;
-};
-
 export const requirePermission =
   (permission: PermissionKey) =>
   async (request: FastifyRequest, reply: FastifyReply): Promise<GuardResult> => {

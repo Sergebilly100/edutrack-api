@@ -212,8 +212,10 @@ export default async function adminController(
     amount_fcfa: z.coerce.number().int().min(1),
     provider: z.enum(['manual', 'mtn_momo', 'orange_money']).default('manual'),
     reference: z.string().optional(),
-    period_from: civilDateSchema.optional(),
-    period_to: civilDateSchema.optional(),
+    // Audit F2-U5-04b (Q2-U5-2) : la période est OBLIGATOIRE côté API (le web l'exigeait déjà) : un versement sans période
+    // comptait dans « encaissé » sans solder aucun mois.
+    period_from: civilDateSchema,
+    period_to: civilDateSchema,
   }).superRefine(orderedDateRange('period_from', 'period_to'));
 
   const recentPaymentsQuerySchema = z.object({
@@ -581,8 +583,13 @@ export default async function adminController(
       try {
         const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);
         const payload = manualPaymentBodySchema.parse(request.body);
-        await addManualPayment(ensurePublicDb(request), tenantId, payload);
-        return reply.code(201).send({ success: true });
+        const result = await addManualPayment(ensurePublicDb(request), tenantId, payload, { userId: request.user?.userId ?? null });
+        // Rejeu (double clic, relance réseau) : aucun second versement, réponse 200 plutôt que 201.
+        return reply.code(result.replayed ? 200 : 201).send({
+          success: true,
+          replayed: result.replayed,
+          ...(result.surplusFcfa > 0 ? { warning: { code: 'PAYMENT_EXCEEDS_PERIOD', surplusFcfa: result.surplusFcfa } } : {}),
+        });
       } catch (error) {
         return handleError(reply, error, request);
       }

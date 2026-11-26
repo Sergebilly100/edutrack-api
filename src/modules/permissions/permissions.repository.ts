@@ -706,12 +706,4 @@ export class PermissionsRepository {
       `);
     }
   }
-
-  async updateMaxAdminPositions(schemaName: string, maxAdminPositions: number): Promise<void> {
-    await this.db.execute(sql`
-      UPDATE public.tenants
-      SET max_admin_positions = ${maxAdminPositions}, updated_at = NOW()
-      WHERE schema_name = ${schemaName}
-    `);
-  }
 }
