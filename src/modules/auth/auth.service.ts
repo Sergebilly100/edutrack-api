@@ -640,6 +640,13 @@ export const refreshAccessToken = async (
     throw new Error('Invalid credentials');
   }
 
+  // Audit F2-U0-06 / F2-U1-04 : le refresh d'un parent (30 jours) tombe aussi à la réinitialisation de son mot de passe.
+  const parentRevokeAt = await getRevokeAt(payload.schemaName, parent.id);
+  const parentIssuedAt = typeof (payload as { iat?: unknown }).iat === 'number' ? (payload as { iat: number }).iat : 0;
+  if (parentRevokeAt > 0 && parentIssuedAt <= parentRevokeAt) {
+    throw new Error('Invalid credentials');
+  }
+
   const studentIds = await listEligibleParentStudentIds(db, parent.id);
   if (studentIds.length === 0) {
     throw new ParentPortalAccessDeniedError();

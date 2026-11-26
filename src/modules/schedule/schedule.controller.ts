@@ -5,8 +5,8 @@ import { ZodError, z } from 'zod';
 
 import {
   authenticateRequest,
-  requireDirectorOrSecretary,
-  requireTeacherOrDirectorOrSecretary,
+  requireStaffPermission,
+  requireTeacherOrStaffPermission,
 } from '../../shared/middleware/auth.middleware.js';
 import {
   attachTenantDb,
@@ -262,6 +262,13 @@ const resolveDateParam = (query: unknown): Date => {
 
 // ─── Controller ────────────────────────────────────────────────────────────────
 
+/**
+ * Lectures `weekly` / `active` (audit F2-U1-02) : le professeur reste admis (Q2-U1-1 : inchangé) ; le personnel doit avoir
+ * `schedule.view`, ou l'un des droits des écrans voisins qui lisent la même donnée (liste des classes de l'analyse des
+ * professeurs, présences) : sans cela leur écran répondrait 403.
+ */
+const SCHEDULE_READ_PERMISSIONS = ['schedule.view', 'teachers.view', 'teachers.attendance.view', 'attendance.view'] as const;
+
 export default async function scheduleController(app: FastifyInstance): Promise<void> {
   app.addHook('onResponse', async (request) => {
     await releaseTenantDb(request);
@@ -269,7 +276,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
 
   app.get(
     '/api/v1/schedule/periods',
-    { preHandler: [requireDirectorOrSecretary, attachTenantDb] },
+    { preHandler: [requireStaffPermission('schedule.view'), attachTenantDb] },
     async (request, reply) => {
       try {
         const db = ensureTenantDb(request);
@@ -287,7 +294,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
 
   app.post(
     '/api/v1/schedule/periods',
-    { preHandler: [requireDirectorOrSecretary, attachTenantDb] },
+    { preHandler: [requireStaffPermission('schedule.edit'), attachTenantDb] },
     async (request, reply) => {
       try {
         await ensureScheduleTemporalColumns(ensureTenantDb(request));
@@ -307,7 +314,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
 
   app.put(
     '/api/v1/schedule/periods/:id',
-    { preHandler: [requireDirectorOrSecretary, attachTenantDb] },
+    { preHandler: [requireStaffPermission('schedule.edit'), attachTenantDb] },
     async (request, reply) => {
       try {
         await ensureScheduleTemporalColumns(ensureTenantDb(request));
@@ -335,7 +342,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
 
   app.post(
     '/api/v1/schedule/periods/:id/duplicate',
-    { preHandler: [requireDirectorOrSecretary, attachTenantDb] },
+    { preHandler: [requireStaffPermission('schedule.edit'), attachTenantDb] },
     async (request, reply) => {
       try {
         await ensureScheduleTemporalColumns(ensureTenantDb(request));
@@ -359,7 +366,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
 
   app.get(
     '/api/v1/schedule/active',
-    { preHandler: [requireTeacherOrDirectorOrSecretary, attachTenantDb] },
+    { preHandler: [requireTeacherOrStaffPermission(SCHEDULE_READ_PERMISSIONS), attachTenantDb] },
     async (request, reply) => {
       try {
         await ensureScheduleTemporalColumns(ensureTenantDb(request));
@@ -375,7 +382,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
 
   app.get(
     '/api/v1/schedule/weekly',
-    { preHandler: [requireTeacherOrDirectorOrSecretary, attachTenantDb] },
+    { preHandler: [requireTeacherOrStaffPermission(SCHEDULE_READ_PERMISSIONS), attachTenantDb] },
     async (request, reply) => {
       try {
         await ensureScheduleTemporalColumns(ensureTenantDb(request));
@@ -435,7 +442,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
   );
 
   app.patch('/api/v1/schedule/:id/subject', {
-    preHandler: [requireDirectorOrSecretary, attachTenantDb],
+    preHandler: [requireStaffPermission('schedule.edit'), attachTenantDb],
   }, async (request, reply) => {
     try {
       const { id } = paramsIdSchema.parse(request.params);
@@ -452,7 +459,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
 
   app.post(
     '/api/v1/schedule',
-    { preHandler: [requireDirectorOrSecretary, attachTenantDb] },
+    { preHandler: [requireStaffPermission('schedule.edit'), attachTenantDb] },
     async (request, reply) => {
       try {
         const body = schedulePayloadSchema.parse(request.body);
@@ -466,7 +473,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
 
   app.put( // c'est ici que la logique de portée (updateScope) est appliquée - mise à jour d'un créneau existant avec différentes options de portée (cette occurrence, toutes les occurrences, cette et suivantes)
     '/api/v1/schedule/:id',
-    { preHandler: [requireDirectorOrSecretary, attachTenantDb] },
+    { preHandler: [requireStaffPermission('schedule.edit'), attachTenantDb] },
     async (request, reply) => {
       try {
         const { id } = paramsIdSchema.parse(request.params);
@@ -504,7 +511,7 @@ export default async function scheduleController(app: FastifyInstance): Promise<
 
   app.delete(
     '/api/v1/schedule/:id',
-    { preHandler: [requireDirectorOrSecretary, attachTenantDb] },
+    { preHandler: [requireStaffPermission('schedule.edit'), attachTenantDb] },
     async (request, reply) => {
       try {
         const { id } = paramsIdSchema.parse(request.params);

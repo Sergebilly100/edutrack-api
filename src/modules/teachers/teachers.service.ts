@@ -17,6 +17,7 @@ import { isMatriculeUniqueViolation, trimMatricule } from '../../shared/utils/ma
 
 export { TeachersModuleError } from './teachers.types.js';
 import { TeachersModuleError } from './teachers.types.js';
+import { recordPasswordReset } from '../../shared/auth/token-version.js';
 
 // Extrait les champs utiles d'une erreur PostgreSQL (driver pg / DrizzleQueryError).
 // L'erreur Drizzle enveloppe l'erreur pg d'origine dans `cause`, qui porte
@@ -435,7 +436,7 @@ export class TeachersService {
    * Si email présent → tentative d'envoi par email (mot de passe non renvoyé dans la réponse).
    * Si pas d'email → renvoie le mot de passe en clair pour transmission manuelle.
    */
-  async resetTeacherPassword(teacherId: string): Promise<{
+  async resetTeacherPassword(teacherId: string, schemaName?: string): Promise<{
     emailSent: boolean;
     email: string | null;
     plainPassword?: string;
@@ -444,6 +445,8 @@ export class TeachersService {
     if (!reset) {
       throw new TeachersModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
     }
+    // Audit F2-U1-04 (Q2-U1-3) : les jetons d'accès déjà émis tombent aussi (les refresh sont révoqués par le dépôt).
+    if (schemaName) await recordPasswordReset(schemaName, reset.userId);
 
     if (!reset.email) {
       return { emailSent: false, email: null, plainPassword: reset.plainPassword };
@@ -512,7 +515,7 @@ export class TeachersService {
    * - Pour chaque prof avec email : regénère mot de passe + envoie email.
    * - Pour chaque prof sans email : skip (signalé dans le résultat).
    */
-  async sendCredentialsToTeachers(teacherIds?: string[]): Promise<{
+  async sendCredentialsToTeachers(teacherIds?: string[], schemaName?: string): Promise<{
     sentCount: number;
     skippedNoEmailCount: number;
     failedCount: number;
@@ -535,6 +538,7 @@ export class TeachersService {
         failedCount += 1;
         continue;
       }
+      if (schemaName) await recordPasswordReset(schemaName, reset.userId);
 
       const subject = "Vos identifiants IvoirEdu";
       const text = buildCredentialsEmailText({

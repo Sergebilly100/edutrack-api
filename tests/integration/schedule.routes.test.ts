@@ -21,7 +21,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../../src/shared/middleware/auth.middleware.js', () => ({
   authenticateRequest: mocks.authenticateRequest,
   requireDirectorOrSecretary: mocks.requireDirectorOrSecretary,
-  requireTeacherOrDirectorOrSecretary: mocks.requireTeacherOrDirectorOrSecretary,
+  // Lot 4 : les routes demandent des droits (schedule.view / schedule.edit) ; les gardes simulées ignorent le droit.
+  requireStaffPermission: () => mocks.requireDirectorOrSecretary,
+  requireTeacherOrStaffPermission: () => mocks.requireTeacherOrDirectorOrSecretary,
   requirePermission: vi.fn(),
   requireTeacher: vi.fn(),
   requireDirector: vi.fn(),

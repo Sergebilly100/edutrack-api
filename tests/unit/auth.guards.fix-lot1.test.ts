@@ -24,7 +24,8 @@ import {
   requireSuperAdmin,
   requireTeacher,
   requireTeacherOrDirector,
-  requireTeacherOrDirectorOrSecretary,
+  requireStaffPermission,
+  requireTeacherOrStaffPermission,
 } from '../../src/shared/middleware/auth.middleware.js';
 import { attachTenantDb } from '../../src/shared/middleware/tenant.middleware.js';
 
@@ -36,7 +37,8 @@ const guards: Array<[string, (request: never, reply: never) => Promise<unknown>]
   ['requireDirectorOrSecretary', requireDirectorOrSecretary as never],
   ['requireTeacher', requireTeacher as never],
   ['requireTeacherOrDirector', requireTeacherOrDirector as never],
-  ['requireTeacherOrDirectorOrSecretary', requireTeacherOrDirectorOrSecretary as never],
+  ['requireStaffPermission', requireStaffPermission('schedule.view') as never],
+  ['requireTeacherOrStaffPermission', requireTeacherOrStaffPermission(['schedule.view']) as never],
   ['requireSuperAdmin', requireSuperAdmin as never],
   ['requireParent', requireParent as never],
 ];

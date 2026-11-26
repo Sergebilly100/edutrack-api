@@ -5,7 +5,7 @@ import { ZodError } from 'zod';
 import { withTenantSchema } from '../../shared/database/db.js';
 import { requireDirectorOrSecretary } from '../../shared/middleware/auth.middleware.js';
 
-import { redactPilotageByPermissions } from './dashboard.permissions.js';
+import { redactPilotageByPermissions, redactStatsByPermissions } from './dashboard.permissions.js';
 import { buildDashboardService } from './dashboard.service.js';
 import { dashboardPilotageQuerySchema, dashboardStatsQuerySchema } from './dashboard.types.js';
 
@@ -40,8 +40,8 @@ export default async function dashboardController(app: FastifyInstance): Promise
   /**
    * GET /api/v1/dashboard/stats
    * Retourne les 4 KPI cards du dashboard : présence profs, présence élèves, salaires, abonnements.
-   * Accessible au directeur ET au staff : le filtrage par carte (ex. masquage du
-   * montant salaire) est appliqué côté front selon les permissions du staff.
+   * Accessible au directeur ET au staff ; chaque bloc n'est renvoyé que si le compte a la permission de son domaine
+   * (salaires, abonnements, présences) : voir `redactStatsByPermissions`.
    */
   app.get(
     '/api/v1/dashboard/stats',
@@ -56,7 +56,9 @@ export default async function dashboardController(app: FastifyInstance): Promise
         return service.getStats(query.date, query.month);
       });
 
-      return reply.code(200).send(result);
+      // Aucun chiffre sans la permission du domaine (audit F2-U1-01) ; le directeur a toutes les permissions effectives.
+      const permissions = request.permissions;
+      return reply.code(200).send(redactStatsByPermissions(result, (permission) => permissions?.has(permission) === true));
     } catch (error) {
       return handleError(request, reply, error);
     }

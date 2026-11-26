@@ -72,19 +72,19 @@ const studentCardParamsSchema = z.object({
   cardId: z.string().uuid().optional(),
 });
 
-const requireStudentReportAccess = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+const requireStudentReportAccess = async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
   await authenticateRequest(request, reply);
   if (reply.sent) return;
   if (!request.permissions?.has('report_cards.view')) {
-    reply.code(403).send({ error: 'Accès aux bulletins refusé', code: 'FORBIDDEN', statusCode: 403 });
+    return reply.code(403).send({ error: 'Accès aux bulletins refusé', code: 'FORBIDDEN', statusCode: 403 });
   }
 };
 
-const requireReportClaimAccess = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+const requireReportClaimAccess = async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
   await authenticateRequest(request, reply);
   if (reply.sent) return;
   if (!request.permissions?.has('report_cards.view') && !request.permissions?.has('report_cards.publish')) {
-    reply.code(403).send({ error: 'Accès aux réclamations refusé', code: 'FORBIDDEN', statusCode: 403 });
+    return reply.code(403).send({ error: 'Accès aux réclamations refusé', code: 'FORBIDDEN', statusCode: 403 });
   }
 };
 

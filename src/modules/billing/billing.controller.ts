@@ -200,7 +200,7 @@ const canReadPdfJob = (job: BillingPdfJobHandle, request: FastifyRequest): boole
 
 const requirePdfJobAccess =
   (billingPdfQueue: BillingPdfQueueHandle) =>
-  async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
     await authenticateRequest(request, reply);
     if (reply.sent) {
       return;
@@ -208,34 +208,31 @@ const requirePdfJobAccess =
 
     const params = jobParamsSchema.safeParse(request.params ?? {});
     if (!params.success) {
-      reply.code(400).send({
+      return reply.code(400).send({
         error: 'Validation error',
         code: 'BAD_REQUEST',
         statusCode: 400,
       });
-      return;
     }
 
     const job = await billingPdfQueue.getJob(params.data.jobId);
     if (!job) {
-      reply.code(404).send({
+      return reply.code(404).send({
         error: 'Job not found',
         code: 'JOB_NOT_FOUND',
         statusCode: 404,
       });
-      return;
     }
 
     if (!canReadPdfJob(job, request)) {
-      reply.code(403).send({
+      return reply.code(403).send({
         error: 'Forbidden',
         code: 'FORBIDDEN',
         statusCode: 403,
       });
-      return;
     }
     if (!(await isCurrentReportCardJob(job))) {
-      reply.code(410).send({ error: 'Ce PDF est obsolète', code: 'REPORT_CARD_PDF_OBSOLETE', statusCode: 410 });
+      return reply.code(410).send({ error: 'Ce PDF est obsolète', code: 'REPORT_CARD_PDF_OBSOLETE', statusCode: 410 });
     }
   };
 

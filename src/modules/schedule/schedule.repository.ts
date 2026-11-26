@@ -343,7 +343,25 @@ const buildActiveScheduleClause = (
   `;
 };
 
+/**
+ * Audit F2-U1-07 : cette fonction exécutait 5 instructions DDL à CHAQUE requête de l'emploi du temps. Un
+ * `ALTER TABLE … ADD COLUMN IF NOT EXISTS` prend un verrou exclusif même quand la colonne existe : il attend la fin de
+ * toute transaction qui lit `schedules` et fait attendre toutes les suivantes (3 s mesurées à 7 h 30, quand les
+ * professeurs ouvrent leur emploi du temps pendant le pointage). Les migrations 0045 et 0050 créent déjà la colonne
+ * et la table : on se contente d'un contrôle en lecture (sans verrou) et le DDL ne reste que pour une école
+ * jamais migrée.
+ */
 export const ensureScheduleTemporalColumns = async (db: QueryExecutor): Promise<void> => {
+  const state = await db.execute<{ ready: boolean }>(sql`
+    SELECT (
+      EXISTS (SELECT 1 FROM information_schema.columns
+              WHERE table_schema = current_schema() AND table_name = 'schedules' AND column_name = 'start_date')
+      AND EXISTS (SELECT 1 FROM information_schema.tables
+                  WHERE table_schema = current_schema() AND table_name = 'schedule_exceptions')
+    ) AS ready
+  `);
+  if (getRows<{ ready: boolean }>(state)[0]?.ready) return;
+
   await db.execute(sql`
     ALTER TABLE schedules
     ADD COLUMN IF NOT EXISTS start_date date

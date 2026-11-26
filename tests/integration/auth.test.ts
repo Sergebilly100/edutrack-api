@@ -208,9 +208,18 @@ describe('auth integration (real db)', () => {
 
     expect(loginWithNewPassword.status).toBe(200);
 
-    const rotateAgainResponse = await request()
+    // Fix-Lot 4 (F2-U0-07) : l'ANCIEN jeton est révoqué par le premier changement ; la rotation suivante se fait avec le
+    // jeton réémis pour la session courante.
+    const staleTokenResponse = await request()
       .post('/api/v1/auth/change-password')
       .set(headers)
+      .send({ current_password: newPassword, new_password: restoredPassword });
+    expect(staleTokenResponse.status).toBe(401);
+
+    const rotateAgainResponse = await request()
+      .post('/api/v1/auth/change-password')
+      .set('Authorization', `Bearer ${changeResponse.body.accessToken}`)
+      .set('x-tenant-schema', TEST_SCHEMA_NAME)
       .send({
         current_password: newPassword,
         new_password: restoredPassword,

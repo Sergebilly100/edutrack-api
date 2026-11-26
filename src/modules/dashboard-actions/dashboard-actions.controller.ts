@@ -4,7 +4,7 @@ import { z, ZodError } from 'zod';
 import { withTenantSchema } from '../../shared/database/db.js';
 import { authenticateRequest } from '../../shared/middleware/auth.middleware.js';
 import type { PermissionKey } from '../../shared/types/index.js';
-import { buildDashboardActionsService, DIRECTOR_ONLY_ACTION_TYPES } from './dashboard-actions.service.js';
+import { ACTION_TYPE_PERMISSIONS, buildDashboardActionsService, DIRECTOR_ONLY_ACTION_TYPES } from './dashboard-actions.service.js';
 import { refreshDashboardActionsForSchema } from './dashboard-actions.worker.js';
 
 const forbidden = (reply: FastifyReply, message: string): FastifyReply =>
@@ -12,12 +12,12 @@ const forbidden = (reply: FastifyReply, message: string): FastifyReply =>
 
 const requireAnyPermission =
   (permissions: readonly PermissionKey[]) =>
-  async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
     await authenticateRequest(request, reply);
     if (reply.sent) return;
     if (!permissions.some((permission) => request.permissions?.has(permission))) {
-      forbidden(reply, `Permission ${permissions.join(' ou ')} required`);
-      return;
+      // Audit F2-U9-01 : `return` de la réponse pour arrêter la chaîne sous un onSend asynchrone.
+      return forbidden(reply, `Permission ${permissions.join(' ou ')} required`);
     }
   };
 
@@ -36,6 +36,12 @@ const handleError = (
   }
   request.log.error({ err: error }, '[dashboard-actions] Unexpected error');
   return reply.code(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR', statusCode: 500 });
+};
+
+/** Audit F2-U1-06 : une action n'est servie qu'à un compte ayant un droit de son domaine. */
+const canSeeActionType = (type: string, permissions: ReadonlySet<PermissionKey> | undefined): boolean => {
+  const required = ACTION_TYPE_PERMISSIONS[type];
+  return !required || required.some((permission) => permissions?.has(permission));
 };
 
 const freshQuerySchema = z.object({ fresh: z.enum(['1']).optional() });
@@ -61,7 +67,8 @@ export default async function dashboardActionsController(app: FastifyInstance): 
         // Configuration et décisions de conduite : visibles uniquement du directeur.
         const visible = request.claims?.role === 'director'
           ? items
-          : items.filter((item) => !DIRECTOR_ONLY_ACTION_TYPES.includes(item.type));
+          : items.filter((item) => !DIRECTOR_ONLY_ACTION_TYPES.includes(item.type)
+            && canSeeActionType(item.type, request.permissions));
         return reply.send({ items: visible });
       } catch (error) {
         return handleError(request, reply, error);

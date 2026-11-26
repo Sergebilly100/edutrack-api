@@ -135,7 +135,10 @@ export default async function subscriptionsController(
           const service = new SubscriptionsService(new SubscriptionsRepository(tenantDb));
           return service.getSchoolSmsFeatureSettings(claims.schemaName);
         });
-        return reply.send(result);
+        // Audit F2-U1-06 : le taux de commission de la plateforme est un chiffre de revenus ; les autres réglages servent
+        // aux écrans de pointage et d'inscription de tout le personnel. Sans droit sur les revenus des abonnements : 0.
+        const canSeeRevenue = request.permissions?.has('subscriptions.revenue') === true || request.permissions?.has('subscriptions.view') === true;
+        return reply.send(canSeeRevenue ? result : { ...result, commission_pct: 0 });
       } catch (error) {
         return handleError(request, reply, error);
       }

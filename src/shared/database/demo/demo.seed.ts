@@ -12,7 +12,7 @@ import { shiftDate, type DemoCalendar } from './demo.config.js';
 const DEMO_STAFF_PERMISSIONS = [
   'students.view', 'students.create', 'students.edit', 'students.documents', 'students.excuse',
   'enrollments.view', 'enrollments.create', 'enrollments.edit', 'enrollments.confirm_payment',
-  'payments.view', 'payments.record', 'schedule.view', 'attendance.view', 'attendance.mark_students', 'rooms.view',
+  'payments.view', 'payments.record', 'schedule.view', 'attendance.view', 'rooms.view',
 ];
 
 const subjects = ['Mathématiques', 'Français', 'Anglais', 'Histoire-Géographie', 'SVT', 'Physique-Chimie'];

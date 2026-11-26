@@ -491,6 +491,10 @@ const initApp = async (): Promise<FastifyInstance> => {
     { default: validationsController },
     { default: roomsController },
     { default: schoolController },
+    { default: notificationsController },
+    { default: documentsController },
+    { default: schoolIdentityController },
+    { default: pushController },
   ] = await Promise.all([
     import('../../src/modules/auth/auth.controller.js'),
     import('../../src/modules/academic/academic.controller.js'),
@@ -516,6 +520,10 @@ const initApp = async (): Promise<FastifyInstance> => {
     import('../../src/modules/validations/validations.controller.js'),
     import('../../src/modules/rooms/rooms.controller.js'),
     import('../../src/modules/school/school.controller.js'),
+    import('../../src/modules/notifications/notifications.controller.js'),
+    import('../../src/modules/documents/documents.controller.js'),
+    import('../../src/modules/permissions/school-identity.controller.js'),
+    import('../../src/modules/push/push.controller.js'),
   ]);
 
   const testApp = Fastify({ logger: false });
@@ -575,6 +583,11 @@ const initApp = async (): Promise<FastifyInstance> => {
   testApp.register(validationsController);
   testApp.register(roomsController);
   testApp.register(schoolController);
+  // Audit F2-U1-09 : les 4 contrôleurs que server.ts enregistre et que le harnais ignorait (26 routes hors matrice).
+  testApp.register(notificationsController, { smsQueue: smsQueue as never });
+  testApp.register(documentsController);
+  testApp.register(schoolIdentityController);
+  testApp.register(pushController);
 
   // Keep one port for this app's lifetime. Supertest's per-request listen/close
   // otherwise lets pooled HTTP sockets hit an app from a previous test file.

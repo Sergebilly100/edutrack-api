@@ -12,12 +12,12 @@ const forbidden = (reply: FastifyReply, message: string): FastifyReply =>
 
 const requireAnyPermission =
   (permissions: readonly PermissionKey[]) =>
-  async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
     await authenticateRequest(request, reply);
     if (reply.sent) return;
     if (!permissions.some((permission) => request.permissions?.has(permission))) {
-      forbidden(reply, `Permission ${permissions.join(' ou ')} required`);
-      return;
+      // Audit F2-U9-01 : `return` de la réponse pour arrêter la chaîne sous un onSend asynchrone.
+      return forbidden(reply, `Permission ${permissions.join(' ou ')} required`);
     }
   };
 import { buildRiskService } from './risk.service.js';

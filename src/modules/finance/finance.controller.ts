@@ -102,11 +102,11 @@ const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknow
 };
 
 const requireAnyPermission = (permissions: readonly PermissionKey[]) =>
-  async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+  async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
     await authenticateRequest(request, reply);
     if (reply.sent) return;
     if (!permissions.some((permission) => request.permissions?.has(permission))) {
-      reply.code(403).send({
+      return reply.code(403).send({
         error: `Permission ${permissions.join(' or ')} required`,
         code: 'FORBIDDEN',
         statusCode: 403,

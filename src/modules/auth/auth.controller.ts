@@ -36,7 +36,8 @@ import {
 import { logSwallowed } from '../../shared/observability/logger.js';
 import { isTenantSchemaHeaderAllowed } from '../../shared/utils/tenant-header.js';
 import { normalizeIvorianPhone, PHONE_CI_REGEX } from '../../shared/utils/phone.js';
-import { adminSchemaName } from '../../shared/auth/platform-admin.js';
+import { adminSchemaName, isPlatformAdmin } from '../../shared/auth/platform-admin.js';
+import { getRevokeAt, TokenRevocationUnavailableError } from '../../shared/auth/token-version.js';
 import {
   AUTH_BRUTEFORCE_RATE_LIMIT,
   loginIdentityRateLimit,
@@ -44,8 +45,23 @@ import {
 } from '../../shared/utils/rate-limit.js';
 import { isUniqueViolation } from '../../shared/utils/db-errors.js';
 
+
+/**
+ * Audit F2-U1-05 (Q2-U1-4) : le directeur, le personnel et le professeur ne pouvaient pas se connecter avec leur numéro
+ * tapé « comme sur un téléphone » (`07 01 23 45 67`, `+225 07 01 23 45 67`) alors que les parents le pouvaient. L'identifiant
+ * est normalisé AVANT la recherche et avant la clé de verrouillage (sinon chaque variante de saisie aurait son propre
+ * compteur) : un numéro prend le format stocké (`225` + 10 chiffres), un e-mail est mis en minuscules ; un nom d'utilisateur
+ * reste tel quel (égalité exacte).
+ */
+const normalizeLoginIdentifier = (value: string): string => {
+  const trimmed = value.trim();
+  if (trimmed.includes('@')) return trimmed.toLowerCase();
+  if (/^[+\d][\d\s.\-()]*$/.test(trimmed)) return normalizeIvorianPhone(trimmed);
+  return trimmed;
+};
+
 const loginSchema = z.object({
-  identifier: z.string().trim().min(4).max(255),
+  identifier: z.string().trim().min(4).max(255).transform(normalizeLoginIdentifier),
   password: z.string().min(1),
 });
 
@@ -312,6 +328,44 @@ const rejectIfTenantBlocked = async (reply: FastifyReply, schemaName: string): P
 const assertWritableSession =(request: FastifyRequest, claims: { readOnly?: boolean }): void => {
   if (claims.readOnly && request.method.toUpperCase() !== 'GET') {
     throw new Error('Session en lecture seule');
+  }
+};
+
+/**
+ * Audit F2-U0-07 : les écritures de `/auth/*` (profil dont le téléphone qui sert d'identifiant, sessions, mot de passe)
+ * ne vérifiaient que la signature et l'expiration du jeton : ni jeton révoqué par une réinitialisation, ni école
+ * suspendue. `GET /auth/me` reste volontairement permissif (il sert à AFFICHER la suspension). Renvoie les revendications
+ * du jeton, ou `null` après avoir répondu (le handler fait alors `return reply`).
+ */
+const requireLiveClaims = async (request: FastifyRequest, reply: FastifyReply): Promise<Awaited<ReturnType<typeof verifyAccessToken>> | null> => {
+  try {
+    const claims = await verifyAccessToken(extractBearerToken(request));
+    const iat = typeof (claims as { iat?: unknown }).iat === 'number' ? (claims as { iat: number }).iat : 0;
+    let revokeAt = 0;
+    try {
+      revokeAt = await getRevokeAt(claims.schemaName, claims.sub);
+    } catch (error) {
+      if (error instanceof TokenRevocationUnavailableError) {
+        reply.code(503).send({ error: 'Authentication temporarily unavailable', code: 'AUTH_TEMPORARILY_UNAVAILABLE', statusCode: 503 });
+        return null;
+      }
+      throw error;
+    }
+    if (revokeAt > 0 && iat <= revokeAt) {
+      reply.code(401).send({ error: 'Session invalidée, veuillez vous reconnecter', code: 'UNAUTHORIZED', statusCode: 401 });
+      return null;
+    }
+    if (!isPlatformAdmin(claims)) {
+      const blockingStatus = await getBlockingTenantStatus(claims.schemaName);
+      if (blockingStatus) {
+        reply.code(403).send(tenantSuspendedPayload(blockingStatus));
+        return null;
+      }
+    }
+    return claims;
+  } catch (error) {
+    handleError(reply, error);
+    return null;
   }
 };
 
@@ -773,8 +827,8 @@ export default async function authController(app: FastifyInstance): Promise<void
 
   app.get('/api/v1/auth/sessions', async (request, reply) => {
     try {
-      const token = extractBearerToken(request);
-      const claims = await verifyAccessToken(token);
+      const claims = await requireLiveClaims(request, reply);
+      if (!claims) return reply;
       const cookies = parseCookies(request.headers.cookie);
       const currentRefreshToken = cookies.refresh_token;
 
@@ -790,8 +844,8 @@ export default async function authController(app: FastifyInstance): Promise<void
 
   app.delete('/api/v1/auth/sessions/:sessionId', async (request, reply) => {
     try {
-      const token = extractBearerToken(request);
-      const claims = await verifyAccessToken(token);
+      const claims = await requireLiveClaims(request, reply);
+      if (!claims) return reply;
       assertWritableSession(request, claims);
       const { sessionId } = sessionParamsSchema.parse(request.params);
 
@@ -818,8 +872,8 @@ export default async function authController(app: FastifyInstance): Promise<void
     },
     async (request, reply) => {
       try {
-        const token = extractBearerToken(request);
-        const claims = await verifyAccessToken(token);
+        const claims = await requireLiveClaims(request, reply);
+        if (!claims) return reply;
         assertWritableSession(request, claims);
         const body = changePasswordSchema.parse(request.body);
         const currentPassword = body.current_password ?? body.currentPassword;
@@ -865,8 +919,8 @@ export default async function authController(app: FastifyInstance): Promise<void
 
   app.patch('/api/v1/auth/me', async (request, reply) => {
     try {
-      const token = extractBearerToken(request);
-      const claims = await verifyAccessToken(token);
+      const claims = await requireLiveClaims(request, reply);
+      if (!claims) return reply;
       assertWritableSession(request, claims);
       const body = updateMeSchema.parse(request.body);
 

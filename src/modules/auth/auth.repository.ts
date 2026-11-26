@@ -177,7 +177,7 @@ export const findUserByEmail = async (
 ): Promise<AuthUser | null> => {
   const result = await db.execute(sql`
     ${baseSelect}
-    WHERE u.email = ${email}
+    WHERE lower(u.email) = lower(${email})
     LIMIT 1
   `);
 

@@ -265,10 +265,25 @@ export default async function teachersController(
   });
 
   // ─── PUT /api/v1/teachers/:id ─────────────────────────────────────────────
-  app.put('/api/v1/teachers/:id', { preHandler: requirePermission('teachers.edit') }, async (request, reply) => {
+  // Audit F2-U1-03 : l'écran propose Bloquer/Débloquer avec `teachers.block` mais l'API n'exigeait que `teachers.edit`
+  // (un poste « bloquer seul » recevait 403, un poste « modifier » sans `teachers.block` bloquait par l'API). Le blocage
+  // (`is_blocked`, `blocked_reason`) exige `teachers.block` ; tout autre champ exige `teachers.edit`.
+  app.put('/api/v1/teachers/:id', { preHandler: requireAnyPermission(['teachers.edit', 'teachers.block']) }, async (request, reply) => {
     try {
       const claims = request.claims!;
       const params = teacherParamsSchema.parse(request.params ?? {});
+      // Droits contrôlés sur le corps BRUT, avant la validation : une requête invalide ne doit pas révéler son erreur de
+      // forme à un compte qui n'a pas le droit. Un corps vide ou sans champ de blocage exige `teachers.edit`.
+      const rawKeys = Object.keys((request.body ?? {}) as Record<string, unknown>);
+      const touchesBlock = rawKeys.some((key) => key === 'is_blocked' || key === 'blocked_reason');
+      const touchesProfile = rawKeys.length === 0 || rawKeys.some((key) => key !== 'is_blocked' && key !== 'blocked_reason');
+      const missing: PermissionKey | null =
+        touchesBlock && !request.permissions?.has('teachers.block') ? 'teachers.block'
+          : touchesProfile && !request.permissions?.has('teachers.edit') ? 'teachers.edit'
+            : null;
+      if (missing) {
+        return reply.code(403).send({ error: `Permission ${missing} required`, code: 'FORBIDDEN', statusCode: 403 });
+      }
       const payload = updateTeacherBodySchema.parse(request.body ?? {});
    
       const updated = await withTenantSchema(claims.schemaName, async (tenantDb) => {
@@ -333,7 +348,7 @@ export default async function teachersController(
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
           const service = buildTeachersService(tenantDb);
-          return service.resetTeacherPassword(params.id);
+          return service.resetTeacherPassword(params.id, claims.schemaName);
         });
 
         return reply.send(result);
@@ -359,7 +374,7 @@ export default async function teachersController(
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) => {
           const service = buildTeachersService(tenantDb);
-          return service.sendCredentialsToTeachers(teacherIds);
+          return service.sendCredentialsToTeachers(teacherIds, claims.schemaName);
         });
 
         return reply.send(result);

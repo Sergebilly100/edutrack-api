@@ -11,6 +11,7 @@ import {
   type TemporaryCredentials,
 } from './parent-accounts.repository.js';
 import { logSwallowed } from '../../shared/observability/logger.js';
+import { recordPasswordReset } from '../../shared/auth/token-version.js';
 
 type SmsQueue = {
   add: (name: string, data: NotificationJobData, options?: Record<string, unknown>) => Promise<{ remove?: () => Promise<void> } | unknown>;
@@ -183,6 +184,9 @@ export class ParentAccountsService {
         ? new ParentAccountsModuleError('Unable to queue parent access', 503, 'PARENT_ACCESS_QUEUE_UNAVAILABLE')
         : new ParentAccountsModuleError('Unable to reset parent access', 500, 'PARENT_ACCESS_RESET_FAILED');
     }
+    // Audit F2-U1-04 (Q2-U1-3) : appareil perdu ou volé, la direction réinitialise : la session ouverte tombe tout de suite
+    // (jetons d'accès et refresh émis avant maintenant).
+    await recordPasswordReset(input.schemaName, parent.id);
     return {
       parent_id: parent.id, login: parent.phone, new_temp_password: credentials.plainPassword,
       rotation_id: rotationId, channels: requested.map((channel) => ({ channel, status: 'queued' })),

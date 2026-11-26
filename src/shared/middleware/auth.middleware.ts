@@ -14,7 +14,6 @@ import { getBlockingTenantStatus, tenantSuspendedPayload } from '../cache/tenant
 import { isPlatformAdmin } from '../auth/platform-admin.js';
 
 const DIRECTOR_STAFF_ROLES = new Set(['director', 'staff']);
-const TEACHER_DIRECTOR_STAFF_ROLES = new Set(['teacher', 'director', 'staff']);
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 const extractBearerToken = (request: FastifyRequest): string => {
@@ -261,27 +260,6 @@ export const requireTeacherOrDirector = async (
   request.claims = claims;
 };
 
-export const requireTeacherOrDirectorOrSecretary = async (
-  request: FastifyRequest,
-  reply: FastifyReply
-): Promise<GuardResult> => {
-  await authenticateRequest(request, reply);
-  if (reply.sent) {
-    return;
-  }
-
-  const claims = request.auth;
-  if (!claims) {
-    return unauthorized(reply, 'Unauthorized');
-  }
-
-  if (!TEACHER_DIRECTOR_STAFF_ROLES.has(claims.role)) {
-    return forbidden(reply, 'Forbidden');
-  }
-
-  request.claims = claims;
-};
-
 export const requireDirector = async (
   request: FastifyRequest,
   reply: FastifyReply
@@ -337,6 +315,68 @@ export const requirePermission =
     }
   };
 
+/**
+ * Personnel de l'école (directeur ou secrétariat) AVEC le droit demandé, en une seule résolution des droits.
+ * Audit F2-U1-02 : jusqu'ici ces routes n'exigeaient que le rôle, le droit n'existait qu'à l'écran.
+ */
+export const requireStaffPermission =
+  (permission: PermissionKey) =>
+  async (request: FastifyRequest, reply: FastifyReply): Promise<GuardResult> => {
+    await authenticateRequest(request, reply);
+    if (reply.sent) {
+      return;
+    }
+
+    const claims = request.auth;
+    if (!claims) {
+      return unauthorized(reply, 'Unauthorized');
+    }
+
+    if (!DIRECTOR_STAFF_ROLES.has(claims.role)) {
+      return forbidden(reply, 'Forbidden');
+    }
+
+    if (!request.permissions?.has(permission)) {
+      return forbidden(reply, `Permission ${permission} required`);
+    }
+
+    request.claims = claims;
+  };
+
+/**
+ * Comme `requireStaffPermission`, mais le professeur est admis sans droit (lectures qui servent son propre écran) et
+ * le personnel est admis avec N'IMPORTE LAQUELLE des permissions listées (écrans voisins qui lisent la même donnée).
+ */
+export const requireTeacherOrStaffPermission =
+  (permission: PermissionKey | readonly PermissionKey[]) =>
+  async (request: FastifyRequest, reply: FastifyReply): Promise<GuardResult> => {
+    await authenticateRequest(request, reply);
+    if (reply.sent) {
+      return;
+    }
+
+    const claims = request.auth;
+    if (!claims) {
+      return unauthorized(reply, 'Unauthorized');
+    }
+
+    if (claims.role === 'teacher') {
+      request.claims = claims;
+      return;
+    }
+
+    if (!DIRECTOR_STAFF_ROLES.has(claims.role)) {
+      return forbidden(reply, 'Forbidden');
+    }
+
+    const accepted = Array.isArray(permission) ? permission : [permission as PermissionKey];
+    if (!accepted.some((candidate) => request.permissions?.has(candidate))) {
+      return forbidden(reply, `Permission ${accepted.join(' or ')} required`);
+    }
+
+    request.claims = claims;
+  };
+
 export const requireParent = async (
   request: FastifyRequest,
   reply: FastifyReply
@@ -358,6 +398,27 @@ export const requireParent = async (
 
   if (claims.role !== 'parent') {
     return forbidden(reply, 'Forbidden');
+  }
+
+  // Audit F2-U0-06 : même révocation que le personnel. Après la réinitialisation de son mot de passe par l'école, un jeton
+  // d'accès parent déjà émis ne doit plus servir (fail-closed si Redis est indisponible).
+  const parentIat = typeof (claims as Record<string, unknown>).iat === 'number' ? (claims as Record<string, unknown>).iat as number : 0;
+  let parentRevokeAt = 0;
+  try {
+    parentRevokeAt = await getRevokeAt(claims.schemaName, claims.sub);
+  } catch (error) {
+    if (error instanceof TokenRevocationUnavailableError) {
+      request.log.error({ schema: claims.schemaName, userId: claims.sub }, '[auth] redis_revocation_unavailable');
+      return reply.code(503).send({
+        error: 'Authentication temporarily unavailable',
+        code: 'AUTH_TEMPORARILY_UNAVAILABLE',
+        statusCode: 503,
+      });
+    }
+    throw error;
+  }
+  if (parentRevokeAt > 0 && parentIat <= parentRevokeAt) {
+    return unauthorized(reply, 'Session invalidée, veuillez vous reconnecter');
   }
 
   const blockingStatus = await getBlockingTenantStatus(claims.schemaName);

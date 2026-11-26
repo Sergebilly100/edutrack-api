@@ -773,8 +773,8 @@ describe('C14 sauvegarde exhaustive et conservation des attributions', () => {
 
   it('dédoublonne la sélection explicite sans ajouter de droit de lecture implicitement', async () => {
     await new PermissionsService(repository as never).createPosition({
-      name: 'Poste', permissions: ['payments.cancel', 'attendance.mark_students', 'payments.cancel'], createdBy: 'dir', schemaName: 'school_test',
+      name: 'Poste', permissions: ['payments.cancel', 'rooms.create', 'payments.cancel'], createdBy: 'dir', schemaName: 'school_test',
     });
-    expect(repository.createPosition).toHaveBeenCalledWith(expect.objectContaining({ permissions: ['attendance.mark_students', 'payments.cancel'] }));
+    expect(repository.createPosition).toHaveBeenCalledWith(expect.objectContaining({ permissions: ['rooms.create', 'payments.cancel'] }));
   });
 });

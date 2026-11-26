@@ -65,12 +65,12 @@ const handleError = (
   });
 };
 
-const requireConductPolicyView = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+const requireConductPolicyView = async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
   await authenticateRequest(request, reply);
   if (reply.sent) return;
   const permissions = request.permissions;
   if (!permissions?.has('school_years.view') && !permissions?.has('school_years.edit') && !permissions?.has('settings.positions')) {
-    reply.code(403).send({ error: 'Permission required', code: 'FORBIDDEN', statusCode: 403 });
+    return reply.code(403).send({ error: 'Permission required', code: 'FORBIDDEN', statusCode: 403 });
   }
 };
 

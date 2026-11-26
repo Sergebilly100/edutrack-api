@@ -17,6 +17,7 @@ import type {
   TeachersListQuery,
   UpdateTeacherInput,
 } from './teachers.types.js';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 type SqlExecutor = {
   execute: (query: ReturnType<typeof sql>) => Promise<unknown>;
@@ -683,6 +684,7 @@ export class TeachersRepository {
     email: string | null;
     fullName: string;
     username: string;
+    userId: string;
   } | null> {
     const current = await this.getTeacherById(teacherId);
     if (!current) return null;
@@ -698,12 +700,23 @@ export class TeachersRepository {
         credentials_sent_at   = NOW()
       WHERE id = ${current.user_id}
     `);
+    // Audit F2-U1-04 : les sessions ouvertes du professeur (refresh de 30 jours) tombent avec l'ancien mot de passe.
+    try {
+      await this.db.execute(sql`
+        UPDATE refresh_tokens
+        SET is_active = false, updated_at = NOW(), revoked_at = NOW()
+        WHERE user_id = ${current.user_id}::uuid AND is_active = true
+      `);
+    } catch (error) {
+      logSwallowed('teachers.revoke-refresh-tokens', error); // table absente sur une école ancienne : même tolérance que le personnel
+    }
 
     return {
       plainPassword,
       email: current.email,
       fullName: current.name,
       username: current.username,
+      userId: String(current.user_id),
     };
   }
 

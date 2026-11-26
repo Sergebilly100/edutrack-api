@@ -34,10 +34,11 @@ const forbidden = (reply: FastifyReply, message: string, code = 'FORBIDDEN'): Fa
  * Le scoping fin du prof à SA classe (teacherCanAccessClass) reste dans le
  * handler car il requiert un accès DB tenant.
  */
+// Audit F2-U9-01 : une garde qui répond doit `return` la réponse (sinon la chaîne continue sous un onSend asynchrone).
 const requireStudentsListAccess = async (
   request: FastifyRequest,
   reply: FastifyReply
-): Promise<void> => {
+): Promise<FastifyReply | void> => {
   await authenticateRequest(request, reply);
   if (reply.sent) {
     return;
@@ -45,27 +46,26 @@ const requireStudentsListAccess = async (
 
   const claims = request.auth;
   if (!claims) {
-    forbidden(reply, 'Unauthorized', 'UNAUTHORIZED');
-    return;
+    return forbidden(reply, 'Unauthorized', 'UNAUTHORIZED');
   }
 
   if (claims.role === 'teacher') {
     const classId = (request.query as { class_id?: string } | undefined)?.class_id;
     if (!classId) {
-      forbidden(reply, 'Teacher must provide class_id');
+      return forbidden(reply, 'Teacher must provide class_id');
     }
     return;
   }
 
   if (!request.permissions?.has('students.view')) {
-    forbidden(reply, 'Permission students.view required');
+    return forbidden(reply, 'Permission students.view required');
   }
 };
-const requireFinancialProfilesAccess = async (request: FastifyRequest, reply: FastifyReply): Promise<void> => {
+const requireFinancialProfilesAccess = async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
   await requirePermission('students.view')(request, reply);
   if (reply.sent) return;
   if (!request.permissions?.has('payments.view') && !request.permissions?.has('payments.record') && !request.permissions?.has('tuition.edit')) {
-    forbidden(reply, 'Financial permission required');
+    return forbidden(reply, 'Financial permission required');
   }
 };
 

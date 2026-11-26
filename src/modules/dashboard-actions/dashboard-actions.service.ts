@@ -2,6 +2,7 @@ import { ROOM_QR_SCAN_ALERT_THRESHOLD } from '../../shared/constants/index.js';
 import { logger } from '../../shared/observability/logger.js';
 import { DashboardActionsRepository } from './dashboard-actions.repository.js';
 import type { ActionItemPriority, ClaimAwaitingDirection, RoomQrScanAlert, SpontaneousGradeAlert } from './dashboard-actions.repository.js';
+import type { PermissionKey } from '../../shared/types/index.js';
 
 /** Résultats des sources, injectés depuis le point de composition. */
 export type MigratedSources = {
@@ -30,6 +31,25 @@ export type ConfigSources = {
   activeYear: boolean; schoolInfoComplete: boolean; levels: boolean; subjects: boolean; rooms: boolean;
   fees: boolean; teachers: boolean; requiredDocuments: boolean; scheduleConfigured: boolean;
   gradingPeriods: boolean; reminderRules: boolean; riskRules: boolean; hasLogo: boolean; hasSeal: boolean;
+};
+
+/**
+ * Audit F2-U1-06 : droit(s) du domaine pour chaque type d'action (au moins UN suffit). Avant, un seul droit parmi cinq
+ * donnait TOUTES les actions non réservées au directeur (fiches de salaire à terminer, reversements en retard,
+ * bulletins bloqués, réclamations, avec classes et matières). Un type absent de cette table n'exige rien de plus que
+ * l'accès à la route.
+ */
+export const ACTION_TYPE_PERMISSIONS: Readonly<Record<string, readonly PermissionKey[]>> = {
+  teacher_absences_high: ['teachers.view', 'attendance.view'],
+  teacher_at_risk: ['teachers.view', 'attendance.view'],
+  student_at_risk: ['students.view', 'attendance.view'],
+  salary_pending: ['salary.view'],
+  validations_pending: ['validations.view'],
+  commission_overdue: ['subscriptions.revenue'],
+  payment_reminder_needed: ['payments.view'],
+  dossier_incomplete: ['students.view', 'enrollments.view'],
+  report_cards_blocked: ['report_cards.view', 'evaluations.view'],
+  report_card_claim_action: ['report_cards.view', 'report_cards.publish'],
 };
 
 /** Types réservés au directeur (configuration et décisions de conduite). */

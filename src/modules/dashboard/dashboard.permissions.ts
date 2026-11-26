@@ -56,3 +56,22 @@ export const redactPilotageByPermissions = <P extends Pilotage>(
     },
   };
 };
+
+/**
+ * Audit F2-U1-01 : `GET /dashboard/stats` servait la masse salariale et les revenus d'abonnements à tout compte
+ * `staff`, le filtrage par carte étant « appliqué côté front ». Même règle (Q8) que le pilotage : aucun chiffre sans la
+ * permission. Les blocs non autorisés sont OMIS de la réponse (le web les traite déjà comme absents).
+ * - salaires : `salary.view` ; abonnements : `subscriptions.view` ou `subscriptions.revenue` ;
+ * - présence des professeurs : `teachers.view` ou `attendance.view` ; des élèves : `students.view` ou `attendance.view`.
+ */
+export const redactStatsByPermissions = <S extends { teacherAttendance: unknown; studentAttendance: unknown; salaries: unknown; subscriptions: unknown }>(
+  stats: S,
+  has: HasPermission
+): Partial<S> => {
+  const result: Partial<S> = {};
+  if (has('teachers.view') || has('attendance.view')) result.teacherAttendance = stats.teacherAttendance as S['teacherAttendance'];
+  if (has('students.view') || has('attendance.view')) result.studentAttendance = stats.studentAttendance as S['studentAttendance'];
+  if (has('salary.view')) result.salaries = stats.salaries as S['salaries'];
+  if (has('subscriptions.view') || has('subscriptions.revenue')) result.subscriptions = stats.subscriptions as S['subscriptions'];
+  return result;
+};
