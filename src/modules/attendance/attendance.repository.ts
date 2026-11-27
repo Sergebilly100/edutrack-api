@@ -1197,6 +1197,8 @@ export class AttendanceRepository {
           WHERE n.type = 'student_absent_parent'
             AND n.related_id = ast.schedule_id
             AND n.recipient_phone = st.parent_phone
+            -- F2-U8-03 : borne sargable sur l'index (recipient_phone, type, created_at) ; la règle exacte reste la ligne suivante.
+            AND n.created_at >= ast.date::date - 7 AND n.created_at < ast.date::date + 3
             AND COALESCE(n.sent_at::date, n.created_at::date) = ast.date::date
             AND n.status <> 'failed'
         )

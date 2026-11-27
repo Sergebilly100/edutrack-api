@@ -5,6 +5,8 @@ import pg from 'pg';
 const url = process.env.DATABASE_URL!;
 if (!url.endsWith('127.0.0.1:55440/edutrack_u8')) throw new Error('refus : base non isolée (U8)');
 const SCHEMA = process.env.PERF_SCHEMA ?? 'school_perf';
+// Élèves par classe (défaut 40 : 1 600 élèves) ; l'exigence produit est 40 classes × 50 élèves ou plus.
+const PER_CLASS = Number(process.env.PERF_PER_CLASS ?? 40);
 const { createTenantSchema } = await import('../../src/shared/database/tenant-init.js');
 
 const pool = new pg.Pool({ connectionString: url, max: 2 });
@@ -44,7 +46,7 @@ await c(`INSERT INTO classes (name, level_id, school_year_id, is_active)
   FROM levels l CROSS JOIN generate_series(1,5) g WHERE l.order_index > 100`);
 await c(`INSERT INTO students (class_id, first_name, last_name, matricule, parent_phone, is_active)
   SELECT c.id, 'Eleve' || g, 'Perf' || c.name, 'PERF-' || row_number() OVER (), '22507' || lpad((10000000 + row_number() OVER ())::text, 8, '0'), true
-  FROM classes c CROSS JOIN generate_series(1,40) g WHERE c.name LIKE 'Classe %'`);
+  FROM classes c CROSS JOIN generate_series(1,${PER_CLASS}) g WHERE c.name LIKE 'Classe %'`);
 await c(`INSERT INTO enrollments (student_id, class_id, school_year_id, type, status)
   SELECT s.id, s.class_id, (SELECT id FROM school_years WHERE status='active'), 'new_registration', 'confirmed' FROM students s WHERE s.matricule LIKE 'PERF-%'`);
 await c(`INSERT INTO tuition_plans (level_id, school_year_id, total_amount, currency)

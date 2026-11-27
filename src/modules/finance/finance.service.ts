@@ -52,6 +52,9 @@ export class FinanceModuleError extends Error {
 }
 
 /** Fenêtre de rétrodatage d'un paiement saisi à la caisse (décision de Serge du 26/11/2026). */
+/** Lignes maximales d'un journal de caisse en PDF (F2-U7-01). */
+const CASH_JOURNAL_PDF_MAX_ROWS = 5_000;
+
 const PAYMENT_BACKDATE_MAX_DAYS = 30;
 
 const todayIso = (): string => new Date().toISOString().slice(0, 10);
@@ -630,6 +633,22 @@ export class FinanceService {
       className: context.class_name,
       editorName: context.editor_name,
     };
+  }
+
+  /**
+   * F2-U7-01 : le rendu PDF coûte ≈ 7 ms par ligne et bloque la boucle d'événements du worker (4,3 s à 10 000 lignes).
+   * Au-delà du plafond, la direction réduit la période (ou prend l'export Excel).
+   */
+  async assertCashJournalPdfSize(filter: CashJournalFilterInput): Promise<void> {
+    const summary = await this.repository.getCashJournalSummary(filter);
+    const total = FinanceRepository.toNumber(summary.total);
+    if (total > CASH_JOURNAL_PDF_MAX_ROWS) {
+      throw new FinanceModuleError(
+        `Ce journal contient ${total} lignes : le PDF est limité à ${CASH_JOURNAL_PDF_MAX_ROWS}. Réduisez la période ou exportez en Excel.`,
+        422,
+        'CASH_JOURNAL_TOO_LARGE'
+      );
+    }
   }
 
   async getPaginatedCashJournal(filter: CashJournalFilterInput & { page: number; limit: number }) {

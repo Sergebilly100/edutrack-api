@@ -146,11 +146,19 @@ const attendanceHistoryQuerySchema = z.object({
   days: z.coerce.number().int().min(1).max(30).default(7),
 });
 
+const HISTORY_DETAIL_MAX_DAYS = 92;
+const daysBetween = (from: string, to: string): number =>
+  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+
 const historyDetailQuerySchema = z.object({
   from: civilDateSchema,
   to: civilDateSchema,
 }).refine((value) => value.to >= value.from, {
   message: 'La date de fin doit être postérieure ou égale à la date de début.',
+  path: ['to'],
+}).refine((value) => daysBetween(value.from, value.to) <= HISTORY_DETAIL_MAX_DAYS, {
+  // F2-U8-04 : sans plafond, un an d'historique d'une grande école pèse plusieurs Mo (2,6 Mo mesurés).
+  message: `La période demandée ne peut pas dépasser ${HISTORY_DETAIL_MAX_DAYS} jours : réduisez-la ou utilisez l’export.`,
   path: ['to'],
 });
 

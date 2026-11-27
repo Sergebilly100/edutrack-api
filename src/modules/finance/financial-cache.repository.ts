@@ -42,7 +42,10 @@ export class FinancialCacheRepository {
    * Snapshot financier par élève pour une année, en une seule requête
    * (performance : pas de N+1 à 1000 élèves).
    */
-  async listStudentFinancialSnapshots(schoolYearId: string): Promise<StudentFinancialSnapshot[]> {
+  async listStudentFinancialSnapshots(schoolYearId: string, studentId?: string): Promise<StudentFinancialSnapshot[]> {
+    // F2-U2-06 : le filtre d'élève est posé DANS le SQL (périmètre et encaissements), pas sur le résultat de toute l'année.
+    const scopeStudent = studentId ? sql`AND s.id = ${studentId}::uuid` : sql``;
+    const coverageStudent = studentId ? sql`AND student_id = ${studentId}::uuid` : sql``;
     const result = await this.db.execute<{
       student_id: string;
       class_id: string | null;
@@ -69,6 +72,7 @@ export class FinancialCacheRepository {
         LEFT JOIN student_tuition_overrides sto
           ON sto.student_id = s.id AND sto.school_year_id = ${schoolYearId}::uuid AND sto.status = 'active'
         WHERE s.is_active = true
+          ${scopeStudent}
       ),
       coverage AS (
         SELECT student_id, school_year_id,
@@ -76,6 +80,7 @@ export class FinancialCacheRepository {
         FROM payments
         WHERE school_year_id = ${schoolYearId}::uuid
           AND status = 'confirmed'
+          ${coverageStudent}
         GROUP BY student_id, school_year_id
       )
       SELECT scope.student_id::text,
@@ -138,10 +143,8 @@ export class FinancialCacheRepository {
     studentId: string,
     schoolYearId: string
   ): Promise<StudentFinancialSnapshot[]> {
-    // Le calcul par lot est déjà borné par les index ; on réutilise la même
-    // logique SQL filtrée sur un élève pour garantir des chiffres identiques.
-    const all = await this.listStudentFinancialSnapshots(schoolYearId);
-    return all.filter((snapshot) => snapshot.studentId === studentId);
+    // Même requête que le calcul par lot, filtrée sur l'élève dans le SQL : chiffres identiques, coût constant.
+    return this.listStudentFinancialSnapshots(schoolYearId, studentId);
   }
 
   async upsertStudentStatuses(

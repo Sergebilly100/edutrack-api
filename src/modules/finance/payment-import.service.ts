@@ -271,10 +271,10 @@ export class PaymentImportService {
         touchedStudents.add(row.studentId);
         createdCount += 1;
       }
-      // Recalcul ciblé du cache financier pour chaque élève importé.
-      const cache = new FinancialCacheService(new FinancialCacheRepository(tx as FinanceDb));
-      for (const studentId of touchedStudents) {
-        await cache.recalcStudent(studentId, preview.schoolYearId);
+      // F2-U2-06 : un seul recalcul de l'année en fin d'import (un passage SQL + un rafraîchissement des
+      // totaux) au lieu d'un recalcul complet par élève importé (42 s pour 200 lignes à 3 000 élèves).
+      if (touchedStudents.size > 0) {
+        await new FinancialCacheService(new FinancialCacheRepository(tx as FinanceDb)).recalcAll(preview.schoolYearId);
       }
     });
     errors.sort((left, right) => left.rowNumber - right.rowNumber);

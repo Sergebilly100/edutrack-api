@@ -490,6 +490,10 @@ export default async function reportCardsController(
             statusCode: 403,
           });
         }
+        // F2-U8-16 : identifiant de bulletin mal formé = 400 (et non une erreur SQL en 500).
+        if (!z.string().uuid().safeParse(cardId).success) {
+          return reply.code(400).send({ error: 'Identifiant de bulletin invalide', code: 'VALIDATION_ERROR', statusCode: 400 });
+        }
 
         const detail = await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
           buildReportCardsService(tenantDb).getPublishedDetail(studentId, cardId)

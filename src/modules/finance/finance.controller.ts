@@ -344,6 +344,7 @@ export default async function financeController(
         reply.header('Content-Disposition', 'attachment; filename="journal-caisse.xlsx"');
         return reply.send(bytes);
       }
+      await withService(request, (service) => service.assertCashJournalPdfSize(filter));
       const job = await pdfQueue.add('cash-journal', {
         type: 'cash-journal', schemaName: request.claims!.schemaName,
         schoolYearId: query.school_year_id, from: query.from, to: query.to,

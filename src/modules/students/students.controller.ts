@@ -680,6 +680,10 @@ export default async function studentsController(
       try {
         const claims = request.claims!;
         const studentId = String((request.params as Record<string, unknown>).studentId ?? '');
+        // F2-U8-16 : un identifiant mal formé est un 400, pas une erreur SQL en 500.
+        if (!z.string().uuid().safeParse(studentId).success) {
+          return reply.code(400).send({ error: 'Identifiant élève invalide', code: 'VALIDATION_ERROR', statusCode: 400 });
+        }
         const role = claims.role;
 
         // Parent : explicitement exclu du PRD pour cette vue.

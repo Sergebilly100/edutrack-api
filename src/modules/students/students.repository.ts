@@ -993,6 +993,8 @@ export class StudentsRepository {
             FROM notifications_log n
             WHERE n.type = 'student_absent_parent'
               AND n.recipient_phone IN (s.parent_phone, s.parent_phone_2)
+              -- F2-U8-03 : borne sargable sur l'index (recipient_phone, type, created_at) ; la règle exacte reste la ligne suivante.
+              AND n.created_at >= a.date::date - 7 AND n.created_at < a.date::date + 3
               AND COALESCE(n.sent_at::date, n.created_at::date) = a.date::date
               AND (a.schedule_id IS NULL OR n.related_id = a.schedule_id)
               AND NOT EXISTS (
@@ -1259,6 +1261,8 @@ export class StudentsRepository {
           WHERE n.type = 'student_absent_parent'
             AND n.related_id = a.schedule_id
             AND n.recipient_phone = s.parent_phone
+            -- F2-U8-03 : borne sargable sur l'index (recipient_phone, type, created_at) ; la règle exacte reste la ligne suivante.
+            AND n.created_at >= a.date::date - 7 AND n.created_at < a.date::date + 3
             AND COALESCE(n.sent_at::date, n.created_at::date) = a.date::date
             AND NOT EXISTS (
               SELECT 1 FROM schedule_exceptions se
@@ -1314,6 +1318,8 @@ export class StudentsRepository {
         WHERE n.type = 'student_absent_parent'
           AND n.related_id = a.schedule_id
           AND n.recipient_phone = s.parent_phone
+          -- F2-U8-03 : borne sargable sur l'index (recipient_phone, type, created_at) ; la règle exacte reste la ligne suivante.
+          AND n.created_at >= a.date::date - 7 AND n.created_at < a.date::date + 3
           AND COALESCE(n.sent_at::date, n.created_at::date) = a.date::date
           AND NOT EXISTS (
             SELECT 1 FROM schedule_exceptions se
