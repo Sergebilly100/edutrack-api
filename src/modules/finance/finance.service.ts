@@ -1363,6 +1363,10 @@ export class FinanceService {
   async getReceiptPayload(paymentId: string) {
     const payment = await this.repository.getReceiptContext(paymentId);
     if (!payment) throw new FinanceModuleError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
+    // F2-U7-02 (Q2-U3 : refus) : un paiement annulé n'a pas de reçu. Même garde pour la route et le worker PDF.
+    if (payment.status === 'cancelled') {
+      throw new FinanceModuleError('Ce paiement a été annulé : aucun reçu ne peut être édité.', 409, 'PAYMENT_CANCELLED');
+    }
     const status = await this.getFinancialStatusForYear(payment.student_id, payment.school_year_id);
     // Situation APRÈS ce paiement : mêmes mouvements chronologiques et même règle que le relevé de compte
     // (calculateRunningBalances) ; le total dû tient compte des remises comme le détail financier de l'élève.

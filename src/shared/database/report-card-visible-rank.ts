@@ -1,12 +1,15 @@
 import { sql, type SQL } from 'drizzle-orm';
 
-/** Rang dense sur les moyennes générales actuelles, arrondies comme celles du bulletin. */
-export const currentGeneralRank = (studentId: SQL, classId: SQL, gradingPeriodId: SQL) => sql<number | null>`(
+/**
+ * Rang dense sur les moyennes actuelles d'une période, arrondies comme celles du bulletin.
+ * `subjectId` nul : moyenne générale ; sinon moyenne de cette matière (F2-U3-03).
+ */
+const currentPeriodRank = (studentId: SQL, classId: SQL, gradingPeriodId: SQL, subjectId: SQL | null) => sql<number | null>`(
   SELECT (
     SELECT COUNT(DISTINCT ROUND(peer_average.average, 2))::int + 1
     FROM student_period_averages peer_average
     WHERE peer_average.grading_period_id = current_average.grading_period_id
-      AND peer_average.subject_id IS NULL
+      AND peer_average.subject_id IS NOT DISTINCT FROM current_average.subject_id
       AND ROUND(peer_average.average, 2) > ROUND(current_average.average, 2)
       AND EXISTS (
         SELECT 1
@@ -25,8 +28,16 @@ export const currentGeneralRank = (studentId: SQL, classId: SQL, gradingPeriodId
   FROM student_period_averages current_average
   WHERE current_average.student_id = ${studentId}
     AND current_average.grading_period_id = ${gradingPeriodId}
-    AND current_average.subject_id IS NULL
+    AND current_average.subject_id ${subjectId === null ? sql`IS NULL` : sql`= ${subjectId}`}
 )`;
+
+/** Rang dense sur les moyennes générales actuelles, arrondies comme celles du bulletin. */
+export const currentGeneralRank = (studentId: SQL, classId: SQL, gradingPeriodId: SQL) =>
+  currentPeriodRank(studentId, classId, gradingPeriodId, null);
+
+/** Rang dense d'une matière sur les moyennes actuelles de la classe (dossier élève, F2-U3-03). */
+export const currentSubjectRank = (studentId: SQL, classId: SQL, gradingPeriodId: SQL, subjectId: SQL) =>
+  currentPeriodRank(studentId, classId, gradingPeriodId, subjectId);
 
 /** Élève confirmé dans la classe du bulletin pair (alias `peer`). */
 const confirmedPeer = sql`EXISTS (

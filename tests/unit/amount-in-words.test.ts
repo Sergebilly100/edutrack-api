@@ -72,6 +72,8 @@ describe('amountInWordsFcfa', () => {
     [1, 'un franc CFA'],
     [2, 'deux francs CFA'],
     [21, 'vingt et un francs CFA'],
+    // F2-U7-04 réfuté : « francs » prend le pluriel dès que le montant dépasse 1, même quand il se termine par « un ».
+    [1_000_001, 'un million un francs CFA'],
     [71, 'soixante et onze francs CFA'],
     [80, 'quatre-vingts francs CFA'],
     [81, 'quatre-vingt-un francs CFA'],

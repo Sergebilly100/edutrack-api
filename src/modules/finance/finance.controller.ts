@@ -602,10 +602,12 @@ export default async function financeController(
     '/api/v1/payments/:id/receipt',
     { preHandler: requirePermission('payments.view') },
     async (request, reply) => {
-      const { id } = paymentIdParamsSchema.parse(request.params);
-      await withService(request, (service) => service.getReceiptPayload(id));
-      const jobId = await enqueueReceipt(pdfQueue, request.claims!.schemaName, id);
-      return reply.code(202).send({ jobId });
+      try {
+        const { id } = paymentIdParamsSchema.parse(request.params);
+        await withService(request, (service) => service.getReceiptPayload(id));
+        const jobId = await enqueueReceipt(pdfQueue, request.claims!.schemaName, id);
+        return reply.code(202).send({ jobId });
+      } catch (error) { return handleError(request, reply, error); }
     }
   );
 
@@ -796,6 +798,8 @@ export default async function financeController(
       const { studentId, id } = parentReceiptParamsSchema.parse(request.params);
       checkStudentAccess(request, studentId);
       await withService(request, (service) => service.assertPaymentBelongsToStudent(id, studentId));
+      // F2-U7-02 : même refus que côté école pour un paiement annulé (la route ne met pas en file un travail voué à l'échec).
+      await withService(request, (service) => service.getReceiptPayload(id));
       const jobId = await enqueueReceipt(pdfQueue, request.claims!.schemaName, id, request.parentId!);
       return reply.code(202).send({ jobId });
     } catch (error) { return handleError(request, reply, error); }

@@ -239,6 +239,10 @@ export class AcademicGradingService {
       );
     }
 
+    for (const { assignment, subject } of currentSubjects) {
+      await this.assertCoefficientEditable(subject, assignment.coefficient);
+    }
+
     try {
       const subjects = [];
       for (const { assignment } of currentSubjects) {
@@ -274,8 +278,24 @@ export class AcademicGradingService {
     }
   }
 
+  /**
+   * F2-U3-04 (Q2-U3-2) : le coefficient d'une matière est figé dès la première évaluation de l'année scolaire en cours.
+   * Avant, il se modifie librement (aucune moyenne ne l'a encore utilisé) ; après, 409.
+   */
+  private async assertCoefficientEditable(subject: { id: string; coefficient: number } | null, nextCoefficient: number | undefined) {
+    if (!subject || nextCoefficient === undefined || Number(nextCoefficient) === Number(subject.coefficient)) return;
+    if (await this.repository.subjectHasEvaluationsInActiveYear(subject.id)) {
+      throw new AcademicGradingError(
+        'Le coefficient de cette matière ne peut plus changer : des évaluations de l’année en cours l’ont déjà utilisé.',
+        409,
+        'SUBJECT_COEFFICIENT_LOCKED'
+      );
+    }
+  }
+
   async updateSubject(id: string, input: UpdateSubjectInput) {
     try {
+      await this.assertCoefficientEditable(await this.repository.findSubject(id), input.coefficient);
       const subject = await this.repository.updateSubject(id, {
         ...input,
         ...(input.name ? { name: canonicalizeSubject(input.name) } : {}),
@@ -761,12 +781,14 @@ export class AcademicGradingService {
     const evaluation = await this.ownedScheduledEvaluation(evaluationId, teacherId, { allowSpontaneous: true });
     await this.assertSubjectOpen(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId);
     const grades = await this.repository.listEvaluationGrades(evaluationId);
-    // L'instantané (évaluation + notes) reste dans le journal, qui n'est jamais modifié.
+    // F2-U3-05 : les bonus / malus rattachés redeviennent « en attente » ; le journal nomme ceux qui sont détachés.
+    const detachedAdjustments = await this.repository.listEvaluationAdjustments(evaluationId);
+    // L'instantané (évaluation + notes + bonus détachés) reste dans le journal, qui n'est jamais modifié.
     await this.repository.appendAudit({
       actorUserId: userId, classId: evaluation.classId, subjectId: evaluation.subjectId,
       gradingPeriodId: evaluation.gradingPeriodId, evaluationId,
       claimId: await this.repository.activeCorrectionClaimId(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId),
-      operation: 'evaluation_deleted', oldValue: { evaluation, grades }, newValue: null,
+      operation: 'evaluation_deleted', oldValue: { evaluation, grades, detachedAdjustments }, newValue: null,
     });
     await this.repository.deleteEvaluation(evaluationId);
     await this.recalculateEvaluationStudents(grades.map((grade) => grade.studentId), evaluation.gradingPeriodId, evaluation.subjectId);

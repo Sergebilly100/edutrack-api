@@ -187,6 +187,23 @@ export class AcademicGradingRepository {
     return row ? mapSubject(row) : null;
   }
 
+  /**
+   * F2-U3-04 : une évaluation de l'année scolaire en cours existe pour cette matière ? Le coefficient
+   * est alors figé (les moyennes générales stockées l'ont déjà utilisé).
+   */
+  async subjectHasEvaluationsInActiveYear(subjectId: string): Promise<boolean> {
+    const result = await this.db.execute<{ found: boolean }>(sql`
+      SELECT EXISTS (
+        SELECT 1
+        FROM evaluations e
+        INNER JOIN grading_periods gp ON gp.id = e.grading_period_id
+        INNER JOIN school_years sy ON sy.id = gp.school_year_id AND sy.status = 'active'
+        WHERE e.subject_id = ${subjectId}::uuid
+      ) AS found
+    `);
+    return rows(result)[0]?.found === true;
+  }
+
   async createSubject(input: CreateSubjectInput & { name: string }): Promise<SubjectItem> {
     const result = await this.db.execute<SubjectRow>(sql`
       WITH inserted AS (
@@ -860,6 +877,15 @@ export class AcademicGradingRepository {
   }
 
   /** Les notes partent avec l'évaluation (ON DELETE CASCADE) ; le journal, sans clé étrangère, reste intact (0109). */
+  /** Bonus / malus rattachés à un devoir : ils redeviennent « en attente » quand il est supprimé (ON DELETE SET NULL, 0110). */
+  async listEvaluationAdjustments(evaluationId: string): Promise<Array<{ id: string; studentId: string; points: number }>> {
+    const result = await this.db.execute<{ id: string; student_id: string; points: string }>(sql`
+      SELECT id::text, student_id::text, points::text FROM grade_adjustments
+      WHERE evaluation_id = ${evaluationId}::uuid ORDER BY id
+    `);
+    return rows(result).map((row) => ({ id: row.id, studentId: row.student_id, points: decimal(row.points) }));
+  }
+
   async deleteEvaluation(id: string): Promise<void> {
     await this.db.execute(sql`DELETE FROM evaluations WHERE id = ${id}::uuid`);
   }

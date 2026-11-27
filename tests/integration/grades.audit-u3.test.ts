@@ -428,8 +428,8 @@ describe('F2-U3-03 - rang de matière du résultat annuel d’un élève', () =>
 // F2-U3-04 : une matière dont on change le coefficient après calcul laisse des moyennes générales périmées
 // ---------------------------------------------------------------------------------------------------------------------
 
-describe('F2-U3-04 - coefficient de matière modifié après calcul (caractérisation, Q2-U3-2)', () => {
-  it('la moyenne générale stockée ne suit pas le nouveau coefficient (seul le bulletin le recalcule)', async () => {
+describe('F2-U3-04 - coefficient de matière figé dès la première évaluation de l’année (Q2-U3-2)', () => {
+  it('refusé (409) une fois qu’une évaluation existe : la moyenne générale stockée reste cohérente', async () => {
     const scenario = await createScenario(`coef-${randomBytes(2).toString('hex')}`, 1);
     const [studentId] = scenario.students;
     const mathsEvaluation = await newEvaluation(scenario, scenario.maths, 'Maths 1');
@@ -439,12 +439,19 @@ describe('F2-U3-04 - coefficient de matière modifié après calcul (caractéris
       await grade(service, frenchEvaluation, studentId!, 16);
     });
     expect((await storedAverages(studentId!, scenario.periodId)).general).toBe(12); // (10 × 2 + 16) / 3
-    await withService((service) => service.updateSubject(scenario.maths, { coefficient: 1 } as never));
-    const stored = await storedAverages(studentId!, scenario.periodId);
-    // Le bulletin (computeWeightedGeneralAverage avec le coefficient actuel) donnerait 13 ; le stock lu par le tableau
-    // de bord, le dossier et la moyenne annuelle de la dernière période garde 12.
-    expect(computeWeightedGeneralAverage([{ average: 10, coefficient: 1 }, { average: 16, coefficient: 1 }])).toBe(13);
-    expect(stored.general).toBe(12);
+    await expect(withService((service) => service.updateSubject(scenario.maths, { coefficient: 1 } as never)))
+      .rejects.toMatchObject({ statusCode: 409, code: 'SUBJECT_COEFFICIENT_LOCKED' });
+    expect((await storedAverages(studentId!, scenario.periodId)).general).toBe(12);
+  });
+
+  it('libre tant qu’aucune évaluation de l’année n’existe ; un coefficient inchangé n’est jamais refusé', async () => {
+    const scenario = await createScenario(`coef2-${randomBytes(2).toString('hex')}`, 1);
+    const updated = await withService((service) => service.updateSubject(scenario.maths, { coefficient: 3 } as never));
+    expect(updated.coefficient).toBe(3);
+    await newEvaluation(scenario, scenario.maths, 'Maths 1');
+    await expect(withService((service) => service.updateSubject(scenario.maths, { coefficient: 3 } as never))).resolves.toBeDefined();
+    await expect(withService((service) => service.updateSubject(scenario.maths, { coefficient: 4 } as never)))
+      .rejects.toMatchObject({ code: 'SUBJECT_COEFFICIENT_LOCKED' });
   });
 });
 

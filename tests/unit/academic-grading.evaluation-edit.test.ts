@@ -27,6 +27,7 @@ const repository = {
   updateEvaluation: vi.fn(),
   deleteEvaluation: vi.fn(),
   listEvaluationGrades: vi.fn(),
+  listEvaluationAdjustments: vi.fn(),
   lockClassPeriod: vi.fn(),
   findGradingPeriod: vi.fn(),
   getClassScope: vi.fn(),
@@ -72,6 +73,7 @@ beforeEach(() => {
     { studentId: ids.studentA, score: 12, maxScore: 20 },
     { studentId: ids.studentB, score: 8, maxScore: 20 },
   ]);
+  repository.listEvaluationAdjustments.mockResolvedValue([{ id: 'adj-1', studentId: ids.studentA, points: 2 }]);
   repository.findGradingPeriod.mockResolvedValue(period);
   repository.getClassScope.mockResolvedValue({
     id: ids.schoolClass, levelId: ids.level, schoolYearId: ids.schoolYear, schoolYearStatus: 'active', isActive: true,
@@ -168,7 +170,11 @@ describe('AcademicGradingService.deleteEvaluation', () => {
     expect(result).toEqual({ deleted: true, deletedGrades: 2 });
     expect(repository.appendAudit).toHaveBeenCalledWith(expect.objectContaining({
       operation: 'evaluation_deleted',
-      oldValue: expect.objectContaining({ evaluation, grades: expect.any(Array) }),
+      oldValue: expect.objectContaining({
+        evaluation,
+        grades: expect.any(Array),
+        detachedAdjustments: [{ id: 'adj-1', studentId: ids.studentA, points: 2 }],
+      }),
     }));
     expect(repository.deleteEvaluation).toHaveBeenCalledWith(ids.evaluation);
     const deleteOrder = repository.deleteEvaluation.mock.invocationCallOrder[0]!;

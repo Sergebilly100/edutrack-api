@@ -215,8 +215,10 @@ describe('#16 reçus et PDF financiers', () => {
     const { buildFinanceService } = await import('../../src/modules/finance/finance.service.js');
     const payload = await withTenantSchema(TEST_SCHEMA_NAME, (db) => buildFinanceService(db).getReceiptPayload(paymentId)).catch((e: unknown) => ({ error: String(e) }));
     const route = await request().post(`/api/v1/payments/${paymentId}/receipt`).set(headers);
-    // Attendu sûr : refus (404/409) ou mention « ANNULÉ » dans la charge utile.
-    expect(route.status, `route ${route.status} ; charge utile ${JSON.stringify(payload)}`).not.toBe(202);
+    // Décision (Fix-Lot 6) : un paiement annulé n'a pas de reçu - 409 PAYMENT_CANCELLED, route comme worker.
+    expect(route.status, `route ${route.status} ; charge utile ${JSON.stringify(payload)}`).toBe(409);
+    expect(route.body.code).toBe('PAYMENT_CANCELLED');
+    expect(JSON.stringify(payload)).toContain('annulé');
   }, 60_000);
 
   it('contrôle : un reçu valide porte montant, cumul et reste cohérents avec le relevé', async () => {

@@ -1,4 +1,5 @@
 import { getCountryName, getDemonym } from '../utils/nationality.js';
+import { roundHalfUp } from '../utils/rounding.js';
 
 /**
  * Formats d'affichage du bulletin (fr-FR). Fonctions pures : aucune donnée n'est recalculée,
@@ -14,7 +15,8 @@ const toSex = (value: string | null | undefined): Sex | null => (value === 'M' |
 /** `14,65` : deux décimales, virgule. */
 export const formatDecimal = (value: number | null | undefined, digits = 2): string => {
   if (value === null || value === undefined || !Number.isFinite(value)) return EMPTY_VALUE;
-  return value.toFixed(digits).replace('.', ',');
+  // Arrondi décimal (demi vers le haut) : identique au SQL et au portail parent (F2-U3-01).
+  return roundHalfUp(value, digits).toFixed(digits).replace('.', ',');
 };
 
 /** Coefficient : `2`, `2,5` (sans décimale inutile). */

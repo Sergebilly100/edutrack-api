@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { annualGeneralAverage } from '../../shared/database/annual-average.js';
-import { currentGeneralRank, periodAverageTied } from '../../shared/database/report-card-visible-rank.js';
+import { currentGeneralRank, currentSubjectRank, periodAverageTied } from '../../shared/database/report-card-visible-rank.js';
 import type { EnrollmentStatus, EnrollmentType, StudentDocumentStatus } from './enrollments.types.js';
 
 type Db = NodePgDatabase<Record<string, unknown>>;
@@ -411,6 +411,8 @@ export class EnrollmentsRepository {
         SELECT spa.id::text, gp.id::text AS grading_period_id, gp.label AS period_label, sub.name AS subject_name,
                spa.average::text,
                CASE
+                 WHEN spa.subject_id IS NOT NULL AND student_enrollment.class_id IS NOT NULL THEN
+                   ${currentSubjectRank(sql`spa.student_id`, sql`student_enrollment.class_id`, sql`gp.id`, sql`spa.subject_id`)}
                  WHEN spa.subject_id IS NOT NULL THEN spa.rank
                  WHEN student_enrollment.class_id IS NOT NULL THEN
                    ${currentGeneralRank(sql`spa.student_id`, sql`student_enrollment.class_id`, sql`gp.id`)}

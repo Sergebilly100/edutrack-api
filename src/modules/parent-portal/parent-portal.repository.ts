@@ -241,7 +241,13 @@ export class ParentPortalRepository {
             AND NOT EXISTS (
               SELECT 1
               FROM eligible_students eligible
-              LEFT JOIN evaluation_grades entered
+              -- « Saisi » = une note OU un statut Absent / Dispensé (0114), comme côté professeur (F2-U3-02) :
+              -- un seul élève absent ne doit pas cacher le devoir aux parents de toute la classe.
+              LEFT JOIN (
+                SELECT id, evaluation_id, student_id FROM evaluation_grades
+                UNION ALL
+                SELECT id, evaluation_id, student_id FROM evaluation_grade_statuses
+              ) entered
                 ON entered.evaluation_id = evaluation.id
                 AND entered.student_id = eligible.id
               WHERE entered.id IS NULL

@@ -2,6 +2,7 @@ import { formatTeacherLabel } from '../../shared/pdf/report-card-format.js';
 import { emit } from '../../shared/events/event-bus.js';
 import { ACTIVE_CLAIM_STATUSES, CLASS_CYCLE_CLAIM_STATUSES, ReportCardsRepository } from './report-cards.repository.js';
 import type { ReportCardPdfPayload, ReportCardLinePayload } from '../../shared/pdf/index.js';
+import { roundHalfUp } from '../../shared/utils/rounding.js';
 import type { ClassReadiness, ReportCardDetail } from './report-cards.types.js';
 
 export class ReportCardsModuleError extends Error {
@@ -20,7 +21,7 @@ export class ReportCardsModuleError extends Error {
 /** Rangs denses sur la moyenne visible à deux décimales du bulletin. */
 export const computeRankMap = (entries: Array<{ key: string; value: number }>): Map<string, number> => {
   const sorted = entries
-    .map((entry) => ({ ...entry, displayedValue: Number(entry.value.toFixed(2)) }))
+    .map((entry) => ({ ...entry, displayedValue: roundHalfUp(entry.value, 2) }))
     .sort((a, b) => b.displayedValue - a.displayedValue);
   const ranks = new Map<string, number>();
   let currentRank = 1;
