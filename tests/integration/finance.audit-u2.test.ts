@@ -198,23 +198,40 @@ describe('F2-U2-02 - remise et échéancier ne prennent pas le verrou de la cais
   }, 30_000);
 });
 
-describe('F2-U2-03 - élève à 100 % de remise (boursier) : l\'inscription ne peut plus être confirmée', () => {
-  it('caractérisation : confirm-payment refuse « rien à payer » alors que la remise est acceptée', async () => {
+describe('F2-U2-03 - élève à 100 % de remise (boursier) : confirmation sans encaissement (Q2-U2-1)', () => {
+  it('l\'encaissement reste refusé (rien à payer), la confirmation sans paiement aboutit : aucun paiement, un événement journalisé', async () => {
     const scenario = await createScenario(`bo${Date.now()}`, 'pending_cashier');
     const discount = await request().post('/api/v1/tuition/overrides').set(scenario.headers).send({
       studentId: scenario.studentId, schoolYearId: scenario.schoolYearId, discountAmount: 100_000, reason: 'Bourse intégrale',
     });
-    const confirm = await request().post(`/api/v1/enrollments/${scenario.enrollmentId}/confirm-payment`).set(scenario.headers).send({
+    expect(discount.status, JSON.stringify(discount.body)).toBe(201);
+    const payAttempt = await request().post(`/api/v1/enrollments/${scenario.enrollmentId}/confirm-payment`).set(scenario.headers).send({
       amount: 1, method: 'cash', schoolReceiptReference: `BOURSE-${Date.now()}`,
     });
-    // Comportement constaté (vert) : remise 201, confirmation 409 ENROLLMENT_NOTHING_TO_PAY. Si le produit
-    // décide de permettre l'inscription sans encaissement, ce test doit être réécrit (Q2-U2-1).
-    expect({ remise: discount.status, confirmation: confirm.status, code: confirm.body?.code ?? confirm.body?.error?.code }).toEqual({
-      remise: 201, confirmation: 409, code: 'ENROLLMENT_NOTHING_TO_PAY',
-    });
+    expect({ status: payAttempt.status, code: payAttempt.body?.code ?? payAttempt.body?.error?.code }).toEqual({ status: 409, code: 'ENROLLMENT_NOTHING_TO_PAY' });
+
+    const confirm = await request().post(`/api/v1/enrollments/${scenario.enrollmentId}/confirm-without-payment`).set(scenario.headers).send({});
+    expect(confirm.status, JSON.stringify(confirm.body)).toBe(200);
+    const [row] = await queryTenant<{ status: string }>(`SELECT status FROM ${tenantTable('enrollments')} WHERE id = $1::uuid`, [scenario.enrollmentId]);
+    expect(row!.status).toBe('confirmed');
+    const payments = await queryTenant<{ n: string }>(`SELECT COUNT(*)::text AS n FROM ${tenantTable('payments')} WHERE student_id = $1::uuid`, [scenario.studentId]);
+    expect(payments[0]!.n).toBe('0');
+    const [event] = await queryPublic<{ n: string }>(
+      `SELECT COUNT(*)::text AS n FROM public.audit_financial_events WHERE action = 'enrollment.confirmed_without_payment' AND payload_after->>'enrollmentId' = $1`, [scenario.enrollmentId]
+    );
+    expect(event!.n).toBe('1');
+    // Déjà confirmée : plus de seconde confirmation.
+    const again = await request().post(`/api/v1/enrollments/${scenario.enrollmentId}/confirm-without-payment`).set(scenario.headers).send({});
+    expect(again.status).toBe(409);
+  }, 40_000);
+
+  it('refuse la confirmation sans paiement tant qu\'il reste un montant à encaisser (409)', async () => {
+    const scenario = await createScenario(`bo2${Date.now()}`, 'pending_cashier');
+    const response = await request().post(`/api/v1/enrollments/${scenario.enrollmentId}/confirm-without-payment`).set(scenario.headers).send({});
+    expect({ status: response.status, code: response.body?.code ?? response.body?.error?.code }).toEqual({ status: 409, code: 'ENROLLMENT_HAS_REMAINING_DUE' });
     const [row] = await queryTenant<{ status: string }>(`SELECT status FROM ${tenantTable('enrollments')} WHERE id = $1::uuid`, [scenario.enrollmentId]);
     expect(row!.status).toBe('pending_cashier');
-  }, 30_000);
+  }, 40_000);
 });
 
 describe('F2-U2-04 - le minimum de caisse fixé avec un accord est absent du journal des modifications financières', () => {

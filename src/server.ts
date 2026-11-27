@@ -21,6 +21,7 @@ import {
 
 import { assertRequiredSecrets } from './shared/utils/required-secrets.js';
 import { assertNoMockNotificationsInProduction } from './shared/config/mock-notifications.js';
+import { assertNoSharedImportPasswordInProduction } from './shared/config/shared-import-password.js';
 import { createRequestPathRedis } from './shared/cache/request-redis.js';
 import { rateLimitPluginOptions } from './shared/utils/rate-limit.js';
 import { resolveTrustProxy } from './shared/utils/trust-proxy.js';
@@ -33,6 +34,8 @@ import { initWebPush } from './shared/push/web-push.js';
 assertRequiredSecrets();
 // Audit F2-U6-12 : pas d'envoi factice (SMS_MOCK / EMAIL_MOCK) en production sans autorisation explicite.
 assertNoMockNotificationsInProduction();
+// Audit F2-U7-08 : pas de mot de passe commun pour les professeurs importés en production.
+assertNoSharedImportPasswordInProduction();
 initSentry();
 initWebPush();
 

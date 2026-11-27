@@ -18,6 +18,7 @@
 import 'dotenv/config';
 import { Pool, type PoolClient } from 'pg';
 
+import { adminSchemaName } from '../auth/platform-admin-schema.js';
 import { verifyConductMigrationContract } from './conduct-migration-contract.js';
 import { shouldApplyFinancialWaiverMigration } from './financial-waiver-migration.js';
 import { applyTenantMigrations, loadMigrationFiles, pendingMigrations } from './migration-runner.js';
@@ -48,7 +49,17 @@ const targetSchemas = async (pool: Pool): Promise<string[]> => {
     SELECT t.schema_name FROM public.tenants t
     JOIN pg_namespace n ON n.nspname = t.schema_name
     ORDER BY t.schema_name`);
-  return result.rows.map((row) => row.schema_name);
+  const schemas = result.rows.map((row) => row.schema_name);
+  // Le schéma du super-admin n'est pas une école (aucune ligne dans `public.tenants`) mais suit les mêmes migrations.
+  const admin = adminSchemaName();
+  const adminExists = await pool.query(`SELECT 1 FROM pg_namespace WHERE nspname = $1`, [admin]);
+  return adminExists.rowCount && !schemas.includes(admin) ? [admin, ...schemas] : schemas;
+};
+
+/** Base vide (F2-U0-09) : `public.tenants` n'existe pas. Message clair au lieu d'une erreur SQL. */
+const assertDatabaseInstalled = async (pool: Pool): Promise<boolean> => {
+  const result = await pool.query<{ present: boolean }>(`SELECT to_regclass('public.tenants') IS NOT NULL AS present`);
+  return result.rows[0]?.present === true;
 };
 
 const withClient = async <T,>(pool: Pool, run: (client: PoolClient) => Promise<T>): Promise<T> => {
@@ -61,6 +72,10 @@ const main = async (): Promise<number> => {
   pool.on('error', (error) => console.error('[migrations] connexion perdue :', error.message));
   const lockClient = await pool.connect();
   try {
+    if (!ALL_SCHEMAS && !(await assertDatabaseInstalled(pool))) {
+      console.error('Base vierge : `public.tenants` n\'existe pas. Lancer d\'abord `npm run db:bootstrap` (en production : node shared/database/bootstrap-database.js).');
+      return 4;
+    }
     const files = (await loadMigrationFiles()).filter((file) => !fromMigration || file.name.slice(0, 4) >= fromMigration);
     const schemas = await targetSchemas(pool);
     console.log(`${schemas.length} école(s) ciblée(s)${ALL_SCHEMAS ? ' (tous les schémas non système)' : ''}, ${files.length} migration(s) connue(s).`);

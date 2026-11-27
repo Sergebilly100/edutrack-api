@@ -299,10 +299,10 @@ describe('F-T7-39 - clôture d\'une action réservée au directeur', () => {
       `INSERT INTO ${tenantTable('position_assignments')} (user_id, position_id, assigned_by) VALUES ($1::uuid, $2::uuid, $3::uuid)`,
       [context.staffUserId, position!.id, context.directorUserId]
     );
-    await queryTenant(`DELETE FROM ${tenantTable('dashboard_action_items')} WHERE type = 'config_rooms'`);
+    await queryTenant(`DELETE FROM ${tenantTable('dashboard_action_items')} WHERE type = 'spontaneous_grade_high'`);
     const [item] = await queryTenant<{ id: string }>(
       `INSERT INTO ${tenantTable('dashboard_action_items')} (type, reference_id, priority, message)
-       VALUES ('config_rooms', NULL, 'low', 'Audit T7h') RETURNING id::text`
+       VALUES ('spontaneous_grade_high', NULL, 'low', 'Audit T7h') RETURNING id::text`
     );
     try {
       const staff = { authorization: `Bearer ${await signAccessToken({

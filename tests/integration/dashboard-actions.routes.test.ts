@@ -35,7 +35,7 @@ describe('dashboard action items integration (7b)', () => {
     expect(Array.isArray(response.body.academic)).toBe(true);
   });
 
-  it('calcule les moyennes et comptes de notes depuis les données brutes de la période', async () => {
+  it('calcule les moyennes (stock de la période) et les comptes de notes (notes brutes)', async () => {
     const headers = await getAuthHeaders('director');
     const context = getSeedContext();
     const shortSuffix = suffix.slice(-10);
@@ -84,6 +84,14 @@ describe('dashboard action items integration (7b)', () => {
       `INSERT INTO ${tenantTable('evaluation_grades')} (evaluation_id, student_id, score, max_score)
        VALUES ($1::uuid, $2::uuid, 16, 20), ($1::uuid, $3::uuid, 8, 20)`,
       [evaluation[0]!.id, students[0]!.id, students[1]!.id]
+    );
+    // Les moyennes du pilotage viennent du stock `student_period_averages` (écrit par le calcul des notes, F2-U0-03) :
+    // l'insertion directe de notes ne le remplit pas, on y pose donc les moyennes générales et par matière de la période.
+    await queryTenant(
+      `INSERT INTO ${tenantTable('student_period_averages')} (student_id, subject_id, grading_period_id, average)
+       VALUES ($1::uuid, NULL, $3::uuid, 16), ($2::uuid, NULL, $3::uuid, 8),
+              ($1::uuid, $4::uuid, $3::uuid, 16), ($2::uuid, $4::uuid, $3::uuid, 8)`,
+      [students[0]!.id, students[1]!.id, period[0]!.id, subject[0]!.id]
     );
 
     const response = await request()

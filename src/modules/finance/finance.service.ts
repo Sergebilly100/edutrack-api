@@ -64,7 +64,7 @@ export type FinancialActor = { userId: string; role: string };
 const STUDENT_HISTORY_ACTIONS = [
   'tuition.override.created', 'tuition.override.withdrawn',
   'tuition.student_schedule.created', 'tuition.student_schedule.updated', 'tuition.student_schedule.reset',
-  'payment.backdated',
+  'payment.backdated', 'enrollment.confirmed_without_payment',
 ] as const;
 
 /** Plan de frais tel qu'il est journalisé (montants et échéances, sans identifiants internes). */
@@ -897,6 +897,52 @@ export class FinanceService {
         } : null,
         subscription,
       };
+    });
+  }
+
+  /**
+   * F2-U2-03 (Q2-U2-1, décision du 27/11/2026) : un élève dont le reste dû est NUL (bourse à 100 %, montant personnalisé 0,
+   * ou scolarité déjà soldée) se confirme sans encaissement : aucun paiement ni reçu n'est créé. Le motif de la remise est déjà
+   * obligatoire et journalisé à l'accord ; la confirmation elle-même est consignée (`enrollment.confirmed_without_payment`).
+   * Refusé s'il reste un montant à encaisser (409 `ENROLLMENT_HAS_REMAINING_DUE`).
+   */
+  async confirmEnrollmentWithoutPayment(input: { enrollmentId: string; actorUserId: string; actorRole: string }) {
+    return this.repository.db.transaction(async (tx) => {
+      const repository = new FinanceRepository(tx as FinanceDb);
+      const enrollment = await repository.lockEnrollment(input.enrollmentId);
+      if (!enrollment) throw new FinanceModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+      if (!['pending_cashier', 'pending_dossier'].includes(enrollment.status)) {
+        throw new FinanceModuleError('Payment cannot be confirmed for this enrollment', 409, 'PAYMENT_CONFIRMATION_BLOCKED');
+      }
+      await repository.lockStudentYearPayments(enrollment.student_id, enrollment.school_year_id);
+      const due = await this.amountDueWith(repository, enrollment.student_id, enrollment.school_year_id, true);
+      const alreadyPaid = await repository.getConfirmedPaid(enrollment.student_id, enrollment.school_year_id);
+      const remainingDue = Math.max(0, Math.round((due.totalDue - alreadyPaid) * 100) / 100);
+      if (remainingDue > 0) {
+        throw new FinanceModuleError(
+          `Il reste ${remainingDue} FCFA à encaisser : utilisez l'encaissement.`,
+          409,
+          'ENROLLMENT_HAS_REMAINING_DUE'
+        );
+      }
+      await repository.confirmEnrollment(input.enrollmentId, input.actorUserId);
+      await repository.recordFinancialAudit({
+        actorUserId: input.actorUserId,
+        actorRole: input.actorRole,
+        action: 'enrollment.confirmed_without_payment',
+        before: null,
+        after: {
+          enrollmentId: input.enrollmentId,
+          studentId: enrollment.student_id,
+          schoolYearId: enrollment.school_year_id,
+          totalDue: due.totalDue,
+          confirmedPaid: alreadyPaid,
+        },
+      });
+      await invalidateSchoolDerivedStudent(tx as FinanceDb, enrollment.student_id, enrollment.school_year_id);
+      await new FinancialCacheService(new FinancialCacheRepository(tx as FinanceDb))
+        .recalcStudent(enrollment.student_id, enrollment.school_year_id);
+      return { confirmed: true as const, totalDue: due.totalDue, confirmedPaid: alreadyPaid };
     });
   }
 

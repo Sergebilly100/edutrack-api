@@ -152,6 +152,16 @@ export default async function enrollmentsController(
     catch (error) { return handleError(request, reply, error); }
   });
 
+  // F2-U2-03 : élève sans rien à payer (bourse à 100 %, scolarité soldée) : confirmation sans paiement ni reçu.
+  app.post('/api/v1/enrollments/:id/confirm-without-payment', { preHandler: requirePermission('enrollments.confirm_payment') }, async (request, reply) => {
+    try {
+      const { id } = uuidParamsSchema.parse(request.params);
+      const result = await withService(request, (service) =>
+        service.confirmWithoutPayment(id, { userId: request.user!.userId, role: request.claims!.role }));
+      return reply.send(result);
+    } catch (error) { return handleError(request, reply, error); }
+  });
+
   app.post('/api/v1/enrollments/:id/confirm-payment', { preHandler: requirePermission('enrollments.confirm_payment') }, async (request, reply) => {
     try {
       const { id } = uuidParamsSchema.parse(request.params);

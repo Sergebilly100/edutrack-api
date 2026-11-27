@@ -1,193 +1,80 @@
-# IvoirEdu (EduTrack CI)
+# IvoirEdu : API (`edutrack-api`)
 
-> **IvoirEdu** - SaaS de gestion scolaire **offline-first** pour les écoles privées de
-> Côte d'Ivoire.
-> *« Le seul outil qui prouve que les cours ont été donnés. »*
->
-> Le nom *EduTrack* étant déjà utilisé par d'autres plateformes, le produit est
-> commercialisé sous la marque **IvoirEdu**. Le code et les dépôts conservent encore le
-> préfixe `edutrack-` ; les deux noms désignent le même projet.
+> API Fastify 5 + TypeScript de la plateforme **IvoirEdu**, gestion scolaire *offline-first* pour les écoles privées de Côte d'Ivoire. Le code garde le préfixe `edutrack-` ; le produit s'appelle IvoirEdu.
+> Vue d'ensemble, rôles et fonctionnalités : [README du dépôt](../README.md) · toute la documentation : [`../docs`](../docs/README.md).
 
-Version : **1.0.0** stable.
+## Ce que porte l'API
 
-Démo locale : `npm run demo:reset -- --scenario=en-cours` (ou `npm run demo:create -- --name=<nom> --type=seeded`).
-Voir le [guide de démo](../docs/demo/README.md) (comptes, lancement, scénarios) et le
-[provisionnement technique](../docs/demo/provisionnement-technique.md).
+Modules métier (`src/modules/`) : `academic` (années, niveaux, classes, matières, évaluations, notes) · `report-cards` · `class-decisions` · `conduct` · `enrollments` · `students` · `teachers` · `parents` · `parent-portal` · `attendance` · `validations` · `schedule` · `rooms` · `finance` · `billing` et `salaries` (paie des professeurs) · `subscriptions` (abonnements parents) · `notifications` · `push` · `documents` · `import-export` · `dashboard` et `dashboard-actions` · `risk` · `permissions` · `school` · `auth` · `admin` (console IvoirEdu).
 
----
+- **Multi-écoles** : une base PostgreSQL, **un schéma par école** (`school_<nom>`), un schéma `platform_admin` pour le super-administrateur et un schéma `public` pour le registre des écoles, la facturation de la plateforme et le journal financier.
+- **Droits** : directeur (tout), personnel (droits accordés un par un), professeur, parent, super-administrateur. Catalogue : [permissions](../docs/technique/permissions.md) ; routes : [api-routes](../docs/technique/api-routes.md).
+- **Files et tâches** : BullMQ/Redis pour les SMS, e-mails, PDF, recalculs et tâches planifiées (marquage des absences, relances, maintenance des abonnements, résumé quotidien). Tout SMS passe par une file.
+- **Règles de code** (zones interdites, conventions) : [`../archives/AGENTS.md`](../archives/AGENTS.md) ; architecture : [architecture](../docs/technique/architecture.md).
 
-## Ce que fait l'application
-
-- **Onboarding par import Excel** : une nouvelle école importe ses élèves, professeurs et
-  emploi du temps via des modèles `.xlsx` générés par l'app, avec prévisualisation
-  (dry-run) avant validation et historique des imports.
-- **Présence professeurs & élèves offline-first** : pointage par scan de QR code de salle,
-  fonctionnant sans réseau (PWA) puis synchronisé automatiquement.
-- **Validations horaires** : contrôle des heures réelles, géolocalisation, scans de fin
-  manquants, sanctions et recalcul de salaire.
-- **Facturation & salaires** : fiches de salaire professeur, suivi des paiements et
-  génération de **PDF réels** (relevé de présences, historique de paiements, revenus,
-  fiche de salaire).
-- **Abonnements parents & revenus** : souscriptions SMS/email, commission plateforme.
-- **Portail parent** : consultation des présences, absences et emploi du temps des enfants.
-- **Accès parent selon l’offre de l’école** : quand les alertes sont activées sans monétisation,
-  tous les parents actifs liés à un élève confirmé accèdent au portail et reçoivent les alertes.
-  Quand elles sont monétisées, chaque élève exige un abonnement actif et non expiré. Les alertes
-  priorisent les deux contacts de la fiche élève, incluent les parents liés éligibles et dédupliquent
-  les numéros avant leur mise en file BullMQ. Les accès temporaires sont gérés par l’école.
-- **Notifications multi-canal** : SMS (AfricasTalking), e-mail (Brevo), in-app, et
-  **notifications push PWA** (prof + parent) via Web Push/VAPID - en complément, jamais
-  en remplacement des SMS/email. L'app guide l'utilisateur pour s'installer sur son
-  téléphone et activer les notifications.
-- **Documents administratifs** : upload de pièces (diplôme, CNI, contrat, photo, relevé)
-  sur Cloudflare R2 (repli local en dev).
-- **Console super-admin multi-tenant**, rôles & permissions granulaires.
-
-> ℹ️ L'application **ne gère pas encore** les notes ni les bulletins scolaires.
-
----
-
-## Architecture (2 dépôts)
-
-Le projet est composé de deux applications, chacune avec son propre dépôt git, versionnées
-ensemble en `1.0.0` :
-
-| Dossier | Rôle | Stack |
-|---|---|---|
-| `edutrack-api/` | API backend | Fastify 5, TypeScript strict, Drizzle ORM, BullMQ, PostgreSQL, Redis |
-| `edutrack-web/` | Frontend PWA | React 18, Vite 5, vite-plugin-pwa (Workbox), shadcn/ui, TanStack Query v5 |
-
-- **Multi-tenancy** : un schéma PostgreSQL dédié par école, isolation totale des données.
-- **Jobs asynchrones** : SMS, e-mails et exports PDF passent par des files **BullMQ** sur
-  Redis (jamais synchrones).
-- **Offline-first** : la PWA met les pointages en file locale et les synchronise au retour
-  du réseau.
-
----
-
-## Prérequis
-
-- **Node.js 20 LTS**
-- **PostgreSQL 16** (ou 17)
-- **Redis 7**
-- *(optionnel)* **Cloudflare R2** pour le stockage des documents - sinon repli sur le
-  disque local en développement.
-- *(optionnel)* Comptes **Africa's Talking** / **smsmode** (SMS) et **Brevo** (e-mail) -
-  un mode mock est disponible (`SMS_MOCK`, `EMAIL_MOCK`).
-
-Le plus simple en local : lancer Postgres et Redis via le `docker-compose.yml` fourni dans
-`edutrack-api/`.
-
----
-
-# Config BACKEND
-
-## Variables d'environnement
-
-Chaque dépôt fournit un fichier d'exemple à copier :
+## Démarrer en local
 
 ```bash
-cp edutrack-api/.env.example edutrack-api/.env
+docker compose up -d postgres redis      # PostgreSQL 16 et Redis 7 (identifiants de développement dans docker-compose.yml)
+cp .env.example .env                     # puis générer les clés JWT (commentaires du fichier)
+npm install
+
+npm run db:bootstrap                     # base VIDE : socle public + schéma super-admin (+ super-admin si BOOTSTRAP_SUPER_ADMIN_* est posé)
+npm run db:seed                          # facultatif : école de développement school_sainte_marie et comptes d'essai
+npm run dev                              # http://localhost:3000   · /health · /ready · /docs (Swagger, hors production)
 ```
 
-### Backend (`edutrack-api/.env`)
+Base déjà installée : `npm run db:migrate` (applique les migrations manquantes à toutes les écoles), `npm run db:migrate:status` (état seul). Le web se lance depuis [`../edutrack-web`](../edutrack-web/README.md).
 
-| Variable | Rôle |
+> **Tant que `SMS_MOCK` et `EMAIL_MOCK` valent `true` (valeurs de `.env.example`), aucun message réel n'est envoyé.** En production, ces valeurs sont refusées au démarrage (sauf `ALLOW_MOCK_NOTIFICATIONS=true` sur une recette).
+
+## Configuration
+
+`.env.example` liste les variables utiles en développement. Les quatre **obligatoires** : `DATABASE_URL`, `REDIS_URL`, `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY`. Description de toutes les variables, par thème : [installation, tests, déploiement](../docs/technique/installation-tests-deploiement.md) §2 ; rôles de processus (`api`, `worker`, `all`) : [rôles et variables](../docs/technique/deploiement-roles-et-variables.md).
+
+Au démarrage, une ligne `[startup] fonction dégradée : …` signale chaque réglage non vital absent ; `GET /ready` les liste dans `degraded` et indique la version du schéma des écoles.
+
+## Commandes
+
+| Commande | Effet |
 |---|---|
-| `DATABASE_URL` | Connexion PostgreSQL |
-| `DATABASE_URL_TEST` | Base utilisée par les tests d'intégration (repli sur `DATABASE_URL`) |
-| `REDIS_URL` | Connexion Redis (BullMQ) |
-| `JWT_PRIVATE_KEY` / `JWT_PUBLIC_KEY` | Clés RSA pour signer/vérifier les JWT (RS256) |
-| `JWT_EXPIRY` / `JWT_REFRESH_EXPIRY` | Durées de vie des tokens |
-| `CORS_ORIGINS` | Origines autorisées (obligatoire en prod) |
-| `SALARY_EXPORT_SIGNING_SECRET` | Secret de signature des liens de téléchargement d'export |
-| `R2_*` (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY`, `R2_SECRET_KEY`, `R2_BUCKET`, `R2_ENDPOINT`, `R2_PUBLIC_URL`) | Stockage des documents (Cloudflare R2) ; repli local si absent |
-| `DOCUMENTS_LOCAL_STORAGE_ROOT` / `BILLING_EXPORT_DIR` | Répertoires de repli local (documents / exports PDF) |
-| `QR_SCAN_BASE_URL` / `APP_BASE_URL` / `API_PUBLIC_URL` | URLs publiques (QR codes, liens, Swagger) |
-| `TENANT_BASE_DOMAINS` | Domaines racines où les écoles sont servies, séparés par virgule (ex. `ivoiredu.ci,novatrixsys.com`) |
-| `TENANT_ENV_PREFIXES` | Préfixes d'environnement à ignorer avant le sous-domaine tenant (défaut : `dev,staging,preprod`) |
-| `TENANT_HOST_MAPPINGS` | Mapping explicite host → tenant, séparé par virgule (ex. `dev.ivoiredu.novatrixsys.com:school_sainte_marie`) |
-| `AFRICASTALKING_*`, `SMSMODE_*`, `SMS_MOCK` | Fournisseurs SMS. `SMS_MOCK=true` / `EMAIL_MOCK=true` sont **refusés en production** (l'API ne démarre pas) sauf `ALLOW_MOCK_NOTIFICATIONS=true` (recette uniquement) |
-| `READY_FAIL_ON_SCHEMA_BEHIND` | `true` : `/ready` répond 503 tant qu'une école a des migrations en retard (défaut : signalé dans `schema` et `degraded`, sans bloquer) |
-| `EMAIL_PROVIDER`, `BREVO_API_KEY`, `EMAIL_FROM`, `EMAIL_MOCK` | E-mail |
-| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | Web Push (notifications PWA). Si absentes, le push est désactivé proprement |
-| `ENABLE_SWAGGER` | Expose la doc Swagger UI (`/docs`) hors développement |
+| `npm run dev` | Serveur de développement (rechargement automatique) |
+| `npm run typecheck` · `npm run lint` | Vérifications obligatoires avant tout commit |
+| `npm run test:unit` | Tests unitaires (dont `architecture.test.ts` : pas d'import entre modules, pas de SQL dans un contrôleur, pas de `console.*`, pas d'export inutilisé) |
+| `npm run test:integration` | Tests d'intégration : exigent `DATABASE_URL_TEST` (base **jetable**) et Redis |
+| `npm run build` · `npm start` | Compilation (copie des polices PDF et des migrations) et démarrage de `dist/` |
+| `npm run db:bootstrap` | Installe une base vide (socle `public`, schéma `platform_admin`, super-admin) : [procédure](../docs/technique/deploiement-passation.md) |
+| `npm run db:migrate` · `db:migrate:status` | Migrations de toutes les écoles (et du schéma super-admin) |
+| `npm run db:move-super-admin` | Déplace un ancien super-admin vers `platform_admin` (une fois, après migration) |
+| `npm run demo:reset -- --scenario=en-cours` | Crée une école de démonstration fictive ; `demo:api` lance l'API avec services simulés : [guide de démo](../docs/demo/README.md) |
+| `npm run docs:reference` | Régénère [permissions.md](../docs/technique/permissions.md) et [api-routes.md](../docs/technique/api-routes.md) |
+| `npm run smoke` | Vérification rapide d'un environnement déployé |
 
-> La liste complète et commentée est dans `edutrack-api/.env.example`.
+Les commandes `*:prod` s'exécutent dans l'image de production (`node dist/…`). Les scripts de diagnostic (`population:diagnose`, `calendar:diagnose`, `finance:recalculate-caches`…) sont décrits dans [l'exploitation](../docs/technique/exploitation.md).
 
----
+## Tests et qualité
 
-## Démarrage local
+- Unitaires : `tests/unit` (≈ 1 900 tests, quelques secondes). Intégration : `tests/integration` (≈ 940 tests, quelques minutes, base jetable obligatoire).
+- Le harnais d'intégration enregistre les mêmes hooks globaux que le serveur (compression, `ETag`, en-tête de requête) : un défaut lié à l'ordre des hooks y est visible.
+- Un test d'intégration **ne doit jamais être dirigé vers la base de travail** ; ne jamais lancer deux suites en même temps.
+- Détail : [exécution des tests](../docs/qualite/execution.md), [tests manuels](../docs/qualite/tests-manuels.md).
 
-IvoirEdu expose un **site web/PWA** en plus de l'API. En local, le site est servi
-par Vite depuis `edutrack-web/` et consomme l'API Fastify depuis `edutrack-api/`.
+## Structure
 
-```bash
-# 1) Dépendances d'infrastructure (depuis edutrack-api/)
-cd edutrack-api
-docker compose up -d postgres redis
-
-# 2) Backend
-cp .env.example .env            # puis renseigner JWT_*, secrets, etc.
-npm install
-npm run db:migrate              # applique les migrations à tous les schémas tenants
-npm run db:seed                 # (optionnel) données de démonstration
-npm run dev                     # API sur http://localhost:3000
-
-# 3) Frontend (dans un autre terminal, depuis edutrack-web/)
-cd ../edutrack-web
-cp .env.example .env
-npm install
-npm run dev                     # web sur http://localhost:5173
+```
+src/
+  server.ts            point d'entrée (hooks globaux, routes, tâches planifiées, /health, /ready)
+  modules/<module>/    *.controller.ts (HTTP) · *.service.ts (règles métier) · *.repository.ts (SQL) · *.types.ts (schémas zod)
+  shared/              auth, base de données et migrations, files d'attente, PDF, import Excel, notifications, observabilité
+  shared/database/migrations/   migrations SQL numérotées (une par fichier, rejouables, une transaction chacune)
+templates/             modèles d'import Excel
+tests/                 unit/ · integration/ · support/
+scripts/               audit/ (mesures), docs/ (génération), outils d'exploitation
+ansible/ · Dockerfile · .gitlab-ci.yml    déploiement (voir docs/technique)
 ```
 
-- Site web / PWA IvoirEdu : <http://localhost:5173>
-- API backend : <http://localhost:3000>
-- Documentation Swagger UI : <http://localhost:3000/docs> (activée hors prod, ou avec
-  `ENABLE_SWAGGER=true`)
+Règles à retenir : aucune logique métier dans un contrôleur, aucun import d'exécution entre modules, toute requête sur le schéma de l'école (`req.db`), aucun SMS synchrone (toujours en file), aucun montant ni règle codé en dur.
 
-### Accès au site local
+## Déploiement et exploitation
 
-1. Démarrer l'API sur `http://localhost:3000`.
-2. Démarrer le frontend sur `http://localhost:5173`.
-3. Ouvrir <http://localhost:5173> dans le navigateur.
-
-Le site détecte `localhost` et peut envoyer `VITE_DEFAULT_TENANT_SCHEMA` au login pour
-travailler sur une école de démonstration, par défaut `school_sainte_marie`. Hors
-localhost, le tenant est résolu par le domaine/sous-domaine.
-
-### Configuration serveur locale
-
-Backend (`edutrack-api/.env`) :
-
-```env
-PORT=3000
-DATABASE_URL=postgresql://edutrack:edutrack@localhost:5432/edutrack
-REDIS_URL=redis://localhost:6379
-APP_BASE_URL=http://localhost:5173
-API_PUBLIC_URL=http://localhost:3000
-CORS_ORIGINS=http://localhost:5173,http://localhost:4173
-QR_SCAN_BASE_URL=http://localhost:5173
-AUTH_DEFAULT_TENANT_SCHEMA=school_sainte_marie
-```
-
-Connexion (production) :
-- l'en-tête `x-tenant-schema` est ignoré au login (l'école vient du sous-domaine ou de `x-tenant-subdomain`), sauf si `ALLOW_TENANT_SCHEMA_HEADER=true` ;
-- `TRUST_PROXY` : proxys de confiance par adresse (IP/CIDR séparés par des virgules ; défaut : réseaux privés et loopback). Indispensable derrière un reverse proxy : sans cela `request.ip` est celle du proxy ;
-- super-admin : schéma dédié `platform_admin` (`AUTH_ADMIN_SCHEMA` pour le changer) ; au premier déploiement, lancer `node shared/database/move-super-admin.js --apply` dans l'image (`npm run db:move-super-admin` en développement) (voir `../docs/technique/deploiement-passation.md`) ;
-- rate-limit : budget par IP + identifiant (`AUTH_LOGIN_RATE_LIMIT_MAX`, 10 par minute) et plafond par IP, commun aux trois routes de connexion (`AUTH_LOGIN_IP_RATE_LIMIT_MAX`, 300 par minute). Les compteurs sont dans Redis, partagés entre instances ; Redis injoignable : pas de limitation (le verrouillage par compte reste actif).
----
-
-## Commandes de build & vérification
-
-### Backend (`edutrack-api/`)
-
-```bash
-npm run typecheck && npm run lint && npm run test   # vérification complète
-npm run build                                        # compile + copie les polices PDF
-```
-
-Les tests d'intégration nécessitent PostgreSQL et Redis accessibles
-(`docker compose up -d postgres redis`).
-
----
+[Passation du déploiement](../docs/technique/deploiement-passation.md) (migrations, premier serveur, retour arrière) · [exploitation et incidents](../docs/technique/exploitation.md) · [état de préparation à la production](../docs/technique/etat-de-preparation-production.md) · [sécurité](../SECURITY.md).

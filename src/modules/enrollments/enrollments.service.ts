@@ -128,6 +128,7 @@ export class EnrollmentsService {
   constructor(
     private readonly repository: EnrollmentsRepository,
     private readonly finance?: {
+      confirmEnrollmentWithoutPayment(input: { enrollmentId: string; actorUserId: string; actorRole: string }): Promise<{ confirmed: true; totalDue: number; confirmedPaid: number }>;
       recordEnrollmentPayment(input: {
         enrollmentId: string;
         actorUserId: string;
@@ -698,6 +699,45 @@ export class EnrollmentsService {
       missingMandatoryDocuments,
       documentWarning: missingMandatoryDocuments.length > 0
         ? 'Paiement confirmé. Des pièces obligatoires restent à fournir.'
+        : null,
+    };
+  }
+
+  /** Confirmation d'un élève sans montant à payer (bourse à 100 %, scolarité déjà soldée) : voir `FinanceService.confirmEnrollmentWithoutPayment`. */
+  async confirmWithoutPayment(id: string, actor: { userId: string; role: string }) {
+    const current = await this.repository.findEnrollment(id);
+    if (!current) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    const schoolClass = await this.repository.getClassContext(current.class_id);
+    if (schoolClass?.school_year_status !== 'active') {
+      throw new EnrollmentsModuleError('L’année scolaire doit être ouverte par le support avant toute confirmation d’inscription.', 409, 'SCHOOL_YEAR_NOT_OPEN');
+    }
+    if (!canTransitionEnrollment(current.status, 'confirmed')) {
+      throw new EnrollmentsModuleError('Payment cannot be confirmed for this enrollment', 409, 'PAYMENT_CONFIRMATION_BLOCKED');
+    }
+    if (!this.finance) {
+      throw new EnrollmentsModuleError('Financial module is unavailable', 503, 'FINANCE_MODULE_UNAVAILABLE');
+    }
+    // Un abonnement Alertes Parents imposé reste à encaisser : la confirmation sans paiement n'est alors pas possible.
+    if (this.parentAlerts && this.schemaName) {
+      const requirement = await this.parentAlerts.getEnrollmentAlertRequirement(this.schemaName, current.student_id);
+      if (requirement.required && requirement.amountFcfa > 0) {
+        throw new EnrollmentsModuleError(
+          'Un abonnement Alertes Parents est à encaisser : utilisez l\'encaissement.',
+          409,
+          'PARENT_ALERTS_PAYMENT_REQUIRED'
+        );
+      }
+    }
+    await this.finance.confirmEnrollmentWithoutPayment({ enrollmentId: id, actorUserId: actor.userId, actorRole: actor.role });
+    const enrollment = await this.repository.findEnrollment(id);
+    if (!enrollment) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    const documents = await this.repository.listStudentDocuments(current.student_id);
+    const missingMandatoryDocuments = documents.filter((document) => document.is_active && document.is_mandatory && document.status !== 'provided').map(mapDocument);
+    return {
+      enrollment: mapEnrollment(enrollment),
+      missingMandatoryDocuments,
+      documentWarning: missingMandatoryDocuments.length > 0
+        ? 'Inscription confirmée. Des pièces obligatoires restent à fournir.'
         : null,
     };
   }

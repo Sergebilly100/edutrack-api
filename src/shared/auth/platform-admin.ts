@@ -11,11 +11,8 @@ import { createTenantSchema } from '../database/tenant-init.js';
  * désormais dans un schéma dédié, `platform_admin` (même structure qu'une école, mais aucune ligne
  * dans `public.tenants` : ce n'est pas une école). `AUTH_ADMIN_SCHEMA` reste réglable.
  */
-export const PLATFORM_ADMIN_SCHEMA = 'platform_admin';
-
-/** Schéma du compte super-admin, lu à chaque appel (réglage d'environnement possible en test). */
-export const adminSchemaName = (): string =>
-  (process.env.AUTH_ADMIN_SCHEMA ?? PLATFORM_ADMIN_SCHEMA).trim() || PLATFORM_ADMIN_SCHEMA;
+export { adminSchemaName, PLATFORM_ADMIN_SCHEMA } from './platform-admin-schema.js';
+import { adminSchemaName } from './platform-admin-schema.js';
 
 /**
  * Le rôle `super_admin` ne vaut que pour le schéma admin. Un jeton `super_admin` émis pour une

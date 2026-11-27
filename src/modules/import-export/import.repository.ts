@@ -266,8 +266,9 @@ export const defaultImportRepository: ImportRepository = {
       ON CONFLICT (name)
       DO UPDATE SET
         is_active = true,
-        building = CASE WHEN ${input.building ?? null} IS NOT NULL THEN ${input.building ?? null} ELSE rooms.building END,
-        capacity = CASE WHEN ${input.capacity ?? null} IS NOT NULL THEN ${input.capacity ?? null} ELSE rooms.capacity END
+        -- F2-U7-06 : EXCLUDED au lieu d'un paramètre nu (« $n IS NOT NULL » : type de paramètre indéterminé, 500).
+        building = COALESCE(EXCLUDED.building, rooms.building),
+        capacity = COALESCE(EXCLUDED.capacity, rooms.capacity)
       RETURNING id, name
     `);
 

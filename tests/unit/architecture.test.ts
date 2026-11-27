@@ -54,7 +54,7 @@ const SQL_RAW_ALLOWED: Record<string, number> = {
 
 /** Scripts en ligne de commande : la console y est la sortie normale. */
 const CONSOLE_ALLOWED = [
-  /^server\.ts$/, /^shared\/database\/(seed|seed-v2|migrate-all-tenants|move-super-admin|diagnose-[a-z-]+|prepare-[a-z-]+|recalculate-[a-z-]+)\.ts$/,
+  /^server\.ts$/, /^shared\/database\/(seed|seed-v2|migrate-all-tenants|move-super-admin|bootstrap-database|diagnose-[a-z-]+|prepare-[a-z-]+|recalculate-[a-z-]+)\.ts$/,
   /^shared\/database\/demo\//,
 ];
 
