@@ -43,7 +43,7 @@ export const reEnrollmentCandidatesQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 }).refine((value) => Boolean(value.school_year_id || value.source_school_year_id || value.source_school_year_label), {
-  message: 'A source or target school year is required',
+  message: 'Choisissez une année scolaire d’origine ou de destination.',
 });
 
 export const createEnrollmentBodySchema = z
@@ -72,10 +72,10 @@ export const updateEnrollmentBodySchema = z
   })
   .strict()
   .refine((value) => value.classId !== undefined || value.status !== undefined || value.isRepeating !== undefined, {
-    message: 'At least one field must be provided',
+    message: 'Modifiez au moins un champ.',
   })
   .refine((value) => (!value.levelId && !value.expectedActiveSchoolYearId) || Boolean(value.classId), {
-    message: 'Class selection is required for contextual validation',
+    message: 'Choisissez une classe.',
   });
 
 export const requiredDocumentListQuerySchema = z.object({ level_id: z.string().uuid().optional() });
@@ -100,7 +100,7 @@ export const updateRequiredDocumentTypeBodySchema = z
   })
   .strict()
   .refine((value) => value.name !== undefined || value.isMandatory !== undefined || value.isActive !== undefined, {
-    message: 'At least one field must be provided',
+    message: 'Modifiez au moins un champ.',
   });
 
 // URL externe de document : HTTPS uniquement (le front l'ouvre via window.open).
@@ -108,7 +108,7 @@ const externalDocumentUrlSchema = z
   .string()
   .url()
   .max(2_000)
-  .refine((value) => value.toLowerCase().startsWith('https://'), { message: 'fileUrl must use https' });
+  .refine((value) => value.toLowerCase().startsWith('https://'), { message: 'Le lien du fichier doit commencer par https.' });
 
 // `r2Key` n'est volontairement PAS accepté : une clé de stockage n'est créée que
 // par la route d'upload (bucket partagé entre écoles, cf. audit F-T1-02).
@@ -122,7 +122,7 @@ export const upsertStudentDocumentBodySchema = z
   .strict()
   .superRefine((value, context) => {
     if (value.status === 'provided' && !value.fileUrl) {
-      context.addIssue({ code: 'custom', message: 'A provided document requires an uploaded file or fileUrl' });
+      context.addIssue({ code: 'custom', message: 'Un document déclaré fourni doit avoir un fichier joint.' });
     }
   });
 
@@ -134,5 +134,5 @@ export const updateStudentDocumentBodySchema = z
   })
   .strict()
   .refine((value) => Object.values(value).some((entry) => entry !== undefined), {
-    message: 'At least one field must be provided',
+    message: 'Modifiez au moins un champ.',
   });

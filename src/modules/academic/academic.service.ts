@@ -78,14 +78,14 @@ export class AcademicService {
         dbError.constraint === 'school_years_one_active_idx'
       ) {
         throw new AcademicModuleError(
-          'Only one school year can be active',
+          'Une seule année scolaire peut être active.',
           409,
           'ACTIVE_SCHOOL_YEAR_CONFLICT'
         );
       }
       if (dbError.code === '23505') {
         throw new AcademicModuleError(
-          'School year already exists',
+          'Cette année scolaire existe déjà.',
           409,
           'SCHOOL_YEAR_CONFLICT'
         );
@@ -97,7 +97,7 @@ export class AcademicService {
   async updateSchoolYear(id: string, input: UpdateSchoolYearInput) {
     const current = await this.repository.findSchoolYearById(id);
     if (!current) {
-      throw new AcademicModuleError('School year not found', 404, 'SCHOOL_YEAR_NOT_FOUND');
+      throw new AcademicModuleError('Année scolaire introuvable.', 404, 'SCHOOL_YEAR_NOT_FOUND');
     }
     if (current.status !== 'active') {
       throw new AcademicModuleError('L’année scolaire doit être ouverte par le support.', 409, 'SCHOOL_YEAR_NOT_OPEN');
@@ -113,7 +113,7 @@ export class AcademicService {
     try {
       const updated = await this.repository.updateSchoolYear(id, input);
       if (!updated) {
-        throw new AcademicModuleError('School year not found', 404, 'SCHOOL_YEAR_NOT_FOUND');
+        throw new AcademicModuleError('Année scolaire introuvable.', 404, 'SCHOOL_YEAR_NOT_FOUND');
       }
       return updated;
     } catch (error) {
@@ -127,14 +127,14 @@ export class AcademicService {
         dbError.constraint === 'school_years_one_active_idx'
       ) {
         throw new AcademicModuleError(
-          'Only one school year can be active',
+          'Une seule année scolaire peut être active.',
           409,
           'ACTIVE_SCHOOL_YEAR_CONFLICT'
         );
       }
       if (dbError.code === '23505') {
         throw new AcademicModuleError(
-          'School year already exists',
+          'Cette année scolaire existe déjà.',
           409,
           'SCHOOL_YEAR_CONFLICT'
         );
@@ -146,11 +146,11 @@ export class AcademicService {
   async deleteSchoolYear(id: string) {
     const current = await this.repository.findSchoolYearById(id);
     if (!current) {
-      throw new AcademicModuleError('School year not found', 404, 'SCHOOL_YEAR_NOT_FOUND');
+      throw new AcademicModuleError('Année scolaire introuvable.', 404, 'SCHOOL_YEAR_NOT_FOUND');
     }
     if (current.status === 'active') {
       throw new AcademicModuleError(
-        'An active school year cannot be deleted',
+        'Une année scolaire active ne peut pas être supprimée.',
         409,
         'ACTIVE_SCHOOL_YEAR_DELETE_FORBIDDEN'
       );
@@ -160,7 +160,7 @@ export class AcademicService {
       const deleted = await this.repository.deleteSchoolYear(id);
       if (!deleted) {
         throw new AcademicModuleError(
-          'An active school year cannot be deleted',
+          'Une année scolaire active ne peut pas être supprimée.',
           409,
           'ACTIVE_SCHOOL_YEAR_DELETE_FORBIDDEN'
         );
@@ -172,7 +172,7 @@ export class AcademicService {
       }
       if (getDbError(error).code === '23503') {
         throw new AcademicModuleError(
-          'School year is used by classes and cannot be deleted',
+          'Cette année scolaire est utilisée par des classes : suppression impossible.',
           409,
           'SCHOOL_YEAR_IN_USE'
         );
@@ -194,7 +194,7 @@ export class AcademicService {
       return await this.repository.createLevel(input);
     } catch (error) {
       if (getDbError(error).code === '23505') {
-        throw new AcademicModuleError('Level already exists', 409, 'LEVEL_CONFLICT');
+        throw new AcademicModuleError('Ce niveau existe déjà.', 409, 'LEVEL_CONFLICT');
       }
       throw error;
     }
@@ -204,7 +204,7 @@ export class AcademicService {
     try {
       const level = await this.repository.updateLevel(id, input);
       if (!level) {
-        throw new AcademicModuleError('Level not found', 404, 'LEVEL_NOT_FOUND');
+        throw new AcademicModuleError('Niveau introuvable.', 404, 'LEVEL_NOT_FOUND');
       }
       return level;
     } catch (error) {
@@ -212,7 +212,7 @@ export class AcademicService {
         throw error;
       }
       if (getDbError(error).code === '23505') {
-        throw new AcademicModuleError('Level already exists', 409, 'LEVEL_CONFLICT');
+        throw new AcademicModuleError('Ce niveau existe déjà.', 409, 'LEVEL_CONFLICT');
       }
       throw error;
     }
@@ -222,7 +222,7 @@ export class AcademicService {
     try {
       const level = await this.repository.deleteLevel(id);
       if (!level) {
-        throw new AcademicModuleError('Level not found', 404, 'LEVEL_NOT_FOUND');
+        throw new AcademicModuleError('Niveau introuvable.', 404, 'LEVEL_NOT_FOUND');
       }
       return level;
     } catch (error) {
@@ -231,7 +231,7 @@ export class AcademicService {
       }
       if (getDbError(error).code === '23503') {
         throw new AcademicModuleError(
-          'Level is used by classes and cannot be deleted',
+          'Ce niveau est utilisé par des classes : suppression impossible.',
           409,
           'LEVEL_IN_USE'
         );
@@ -247,7 +247,7 @@ export class AcademicService {
     if (input.levelId) {
       const level = await this.repository.findLevelById(input.levelId);
       if (!level) {
-        throw new AcademicModuleError('Level not found', 400, 'CLASS_LEVEL_NOT_FOUND');
+        throw new AcademicModuleError('Niveau introuvable.', 400, 'CLASS_LEVEL_NOT_FOUND');
       }
     }
 
@@ -255,7 +255,7 @@ export class AcademicService {
       const exists = await this.repository.teacherExists(input.homeroomTeacherId);
       if (!exists) {
         throw new AcademicModuleError(
-          'Homeroom teacher not found',
+          'Professeur principal introuvable.',
           400,
           'HOMEROOM_TEACHER_NOT_FOUND'
         );
@@ -270,7 +270,7 @@ export class AcademicService {
     ]);
 
     if (schoolYearId && !requestedSchoolYear) {
-      throw new AcademicModuleError('School year not found', 404, 'SCHOOL_YEAR_NOT_FOUND');
+      throw new AcademicModuleError('Année scolaire introuvable.', 404, 'SCHOOL_YEAR_NOT_FOUND');
     }
     if (requestedSchoolYear?.status === 'draft') {
       throw new AcademicModuleError('L’année scolaire doit être ouverte par le support.', 409, 'SCHOOL_YEAR_NOT_OPEN');
@@ -302,7 +302,7 @@ export class AcademicService {
           );
         }
         throw new AcademicModuleError(
-          'No active school year is configured',
+          'Aucune année scolaire active n’est configurée.',
           409,
           'ACTIVE_SCHOOL_YEAR_REQUIRED'
         );
@@ -315,13 +315,13 @@ export class AcademicService {
       const dbError = getDbError(error);
       if (dbError.code === '23505') {
         throw new AcademicModuleError(
-          'An active class with this name already exists for the school year',
+          'Une classe active porte déjà ce nom pour cette année scolaire.',
           409,
           'CLASS_CONFLICT'
         );
       }
       if (dbError.code === '23503') {
-        throw new AcademicModuleError('Invalid class reference', 400, 'INVALID_CLASS_REFERENCE');
+        throw new AcademicModuleError('Classe invalide.', 400, 'INVALID_CLASS_REFERENCE');
       }
       throw error;
     }
@@ -331,7 +331,7 @@ export class AcademicService {
     const activeSchoolYear = await this.repository.getActiveSchoolYear();
     if (!activeSchoolYear) {
       throw new AcademicModuleError(
-        'No active school year is configured',
+        'Aucune année scolaire active n’est configurée.',
         409,
         'ACTIVE_SCHOOL_YEAR_REQUIRED'
       );
@@ -342,7 +342,7 @@ export class AcademicService {
       const updated = await this.repository.updateClassForActiveYear(id, input);
       if (!updated) {
         throw new AcademicModuleError(
-          'Active class not found for the current school year',
+          'Classe active introuvable pour l’année scolaire en cours.',
           404,
           'CLASS_NOT_FOUND'
         );
@@ -355,13 +355,13 @@ export class AcademicService {
       const dbError = getDbError(error);
       if (dbError.code === '23505') {
         throw new AcademicModuleError(
-          'An active class with this name already exists for the school year',
+          'Une classe active porte déjà ce nom pour cette année scolaire.',
           409,
           'CLASS_CONFLICT'
         );
       }
       if (dbError.code === '23503') {
-        throw new AcademicModuleError('Invalid class reference', 400, 'INVALID_CLASS_REFERENCE');
+        throw new AcademicModuleError('Classe invalide.', 400, 'INVALID_CLASS_REFERENCE');
       }
       throw error;
     }
@@ -371,7 +371,7 @@ export class AcademicService {
     const activeSchoolYear = await this.repository.getActiveSchoolYear();
     if (!activeSchoolYear) {
       throw new AcademicModuleError(
-        'No active school year is configured',
+        'Aucune année scolaire active n’est configurée.',
         409,
         'ACTIVE_SCHOOL_YEAR_REQUIRED'
       );
@@ -380,7 +380,7 @@ export class AcademicService {
     const archived = await this.repository.archiveClassForActiveYear(id);
     if (!archived) {
       throw new AcademicModuleError(
-        'Active class not found for the current school year',
+        'Classe active introuvable pour l’année scolaire en cours.',
         404,
         'CLASS_NOT_FOUND'
       );

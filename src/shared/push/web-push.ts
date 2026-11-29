@@ -54,7 +54,7 @@ export const sendPush = async (
   payload: WebPushPayload
 ): Promise<SendPushResult> => {
   if (!configured) {
-    return { ok: false, gone: false, error: 'web-push not configured' };
+    return { ok: false, gone: false, error: 'Les notifications push ne sont pas configurées.' };
   }
 
   try {

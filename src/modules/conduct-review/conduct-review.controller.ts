@@ -13,7 +13,7 @@ export default async function conductReviewController(app: FastifyInstance): Pro
       return reply.send(result);
     } catch (error) {
       request.log.error({ err: error }, '[conduct-review] Teacher actions error');
-      return reply.code(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR', statusCode: 500 });
+      return reply.code(500).send({ error: 'Erreur interne. Réessayez dans un instant.', code: 'INTERNAL_ERROR', statusCode: 500 });
     }
   });
 
@@ -30,7 +30,7 @@ export default async function conductReviewController(app: FastifyInstance): Pro
       if (isMissingConductMigration(error)) {
         return reply.code(503).send({ error: 'Migration de conduite requise pour cette école', code: 'CONDUCT_MIGRATION_REQUIRED', statusCode: 503 });
       }
-      return reply.code(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR', statusCode: 500 });
+      return reply.code(500).send({ error: 'Erreur interne. Réessayez dans un instant.', code: 'INTERNAL_ERROR', statusCode: 500 });
     }
   });
 
@@ -62,7 +62,7 @@ export default async function conductReviewController(app: FastifyInstance): Pro
       if (isMissingConductMigration(error)) {
         return reply.code(503).send({ error: 'Migration de conduite requise pour cette école', code: 'CONDUCT_MIGRATION_REQUIRED', statusCode: 503 });
       }
-      return reply.code(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR', statusCode: 500 });
+      return reply.code(500).send({ error: 'Erreur interne. Réessayez dans un instant.', code: 'INTERNAL_ERROR', statusCode: 500 });
     }
   });
 

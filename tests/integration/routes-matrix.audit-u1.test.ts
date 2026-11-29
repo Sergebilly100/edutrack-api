@@ -182,7 +182,7 @@ describe('U1 - matrice rôle × route', () => {
       for (const route of list) {
         const probe = await send(route, staff);
         record('C-only-P', route, 'staff', probe, permission);
-        if (probe.status === 403 && probe.message.includes(`Permission ${permission} required`)) {
+        if (probe.status === 403 && probe.message.includes(`Autorisation requise : ${permission}`)) {
           lockedOut.push(`${route.method.toUpperCase()} ${route.url} [${permission}]`);
         }
       }

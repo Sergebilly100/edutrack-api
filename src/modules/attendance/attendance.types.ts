@@ -10,7 +10,7 @@ export const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 // dans le service via resolveActualOccurredAt().
 export const clientTimestampSchema = z
   .string()
-  .datetime({ message: 'client_timestamp must be ISO 8601 UTC' })
+  .datetime({ message: 'Horodatage invalide (format ISO 8601 UTC attendu).' })
   .optional();
 
 export const checkInBodySchema = z.object({

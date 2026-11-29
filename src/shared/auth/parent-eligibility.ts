@@ -24,7 +24,7 @@ export class ParentPortalAccessDeniedError extends Error {
   readonly code = 'PARENT_PORTAL_ACCESS_DENIED';
 
   constructor() {
-    super('Parent portal access denied');
+    super('Accès au portail parent refusé.');
     this.name = 'ParentPortalAccessDeniedError';
   }
 }

@@ -217,7 +217,7 @@ export class DocumentsService {
 
   private static validateDocumentType(value: string): DocumentType {
     if (!ALLOWED_DOCUMENT_TYPES.has(value as DocumentType)) {
-      throw new DocumentsModuleError('Invalid document type', 400, 'INVALID_DOCUMENT_TYPE');
+      throw new DocumentsModuleError('Type de document invalide.', 400, 'INVALID_DOCUMENT_TYPE');
     }
 
     return value as DocumentType;
@@ -226,7 +226,7 @@ export class DocumentsService {
   private static validateExtension(fileName: string): string {
     const extension = DocumentsService.getExtension(fileName);
     if (!ALLOWED_EXTENSIONS.has(extension)) {
-      throw new DocumentsModuleError('Invalid file extension', 400, 'INVALID_FILE_EXTENSION');
+      throw new DocumentsModuleError('Extension de fichier non autorisée.', 400, 'INVALID_FILE_EXTENSION');
     }
 
     return extension;
@@ -242,7 +242,7 @@ export class DocumentsService {
     const absolute = path.resolve(normalizedRoot, cleaned);
 
     if (!absolute.startsWith(normalizedRoot + path.sep) && absolute !== normalizedRoot) {
-      throw new DocumentsModuleError('Invalid local document path', 400, 'INVALID_DOCUMENT_PATH');
+      throw new DocumentsModuleError('Chemin de document invalide.', 400, 'INVALID_DOCUMENT_PATH');
     }
 
     return absolute;
@@ -363,7 +363,7 @@ export class DocumentsService {
 
     const body = response.Body;
     if (!body) {
-      throw new DocumentsModuleError('Document content not found', 404, 'DOCUMENT_CONTENT_NOT_FOUND');
+      throw new DocumentsModuleError('Contenu du document introuvable.', 404, 'DOCUMENT_CONTENT_NOT_FOUND');
     }
 
     if (typeof (body as { transformToByteArray?: () => Promise<Uint8Array> }).transformToByteArray === 'function') {
@@ -385,7 +385,7 @@ export class DocumentsService {
       };
     }
 
-    throw new DocumentsModuleError('Unsupported document stream', 500, 'DOCUMENT_STREAM_UNSUPPORTED');
+    throw new DocumentsModuleError('Format de document non pris en charge.', 500, 'DOCUMENT_STREAM_UNSUPPORTED');
   }
 
   private toDocumentItem(row: DocumentRow, url: string): DocumentItem {
@@ -404,7 +404,7 @@ export class DocumentsService {
   async getDocumentMetadata(documentId: string): Promise<DocumentMetadata> {
     const document = await this.repository.findDocumentById(documentId);
     if (!document) {
-      throw new DocumentsModuleError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+      throw new DocumentsModuleError('Document introuvable.', 404, 'DOCUMENT_NOT_FOUND');
     }
 
     return {
@@ -436,7 +436,7 @@ export class DocumentsService {
 
     const tenantId = await this.repository.findTenantIdBySchemaName(input.schemaName);
     if (!tenantId) {
-      throw new DocumentsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new DocumentsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
 
     const key = `${tenantId}/${input.entityType}/${input.entityId}/${randomUUID()}${extension}`;
@@ -470,13 +470,13 @@ export class DocumentsService {
   async replaceDocument(input: ReplaceInput): Promise<DocumentItem> {
     const current = await this.repository.findDocumentById(input.documentId);
     if (!current) {
-      throw new DocumentsModuleError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+      throw new DocumentsModuleError('Document introuvable.', 404, 'DOCUMENT_NOT_FOUND');
     }
 
     const extension = DocumentsService.validateExtension(input.fileName);
     const tenantId = await this.repository.findTenantIdBySchemaName(input.schemaName);
     if (!tenantId) {
-      throw new DocumentsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new DocumentsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
 
     const key = `${tenantId}/${current.entity_type}/${current.entity_id}/${randomUUID()}${extension}`;
@@ -500,7 +500,7 @@ export class DocumentsService {
 
     if (!updated) {
       await this.deleteObject(key);
-      throw new DocumentsModuleError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+      throw new DocumentsModuleError('Document introuvable.', 404, 'DOCUMENT_NOT_FOUND');
     }
 
     // Le nouveau fichier est déjà référencé. Un ancien objet résiduel est sans
@@ -519,7 +519,7 @@ export class DocumentsService {
   async createDownloadUrl(input: DownloadInput): Promise<{ id: string; url: string }> {
     const document = await this.repository.findDocumentById(input.documentId);
     if (!document) {
-      throw new DocumentsModuleError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+      throw new DocumentsModuleError('Document introuvable.', 404, 'DOCUMENT_NOT_FOUND');
     }
 
     const tenantId = await this.repository.findTenantIdBySchemaName(input.schemaName);
@@ -542,7 +542,7 @@ export class DocumentsService {
   async getDownloadPayload(input: DownloadInput): Promise<DocumentDownloadPayload> {
     const document = await this.repository.findDocumentById(input.documentId);
     if (!document) {
-      throw new DocumentsModuleError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+      throw new DocumentsModuleError('Document introuvable.', 404, 'DOCUMENT_NOT_FOUND');
     }
 
     const tenantId = await this.repository.findTenantIdBySchemaName(input.schemaName);
@@ -567,14 +567,14 @@ export class DocumentsService {
   async deleteDocument(input: DeleteInput): Promise<{ id: string; deleted: true }> {
     const document = await this.repository.findDocumentById(input.documentId);
     if (!document) {
-      throw new DocumentsModuleError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+      throw new DocumentsModuleError('Document introuvable.', 404, 'DOCUMENT_NOT_FOUND');
     }
 
     await this.deleteObject(document.r2_key);
 
     const deleted = await this.repository.deleteDocument(input.documentId);
     if (!deleted) {
-      throw new DocumentsModuleError('Document not found', 404, 'DOCUMENT_NOT_FOUND');
+      throw new DocumentsModuleError('Document introuvable.', 404, 'DOCUMENT_NOT_FOUND');
     }
 
     return {

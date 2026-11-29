@@ -389,7 +389,7 @@ export class SubscriptionsRepository {
     `);
     const row = result.rows[0];
     if (!row) {
-      throw new Error('Parent alerts settings are not initialized');
+      throw new Error('Les réglages des alertes parents ne sont pas initialisés.');
     }
     return row;
   }

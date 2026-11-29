@@ -41,12 +41,12 @@ import {
 } from './enrollments.types.js';
 
 const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknown) => {
-  if (error instanceof ZodError) return reply.code(400).send({ error: 'Invalid request', code: 'VALIDATION_ERROR', statusCode: 400, details: error.issues });
+  if (error instanceof ZodError) return reply.code(400).send({ error: 'Requête invalide : vérifiez les informations saisies.', code: 'VALIDATION_ERROR', statusCode: 400, details: error.issues });
   if (error instanceof EnrollmentsModuleError) return reply.code(error.statusCode).send({ error: error.message, code: error.code, statusCode: error.statusCode });
   if (error instanceof FinanceModuleError) return reply.code(error.statusCode).send({ error: error.message, code: error.code, statusCode: error.statusCode, ...(error.context ? { context: error.context } : {}) });
   if (error instanceof SubscriptionsModuleError) return reply.code(error.statusCode).send({ error: error.message, code: error.code, statusCode: error.statusCode });
   request.log.error({ err: error }, '[enrollments] Unexpected error');
-  return reply.code(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR', statusCode: 500 });
+  return reply.code(500).send({ error: 'Erreur interne. Réessayez dans un instant.', code: 'INTERNAL_ERROR', statusCode: 500 });
 };
 
 const withService = <T>(request: FastifyRequest, run: (service: ReturnType<typeof buildEnrollmentsService>) => Promise<T>) =>
@@ -119,7 +119,7 @@ export default async function enrollmentsController(
 
   app.get('/api/v1/students/:studentId/academic-years/:schoolYearId/results', { preHandler: requirePermission('evaluations.view') }, async (request, reply) => {
     if (!request.permissions?.has('students.view')) {
-      return reply.code(403).send({ error: 'Student dossier access required', code: 'FORBIDDEN', statusCode: 403 });
+      return reply.code(403).send({ error: 'Vous n’avez pas accès au dossier de cet élève.', code: 'FORBIDDEN', statusCode: 403 });
     }
     try {
       const { studentId, schoolYearId } = z.object({ studentId: z.uuid(), schoolYearId: z.uuid() }).parse(request.params);
@@ -282,13 +282,13 @@ export default async function enrollmentsController(
       if (document.r2Key) {
         if (!isStudentDocumentStorageKey(document.r2Key, request.claims!.schemaName, document.studentId)) {
           request.log.warn({ documentId: id }, '[enrollments] foreign storage key refused on download');
-          throw new EnrollmentsModuleError('Document file not found', 404, 'DOCUMENT_FILE_NOT_FOUND');
+          throw new EnrollmentsModuleError('Fichier du document introuvable.', 404, 'DOCUMENT_FILE_NOT_FOUND');
         }
-        if (!isR2Configured()) throw new EnrollmentsModuleError('Document storage is unavailable', 503, 'DOCUMENT_STORAGE_UNAVAILABLE');
+        if (!isR2Configured()) throw new EnrollmentsModuleError('Le stockage des documents est indisponible. Réessayez plus tard.', 503, 'DOCUMENT_STORAGE_UNAVAILABLE');
         return reply.send({ url: await presignDownload(document.r2Key, 300) });
       }
       if (document.fileUrl) return reply.send({ url: document.fileUrl });
-      throw new EnrollmentsModuleError('Document file not found', 404, 'DOCUMENT_FILE_NOT_FOUND');
+      throw new EnrollmentsModuleError('Fichier du document introuvable.', 404, 'DOCUMENT_FILE_NOT_FOUND');
     } catch (error) { return handleError(request, reply, error); }
   });
   app.delete('/api/v1/student-documents/:id', { preHandler: requirePermission('enrollments.edit') }, async (request, reply) => {
@@ -311,13 +311,13 @@ export default async function enrollmentsController(
   app.post('/api/v1/students/:studentId/enrollment-documents/upload', { preHandler: requirePermission('enrollments.edit') }, async (request, reply) => {
     try {
       const { studentId } = studentParamsSchema.parse(request.params);
-      if (!isR2Configured()) throw new EnrollmentsModuleError('Document storage is unavailable', 503, 'DOCUMENT_STORAGE_UNAVAILABLE');
+      if (!isR2Configured()) throw new EnrollmentsModuleError('Le stockage des documents est indisponible. Réessayez plus tard.', 503, 'DOCUMENT_STORAGE_UNAVAILABLE');
       const file = await request.file();
-      if (!file) throw new EnrollmentsModuleError('No file provided', 400, 'FILE_REQUIRED');
+      if (!file) throw new EnrollmentsModuleError('Aucun fichier reçu.', 400, 'FILE_REQUIRED');
       // Rejet rapide d'un type annoncé manifestement hors liste ; les octets décident ensuite (F-T1-06).
       const declaredMime = normalizeUploadMime(file.mimetype);
       if (!ALLOWED_DOCUMENT_MIME.has(declaredMime) && declaredMime !== GENERIC_BINARY_MIME) {
-        throw new EnrollmentsModuleError('Unsupported document type', 400, 'INVALID_FILE_TYPE');
+        throw new EnrollmentsModuleError('Type de document non pris en charge.', 400, 'INVALID_FILE_TYPE');
       }
       const field = file.fields.documentTypeId;
       const firstField = Array.isArray(field) ? field[0] : field;
@@ -326,14 +326,14 @@ export default async function enrollmentsController(
       );
       await withService(request, (service) => service.assertDocumentTypeAllowed(studentId, documentTypeId));
       const buffer = await file.toBuffer();
-      if (buffer.length > 10 * 1024 * 1024) throw new EnrollmentsModuleError('File exceeds 10 MB', 400, 'FILE_TOO_LARGE');
+      if (buffer.length > 10 * 1024 * 1024) throw new EnrollmentsModuleError('Fichier trop volumineux (10 Mo maximum).', 400, 'FILE_TOO_LARGE');
       // Audit F-T1-06 : type réel déduit des octets (comme le module documents), jamais du nom ni
       // du Content-Type client. Extension et Content-Type de stockage viennent du type réel.
       const verdict = verifyDocumentUpload(buffer, declaredMime);
       if (!verdict.ok) {
         if (verdict.reason === 'empty') throw new EnrollmentsModuleError('Le fichier est vide.', 400, 'FILE_EMPTY');
         if (verdict.reason === 'mismatch') throw new EnrollmentsModuleError('Le contenu du fichier ne correspond pas à son type déclaré.', 400, 'FILE_MIME_MISMATCH');
-        throw new EnrollmentsModuleError('Unsupported document type', 400, 'INVALID_FILE_TYPE');
+        throw new EnrollmentsModuleError('Type de document non pris en charge.', 400, 'INVALID_FILE_TYPE');
       }
       const key = buildStudentDocumentStorageKey(request.claims!.schemaName, studentId, `${randomUUID()}.${verdict.extension}`);
       await uploadBuffer(key, buffer, verdict.mime);

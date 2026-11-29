@@ -68,14 +68,14 @@ const resolveJournalScope = (request: FastifyRequest, reply: FastifyReply, statu
 };
 
 const forbiddenCancelled = (reply: FastifyReply) =>
-  reply.code(403).send({ error: 'Permission payments.cancel required', code: 'FORBIDDEN', statusCode: 403 });
+  reply.code(403).send({ error: 'Vous n’avez pas l’autorisation d’annuler un paiement.', code: 'FORBIDDEN', statusCode: 403 });
 
 const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknown) => {
   if (error instanceof ZodError) {
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Invalid request', code: 'VALIDATION_ERROR', statusCode: 400, details: error.issues,
+      error: 'Requête invalide : vérifiez les informations saisies.', code: 'VALIDATION_ERROR', statusCode: 400, details: error.issues,
     });
   }
   if (error instanceof FinanceModuleError) {
@@ -98,7 +98,7 @@ const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknow
     });
   }
   request.log.error({ err: error }, '[finance] Unexpected error');
-  return reply.code(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR', statusCode: 500 });
+  return reply.code(500).send({ error: 'Erreur interne. Réessayez dans un instant.', code: 'INTERNAL_ERROR', statusCode: 500 });
 };
 
 const requireAnyPermission = (permissions: readonly PermissionKey[]) =>
@@ -107,7 +107,7 @@ const requireAnyPermission = (permissions: readonly PermissionKey[]) =>
     if (reply.sent) return;
     if (!permissions.some((permission) => request.permissions?.has(permission))) {
       return reply.code(403).send({
-        error: `Permission ${permissions.join(' or ')} required`,
+        error: `Autorisation requise : ${permissions.join(' ou ')}.`,
         code: 'FORBIDDEN',
         statusCode: 403,
       });
@@ -331,7 +331,7 @@ export default async function financeController(
       const scope = resolveJournalScope(request, reply, query.status);
       if (!scope) return reply;
       if (!(await isDataExportAllowed(request.claims!.schemaName))) {
-        return reply.code(403).send({ error: 'Data export is disabled for this school', code: 'EXPORT_DISABLED', statusCode: 403 });
+        return reply.code(403).send({ error: 'L’export de données est désactivé pour cette école.', code: 'EXPORT_DISABLED', statusCode: 403 });
       }
       const filter = {
         schoolYearId: query.school_year_id, from: query.from, to: query.to,
@@ -620,7 +620,7 @@ export default async function financeController(
       const query = changeHistoryQuerySchema.parse(request.query);
       const allowed: readonly string[] = CHANGE_HISTORY_PERMISSIONS[query.subject];
       if (!allowed.some((permission) => request.permissions?.has(permission as PermissionKey))) {
-        return reply.code(403).send({ error: `Permission ${allowed.join(' or ')} required`, code: 'FORBIDDEN', statusCode: 403 });
+        return reply.code(403).send({ error: `Autorisation requise : ${allowed.join(' ou ')}.`, code: 'FORBIDDEN', statusCode: 403 });
       }
       return reply.send({ events: await withService(request, (service) => service.getChangeHistory(query)) });
     } catch (error) { return handleError(request, reply, error); }

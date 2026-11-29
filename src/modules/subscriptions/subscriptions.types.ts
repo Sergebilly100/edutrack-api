@@ -71,7 +71,7 @@ export const resetParentAccessBodySchema = z.object({
   channels: z.array(z.enum(['sms', 'email'])).max(2),
   manual_only: z.boolean().optional(),
 }).refine((value) => value.channels.length > 0 || value.manual_only === true, {
-  message: 'Select a channel or explicit manual delivery',
+  message: 'Choisissez un canal d’envoi ou la remise en main propre.',
 });
 
 export const parentAccessStatusParamsSchema = resetPasswordParamsSchema.extend({
@@ -120,7 +120,7 @@ export const parentAlertSettingsBodySchema = z.object({
     context.addIssue({
       code: 'custom',
       path: ['imposed_duration_months'],
-      message: 'A required duration must be selected when parent alerts are mandatory',
+      message: 'Choisissez une durée : les alertes parents sont obligatoires.',
     });
   }
 });

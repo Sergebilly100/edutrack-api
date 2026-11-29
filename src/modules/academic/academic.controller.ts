@@ -52,7 +52,7 @@ const handleError = (
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Invalid request',
+      error: 'Requête invalide : vérifiez les informations saisies.',
       code: 'VALIDATION_ERROR',
       statusCode: 400,
       details: error.issues,
@@ -74,7 +74,7 @@ const handleError = (
 
   request.log.error({ err: error }, '[academic] Unexpected error');
   return reply.code(500).send({
-    error: 'Internal server error',
+    error: 'Erreur interne. Réessayez dans un instant.',
     code: 'INTERNAL_ERROR',
     statusCode: 500,
   });
@@ -85,7 +85,7 @@ const requireAcademicFilterAccess = async (request: FastifyRequest, reply: Fasti
   if (reply.sent) return;
   const permissions = request.permissions;
   if (!permissions?.has('classes.view') && !permissions?.has('students.view') && !permissions?.has('attendance.view') && !permissions?.has('settings.positions')) {
-    return reply.code(403).send({ error: 'Permission required', code: 'FORBIDDEN', statusCode: 403 });
+    return reply.code(403).send({ error: 'Vous n’avez pas l’autorisation pour cette action.', code: 'FORBIDDEN', statusCode: 403 });
   }
 };
 
@@ -96,7 +96,7 @@ const requireSchoolYearListAccess = async (request: FastifyRequest, reply: Fasti
   if (!permissions?.has('school_years.view') && !permissions?.has('school_years.edit')
     && !permissions?.has('students.view') && !permissions?.has('enrollments.view')
     && !permissions?.has('settings.positions')) {
-    return reply.code(403).send({ error: 'Permission required', code: 'FORBIDDEN', statusCode: 403 });
+    return reply.code(403).send({ error: 'Vous n’avez pas l’autorisation pour cette action.', code: 'FORBIDDEN', statusCode: 403 });
   }
 };
 

@@ -608,7 +608,7 @@ const getTenantById = async (publicDb: TenantDb, tenantId: string): Promise<Tena
 
   const tenant = getRows<TenantLookupRow>(result)[0];
   if (!tenant) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
 
   return tenant;
@@ -1247,7 +1247,7 @@ export const getSchoolDetails = async (
 
   const tenant = getRows<SchoolLookupRow>(result)[0];
   if (!tenant) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
 
   const [usage, subscription, connectionHistory30d, lastPaymentReminderAt, plan] = await Promise.all([
@@ -1377,7 +1377,7 @@ const resolveTenantSchemaName = async (publicDb: TenantDb, tenantId: string): Pr
   `);
   const row = getRows<{ schema_name: string }>(result)[0];
   if (!row) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
   return row.schema_name;
 };
@@ -1524,7 +1524,7 @@ export const getSchoolUsers = async (
   `);
   const tenant = getRows<TenantLookupRow>(tenantResult)[0];
   if (!tenant) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
 
   const rows = await withTenantSchema(tenant.schema_name, async (tenantDb) => {
@@ -1591,7 +1591,7 @@ export const updateSchoolDirector = async (
   `);
   const tenant = getRows<TenantLookupRow>(tenantResult)[0];
   if (!tenant) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
 
   const row = await withTenantSchema(tenant.schema_name, async (tenantDb) => {
@@ -1610,7 +1610,7 @@ export const updateSchoolDirector = async (
   });
 
   if (!row) {
-    throw new Error('Director not found');
+    throw new Error('Directeur introuvable.');
   }
 
   return {
@@ -1670,7 +1670,7 @@ export const updateSchoolConfig = async (
   `);
 
   if (!getRows<{ id: string }>(result)[0]) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
 
   if (payload.status !== undefined) {
@@ -2267,7 +2267,7 @@ export const addManualPayment = async (
     }
 
     if (!subscriptionId) {
-      throw new Error('Tenant not found');
+      throw new Error('École introuvable.');
     }
 
     const reference = payload.reference?.trim() || null;

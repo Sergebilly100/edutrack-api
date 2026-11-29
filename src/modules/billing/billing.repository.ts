@@ -1012,7 +1012,7 @@ export class BillingRepository {
 
     const row = getRows(result)[0];
     if (!row) {
-      throw new Error('Payment failed: insufficient remaining hours or record not found');
+      throw new Error('Paiement impossible : heures restantes insuffisantes ou fiche de salaire introuvable.');
     }
 
     return {

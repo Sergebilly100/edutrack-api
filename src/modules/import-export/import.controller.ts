@@ -26,7 +26,7 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -46,7 +46,7 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
   }
 
   return reply.code(500).send({
-    error: 'Unexpected error',
+    error: 'Erreur inattendue. Réessayez dans un instant.',
     code: 'INTERNAL_SERVER_ERROR',
     statusCode: 500,
   });
@@ -153,7 +153,7 @@ const requireImportTypePermission = async (
   const parsed = importTypeParamsSchema.safeParse(request.params ?? {});
   if (!parsed.success) {
     reply.code(400).send({
-      error: 'Invalid import type',
+      error: 'Type d’import invalide.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -177,7 +177,7 @@ const requireAnyImportPermission = async (
 
   if (!hasAnyImportPermission(request)) {
     reply.code(403).send({
-      error: 'Permission import required',
+      error: 'Vous n’avez pas l’autorisation d’importer des données.',
       code: 'FORBIDDEN',
       statusCode: 403,
     });
@@ -267,7 +267,7 @@ export default async function importExportController(app: FastifyInstance): Prom
 
         if (!existsSync(templatePath)) {
           return reply.code(404).send({
-            error: 'Template not found',
+            error: 'Modèle introuvable.',
             code: 'TEMPLATE_NOT_FOUND',
             statusCode: 404,
           });

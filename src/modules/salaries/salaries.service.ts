@@ -47,7 +47,7 @@ export class SalariesService {
       SELECT id::text FROM teachers WHERE id = ${params.teacherId}::uuid LIMIT 1
     `);
     if (getRows<{ id: string }>(teacherResult).length === 0) {
-      throw new SalariesModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new SalariesModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     // Vérifier que le salary_record existe pour ce mois
@@ -58,7 +58,7 @@ export class SalariesService {
       LIMIT 1
     `);
     if (getRows<{ id: string }>(recordResult).length === 0) {
-      throw new SalariesModuleError('Salary record not found for this period', 404, 'SALARY_RECORD_NOT_FOUND');
+      throw new SalariesModuleError('Fiche de salaire introuvable pour cette période.', 404, 'SALARY_RECORD_NOT_FOUND');
     }
 
     await recomputeSalaryRecords(this.db, { monthStart, monthEnd, teacherId: params.teacherId });

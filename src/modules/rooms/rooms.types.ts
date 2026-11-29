@@ -23,7 +23,7 @@ export const createRoomBodySchema = z
       return (hasLatitude && hasLongitude) || (!hasLatitude && !hasLongitude);
     },
     {
-      message: 'Latitude and longitude must both be provided or both be null',
+      message: 'Renseignez la latitude et la longitude ensemble, ou aucune des deux.',
       path: ['latitude'],
     }
   );
@@ -39,7 +39,7 @@ export const updateRoomBodySchema = z
     isActive: z.boolean().optional(),
   })
   .refine((payload) => Object.values(payload).some((value) => value !== undefined), {
-    message: 'At least one field is required',
+    message: 'Modifiez au moins un champ.',
   })
   .refine(
     (data) => {
@@ -56,7 +56,7 @@ export const updateRoomBodySchema = z
       return true;
     },
     {
-      message: 'When updating GPS coordinates, both latitude and longitude must be provided together',
+      message: 'Renseignez la latitude et la longitude ensemble.',
       path: ['latitude'],
     }
   );

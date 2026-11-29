@@ -27,10 +27,10 @@ export const calculateSubjectAverage = (
 
   for (const grade of grades) {
     if (grade.maxScore <= 0 || grade.coefficient <= 0) {
-      throw new Error('Grade max score and coefficient must be positive');
+      throw new Error('Le barème et le coefficient doivent être positifs.');
     }
     if (grade.score < 0 || grade.score > grade.maxScore) {
-      throw new Error('Grade score must be between zero and max score');
+      throw new Error('La note doit être comprise entre 0 et le barème.');
     }
 
     const normalizedScore = (grade.score / grade.maxScore) * ACADEMIC_AVERAGE_SCALE;
@@ -58,7 +58,7 @@ export const calculateGeneralAverage = (
 
   for (const subject of gradedSubjects) {
     if (subject.coefficient <= 0) {
-      throw new Error('Subject coefficient must be positive');
+      throw new Error('Le coefficient de la matière doit être positif.');
     }
     weightedTotal += subject.average * subject.coefficient;
     coefficientTotal += subject.coefficient;

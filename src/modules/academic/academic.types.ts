@@ -102,7 +102,7 @@ export const updateLevelBodySchema = z
     isExamClass: z.boolean().optional(),
   })
   .refine((input) => Object.values(input).some((value) => value !== undefined), {
-    message: 'At least one field is required',
+    message: 'Modifiez au moins un champ.',
   });
 
 export const classIdParamsSchema = z.object({
@@ -127,7 +127,7 @@ export const updateClassBodySchema = z
     homeroomTeacherId: z.string().uuid().nullable().optional(),
   })
   .refine((input) => Object.values(input).some((value) => value !== undefined), {
-    message: 'At least one field is required',
+    message: 'Modifiez au moins un champ.',
   });
 
 export type CreateSchoolYearInput = z.infer<typeof createSchoolYearBodySchema>;

@@ -17,7 +17,7 @@ const requireAnyPermission =
     if (reply.sent) return;
     if (!permissions.some((permission) => request.permissions?.has(permission))) {
       // Audit F2-U9-01 : `return` de la réponse pour arrêter la chaîne sous un onSend asynchrone.
-      return forbidden(reply, `Permission ${permissions.join(' ou ')} required`);
+      return forbidden(reply, `Autorisation requise : ${permissions.join(' ou ')}.`);
     }
   };
 
@@ -28,14 +28,14 @@ const handleError = (
 ): FastifyReply => {
   if (error instanceof ZodError) {
     return reply.code(400).send({
-      error: 'Invalid request',
+      error: 'Requête invalide : vérifiez les informations saisies.',
       code: 'VALIDATION_ERROR',
       statusCode: 400,
       details: error.issues,
     });
   }
   request.log.error({ err: error }, '[dashboard-actions] Unexpected error');
-  return reply.code(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR', statusCode: 500 });
+  return reply.code(500).send({ error: 'Erreur interne. Réessayez dans un instant.', code: 'INTERNAL_ERROR', statusCode: 500 });
 };
 
 /** Audit F2-U1-06 : une action n'est servie qu'à un compte ayant un droit de son domaine. */

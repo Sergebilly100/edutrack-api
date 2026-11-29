@@ -135,7 +135,7 @@ export class HistoricalStudentsService {
   async duringInitialConfiguration<T>(operation: (database: TenantDb) => Promise<T>): Promise<T> {
     try { return await this.repository.withInitialConfiguration(operation); }
     catch (error) {
-      if (error instanceof Error && error.message === 'Initial import closed') {
+      if (error instanceof Error && error.message === 'L’import initial est clôturé.') {
         throw new ImportModuleError('L’initialisation a été finalisée ; cet import est fermé', 403, 'INITIAL_IMPORT_CLOSED');
       }
       throw error;
@@ -180,7 +180,7 @@ export class HistoricalStudentsService {
     let result;
     try { result = await this.repository.confirmRows(validation.rows, actorUserId, schoolYearLabel); }
     catch (error) {
-      if (error instanceof Error && error.message === 'Initial import closed') {
+      if (error instanceof Error && error.message === 'L’import initial est clôturé.') {
         throw new ImportModuleError('L’initialisation a été finalisée ; cet import est fermé', 403, 'INITIAL_IMPORT_CLOSED');
       }
       throw error;

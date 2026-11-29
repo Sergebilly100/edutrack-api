@@ -38,7 +38,7 @@ export const bulkClassDecisionsBodySchema = z
   })
   .strict()
   .refine((value) => value.levelId || value.classId, {
-    message: 'A level or class scope is required',
+    message: 'Choisissez un niveau ou une classe.',
     path: ['levelId'],
   });
 

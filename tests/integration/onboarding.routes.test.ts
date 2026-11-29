@@ -16,7 +16,7 @@ describe('C6 configuration initiale', () => {
       const headers = await getAuthHeaders(role);
       expect((await request().get('/api/v1/school/onboarding-status').set(headers)).status).toBe(403);
       expect((await request().patch('/api/v1/school/onboarding-complete').set(headers)).status).toBe(403);
-      expect((await request().patch('/api/v1/school/info').set(headers).send({ address: 'Forbidden' })).status).toBe(403);
+      expect((await request().patch('/api/v1/school/info').set(headers).send({ address: 'Accès refusé.' })).status).toBe(403);
     }
   });
   it('suit le parcours directeur après ouverture par le super administrateur', async () => {

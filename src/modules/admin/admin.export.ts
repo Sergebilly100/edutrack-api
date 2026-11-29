@@ -116,6 +116,6 @@ export const loadSchoolForExport = async (
 ): Promise<{ schemaName: string; subdomain: string; school: Record<string, unknown> }> => {
   const result = await publicDb.execute(sql`SELECT * FROM public.tenants WHERE id = ${tenantId}::uuid LIMIT 1`);
   const school = getRows<Record<string, unknown>>(result)[0];
-  if (!school) throw new Error('Tenant not found');
+  if (!school) throw new Error('École introuvable.');
   return { schemaName: String(school.schema_name), subdomain: String(school.subdomain), school };
 };

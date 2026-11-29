@@ -51,7 +51,7 @@ export const salaryBulkExportBodySchema = z
     includeChiefBox: z.boolean().optional(),
   })
   .refine((value) => value.periodFrom <= value.periodTo, {
-    message: 'periodFrom must be before or equal to periodTo',
+    message: 'Le début de période doit précéder ou égaler la fin.',
     path: ['periodFrom'],
   });
 
@@ -62,7 +62,7 @@ export const paymentHistoryExportBodySchema = z
     periodTo: civilMonthSchema,
   })
   .refine((value) => value.periodFrom <= value.periodTo, {
-    message: 'periodFrom must be before or equal to periodTo',
+    message: 'Le début de période doit précéder ou égaler la fin.',
     path: ['periodFrom'],
   });
 

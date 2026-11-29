@@ -31,7 +31,7 @@ export const getPlanLimitsBySchemaName = async (schemaName: string): Promise<Ten
 
   const planLimits = getRows<TenantLimitRow>(result)[0];
   if (!planLimits) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
 
   return planLimits;
@@ -60,7 +60,7 @@ export const lockTeacherQuota = async (
   `);
   const row = getRows<{ active_teachers: number; max_users: number | null }>(result)[0];
   if (row?.max_users === null || row?.max_users === undefined) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
   return { activeTeachers: Number(row.active_teachers), maxUsers: Number(row.max_users) };
 };
@@ -82,7 +82,7 @@ export const lockStaffQuota = async (
   `);
   const row = getRows<{ active_staff: number; max_staff: number | null }>(result)[0];
   if (row?.max_staff === null || row?.max_staff === undefined) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
   return { activeStaff: Number(row.active_staff), maxStaff: Number(row.max_staff) };
 };

@@ -229,8 +229,8 @@ describe('createStudent()', () => {
     ).resolves.toMatchObject({ id: 'student-1' });
   });
 
-  it('lève CLASS_NOT_FOUND sur message "Class not found"', async () => {
-    repository.createStudent.mockRejectedValue(new Error('Class not found'));
+  it('lève CLASS_NOT_FOUND sur message "Classe introuvable."', async () => {
+    repository.createStudent.mockRejectedValue(new Error('Classe introuvable.'));
     await expect(buildService().createStudent({} as never)).rejects.toMatchObject({
       code: 'CLASS_NOT_FOUND',
       statusCode: 404,
@@ -266,7 +266,7 @@ describe('updateStudent()', () => {
     expect(repository.updateStudent).toHaveBeenCalledWith('s-1', { matricule: 'E-001' }, expect.any(Function));
   });
   it('refuse de déplacer la classe depuis le profil d’un élève inscrit', async () => {
-    repository.updateStudent.mockRejectedValue(new Error('Enrollment owns class'));
+    repository.updateStudent.mockRejectedValue(new Error('Cette classe a des inscriptions : action impossible.'));
     await expect(buildService().updateStudent('s-1', {})).rejects.toMatchObject({
       code: 'ENROLLMENT_CLASS_MANAGED', statusCode: 409,
     });

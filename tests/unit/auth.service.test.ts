@@ -162,7 +162,7 @@ describe('auth.service', () => {
         password: 'test1234',
         schemaName: 'tenant_demo',
       })
-    ).rejects.toThrow('Invalid credentials');
+    ).rejects.toThrow('Identifiant ou mot de passe incorrect.');
   });
 
   it('login() échoue si mot de passe incorrect', async () => {
@@ -176,7 +176,7 @@ describe('auth.service', () => {
         password: 'wrong',
         schemaName: 'tenant_demo',
       })
-    ).rejects.toThrow('Invalid credentials');
+    ).rejects.toThrow('Identifiant ou mot de passe incorrect.');
   });
 
   it('login() échoue si identifier inconnu', async () => {
@@ -190,7 +190,7 @@ describe('auth.service', () => {
         password: 'x',
         schemaName: 'tenant_demo',
       })
-    ).rejects.toThrow('Invalid credentials');
+    ).rejects.toThrow('Identifiant ou mot de passe incorrect.');
   });
 
   it('getMe() réussi', async () => {
@@ -213,7 +213,7 @@ describe('auth.service', () => {
   it('getMe() échoue si profil introuvable', async () => {
     mocks.findUserProfileById.mockResolvedValue(null);
 
-    await expect(getMe(db, 'missing-user')).rejects.toThrow('Invalid credentials');
+    await expect(getMe(db, 'missing-user')).rejects.toThrow('Identifiant ou mot de passe incorrect.');
   });
 
   it('verifyAccessToken() avec token expiré throw JWTExpired (jose)', async () => {
@@ -248,7 +248,7 @@ describe('auth.service', () => {
       .sign(privateKey);
 
     await expect(verifyRefreshToken(invalidRefreshToken)).rejects.toThrow(
-      'Invalid refresh token'
+      'Session expirée. Reconnectez-vous.'
     );
   });
 
@@ -311,7 +311,7 @@ describe('changePassword()', () => {
         newPassword: 'NouveauMdp1!',
         schemaName: 'school_test',
       })
-    ).rejects.toThrow('Current password is incorrect');
+    ).rejects.toThrow('Le mot de passe actuel est incorrect.');
 
     expect(mocks.updateUserPasswordHash).not.toHaveBeenCalled();
     expect(mocks.revokeAllUserRefreshTokens).not.toHaveBeenCalled();
@@ -327,7 +327,7 @@ describe('changePassword()', () => {
         newPassword: 'Nouveau1!',
         schemaName: 'school_test',
       })
-    ).rejects.toThrow('Invalid credentials');
+    ).rejects.toThrow('Identifiant ou mot de passe incorrect.');
   });
 
   it('retourne un nouveau accessToken valide après le changement', async () => {

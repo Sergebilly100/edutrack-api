@@ -84,7 +84,7 @@ const ensureDocumentsPermission = (
   const permissionKey = entityType === 'teacher' ? 'teachers.documents' : 'students.documents';
 
   void reply.code(403).send({
-    error: `Permission ${permissionKey} required`,
+    error: `Autorisation requise : ${permissionKey}.`,
     code: 'FORBIDDEN',
     statusCode: 403,
   });
@@ -110,7 +110,7 @@ const readUpload = async (request: FastifyRequest): Promise<UploadPayload> => {
   for await (const part of parts) {
     if (part.type === 'file') {
       if (fileBuffer) {
-        throw new DocumentsModuleError('Only one file is allowed', 400, 'DOCUMENT_MULTIPLE_FILES');
+        throw new DocumentsModuleError('Un seul fichier est autorisé.', 400, 'DOCUMENT_MULTIPLE_FILES');
       }
 
       fileName = normalizeString(part.filename);
@@ -118,7 +118,7 @@ const readUpload = async (request: FastifyRequest): Promise<UploadPayload> => {
 
       const buffer = await part.toBuffer();
       if (part.file.truncated || buffer.length > MAX_UPLOAD_SIZE_BYTES) {
-        throw new DocumentsModuleError('File exceeds 10MB limit', 413, 'DOCUMENT_FILE_TOO_LARGE');
+        throw new DocumentsModuleError('Fichier trop volumineux (10 Mo maximum).', 413, 'DOCUMENT_FILE_TOO_LARGE');
       }
 
       fileBuffer = buffer;
@@ -137,13 +137,13 @@ const readUpload = async (request: FastifyRequest): Promise<UploadPayload> => {
   }
 
   if (!fileBuffer || !fileName || !contentType) {
-    throw new DocumentsModuleError('File is required', 400, 'DOCUMENT_FILE_REQUIRED');
+    throw new DocumentsModuleError('Un fichier est obligatoire.', 400, 'DOCUMENT_FILE_REQUIRED');
   }
 
   const verdict = verifyDocumentUpload(fileBuffer, contentType);
   if (!verdict.ok) {
     if (verdict.reason === 'empty') {
-      throw new DocumentsModuleError('File is empty', 400, 'DOCUMENT_FILE_EMPTY');
+      throw new DocumentsModuleError('Le fichier est vide.', 400, 'DOCUMENT_FILE_EMPTY');
     }
     if (verdict.reason === 'invalid_type') {
       throw new DocumentsModuleError(
@@ -161,11 +161,11 @@ const readUpload = async (request: FastifyRequest): Promise<UploadPayload> => {
   const detectedMime = verdict.mime;
 
   if (!type) {
-    throw new DocumentsModuleError('Field "type" is required', 400, 'DOCUMENT_TYPE_REQUIRED');
+    throw new DocumentsModuleError('Le type du document est obligatoire.', 400, 'DOCUMENT_TYPE_REQUIRED');
   }
 
   if (!name) {
-    throw new DocumentsModuleError('Field "name" is required', 400, 'DOCUMENT_NAME_REQUIRED');
+    throw new DocumentsModuleError('Le nom du document est obligatoire.', 400, 'DOCUMENT_NAME_REQUIRED');
   }
 
   return {
@@ -180,7 +180,7 @@ const readUpload = async (request: FastifyRequest): Promise<UploadPayload> => {
 const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
   if (error instanceof ZodError) {
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -196,14 +196,14 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
 
   if (error instanceof Error && error.message.includes('File too large')) {
     return reply.code(413).send({
-      error: 'File exceeds 10MB limit',
+      error: 'Fichier trop volumineux (10 Mo maximum).',
       code: 'DOCUMENT_FILE_TOO_LARGE',
       statusCode: 413,
     });
   }
 
   return reply.code(500).send({
-    error: 'Unexpected error',
+    error: 'Erreur inattendue. Réessayez dans un instant.',
     code: 'INTERNAL_SERVER_ERROR',
     statusCode: 500,
   });

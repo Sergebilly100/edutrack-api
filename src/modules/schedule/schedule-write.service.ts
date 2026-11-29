@@ -52,13 +52,13 @@ const assertEffectiveDateWithinPeriod = async (
 ): Promise<void> => {
   const period = await findSchedulePeriodById(db, params.schedulePeriodId);
   if (!period) {
-    throw new Error('Schedule period not found');
+    throw new Error('Période d’emploi du temps introuvable.');
   }
   if (
     isIsoDateBefore(params.effectiveFrom, period.valid_from) ||
     isIsoDateBefore(period.valid_to, params.effectiveFrom)
   ) {
-    throw new Error('Schedule date is outside the selected period');
+    throw new Error('La date est en dehors de la période d’emploi du temps choisie.');
   }
 };
 
@@ -70,7 +70,7 @@ const assertScheduleTargetsFutureDateTime = async (
 ): Promise<void> => {
   const period = await findSchedulePeriodById(db, input.schedulePeriodId);
   if (!period) {
-    throw new Error('Schedule period not found');
+    throw new Error('Période d’emploi du temps introuvable.');
   }
   const hasFuture = hasFutureOccurrenceInPeriod({
     validFrom: period.valid_from,
@@ -79,19 +79,19 @@ const assertScheduleTargetsFutureDateTime = async (
     startTime: input.startTime,
   });
   if (!hasFuture) {
-    throw new Error('Schedule must target a future date/time');
+    throw new Error('Le cours doit être programmé à une date et une heure futures.');
   }
 };
 
 const assertNoScheduleConflict = (conflicts: Awaited<ReturnType<typeof findScheduleConflicts>>): void => {
   if (conflicts.teacherConflict) {
-    throw new Error('Teacher already has a course at the same time');
+    throw new Error('Ce professeur a déjà un cours sur ce créneau.');
   }
   if (conflicts.roomConflict) {
-    throw new Error('Room already has a course at the same time');
+    throw new Error('Cette salle est déjà occupée sur ce créneau.');
   }
   if (conflicts.classConflict) {
-    throw new Error('Class already has a course at the same time');
+    throw new Error('Cette classe a déjà un cours sur ce créneau.');
   }
 };
 
@@ -115,7 +115,7 @@ const prepareScheduleWrite = async (
   });
 
   if (isIsoDateBefore(effectiveFrom, today)) {
-    throw new Error('Cannot apply schedule changes to a past date');
+    throw new Error('Impossible de modifier l’emploi du temps à une date passée.');
   }
 
   // On ne valide la couverture que si l'utilisateur a fourni une date explicite (cas one_shot /
@@ -137,7 +137,7 @@ const prepareScheduleWrite = async (
   });
   const resolvedStartTime = body.start_time ?? (await findTimeSlotById(db, timeSlotId))?.startTime;
   if (!resolvedStartTime) {
-    throw new Error('Time slot not found');
+    throw new Error('Créneau introuvable.');
   }
 
   await assertScheduleTargetsFutureDateTime(db, {
@@ -250,7 +250,7 @@ export const updateScheduleEntry = async (
 
     if (updateScope === 'all') {
       if (await hasAnyAttendanceForSchedule(tx, id)) {
-        throw new Error('Schedule has past occurrences and cannot be edited or deleted');
+        throw new Error('Ce cours a déjà eu lieu : il ne peut plus être modifié ni supprimé.');
       }
       return { kind: 'updated', updated: await updateSchedule(tx, id, scheduleFields), effectiveFrom };
     }
@@ -275,7 +275,7 @@ export const updateScheduleEntry = async (
  * une exception à l'EDT, et la règle de paie exclut les occurrences en exception : ses heures sortiraient de la paie
  * sans avertissement. Refusé (409) ; la correction passe par une validation de la direction.
  */
-export const OCCURRENCE_ALREADY_ATTENDED = 'Schedule occurrence already has an attendance';
+export const OCCURRENCE_ALREADY_ATTENDED = 'Ce cours a déjà un pointage.';
 
 const assertOccurrenceNotAttended = async (db: QueryExecutor, scheduleId: string, date: string): Promise<void> => {
   if (await hasAttendanceForScheduleOnDate(db, scheduleId, date)) {
@@ -299,7 +299,7 @@ export const deleteScheduleEntry = async (
   const deleteScope = input.deleteScope ?? 'this_and_following';
 
   if (isIsoDateBefore(effectiveFrom, today)) {
-    throw new Error('Cannot apply schedule changes to a past date');
+    throw new Error('Impossible de modifier l’emploi du temps à une date passée.');
   }
 
   if (deleteScope === 'this') {

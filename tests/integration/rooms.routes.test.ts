@@ -212,7 +212,7 @@ describe('rooms routes', () => {
     mocks.requirePermission.mockImplementationOnce(() => {
       return async (_request, reply) => {
         reply.code(403).send({
-          error: 'Forbidden',
+          error: 'Accès refusé.',
           code: 'FORBIDDEN',
           statusCode: 403,
         });
@@ -247,7 +247,7 @@ describe('rooms routes', () => {
 
   it('POST /api/v1/rooms retourne 409 si conflit (nom déjà existant)', async () => {
     mocks.createRoom.mockImplementationOnce(() => {
-      throw new RoomsModuleError('Room already exists', 409, 'ROOM_CONFLICT');
+      throw new RoomsModuleError('Cette salle existe déjà.', 409, 'ROOM_CONFLICT');
     });
 
     const app = await buildApp();

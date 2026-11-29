@@ -91,7 +91,7 @@ export const updateStudentBodySchema = z
     lifecycle_status: studentLifecycleStatusSchema.optional(),
   })
   .refine((payload) => Object.keys(payload).length > 0, {
-    message: 'At least one field is required',
+    message: 'Modifiez au moins un champ.',
   });
 
 // ─── Attendance / absences ────────────────────────────────────────────────────

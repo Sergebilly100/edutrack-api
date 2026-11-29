@@ -32,13 +32,13 @@ export class RecoveryService {
 
   private async validate(yearId: string, levelId?: string, classId?: string): Promise<void> {
     if (!(await this.repository.yearExists(yearId))) {
-      throw new RecoveryError('School year not found', 404, 'SCHOOL_YEAR_NOT_FOUND');
+      throw new RecoveryError('Année scolaire introuvable.', 404, 'SCHOOL_YEAR_NOT_FOUND');
     }
     if (levelId && !(await this.repository.levelExists(levelId, yearId))) {
-      throw new RecoveryError('Level is outside this school year', 400, 'RECOVERY_LEVEL_OUT_OF_SCOPE');
+      throw new RecoveryError('Le niveau ne fait pas partie de cette année scolaire.', 400, 'RECOVERY_LEVEL_OUT_OF_SCOPE');
     }
     if (classId && !(await this.repository.classExists(classId, yearId, levelId))) {
-      throw new RecoveryError('Class is outside this school year or level', 400, 'RECOVERY_CLASS_OUT_OF_SCOPE');
+      throw new RecoveryError('La classe ne fait pas partie de cette année scolaire ou de ce niveau.', 400, 'RECOVERY_CLASS_OUT_OF_SCOPE');
     }
   }
 

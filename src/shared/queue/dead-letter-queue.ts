@@ -38,7 +38,7 @@ export const attachFailedHandler = <T = unknown>(
     const parentAccess = queueName === 'notifications-sms' &&
       typeof job?.data === 'object' && job.data !== null &&
       'notificationType' in job.data && job.data.notificationType === 'parent_access_credentials';
-    const safeError = parentAccess ? new Error('Parent access delivery failed') : err;
+    const safeError = parentAccess ? new Error('L’envoi des accès parent a échoué.') : err;
     deps.logger.error(
       {
         jobId: job?.id,
@@ -111,13 +111,13 @@ export const replayDeadLetterJob = async (
   targets: Readonly<Record<string, ReplayTargetQueue>>
 ): Promise<{ replayed: string; originalQueue: string; newJobId: string | undefined }> => {
   const job = await deadLetterQueue.getJob(jobId);
-  if (!job) throw new DeadLetterReplayError('Job not found', 404, 'NOT_FOUND');
+  if (!job) throw new DeadLetterReplayError('Export introuvable.', 404, 'NOT_FOUND');
 
   const label = job.data.originalQueue;
   const queueName = LEGACY_QUEUE_ALIASES[label] ?? label;
   const target = targets[queueName];
   if (!target) {
-    throw new DeadLetterReplayError(`Unknown original queue: ${label}`, 409, 'DLQ_QUEUE_UNKNOWN');
+    throw new DeadLetterReplayError(`File d’origine inconnue : ${label}`, 409, 'DLQ_QUEUE_UNKNOWN');
   }
   const payload = job.data.data;
   if (typeof payload === 'object' && payload !== null && (payload as { redacted?: unknown }).redacted === true) {

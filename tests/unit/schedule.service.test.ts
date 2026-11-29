@@ -183,7 +183,7 @@ describe('schedule.service', () => {
         newValidTo: '2026-04-25',
         createdBy: 'user-1',
       })
-    ).rejects.toThrow('Source schedule period not found');
+    ).rejects.toThrow('Période d’emploi du temps d’origine introuvable.');
   });
 
   it('duplicatePeriod() lève si newValidFrom > newValidTo', async () => {
@@ -196,7 +196,7 @@ describe('schedule.service', () => {
         newValidTo: '2026-04-25',
         createdBy: 'user-1',
       })
-    ).rejects.toThrow('new_valid_from must be before or equal to new_valid_to');
+    ).rejects.toThrow('La nouvelle date de début doit précéder ou égaler la nouvelle date de fin.');
   });
 
   it('duplicatePeriod() délègue à duplicatePeriodWithSchedules avec les bons paramètres', async () => {
@@ -230,7 +230,7 @@ describe('schedule.service', () => {
         validTo: '2026-04-01',
         createdBy: 'user-1',
       })
-    ).rejects.toThrow('valid_from must be before or equal to valid_to');
+    ).rejects.toThrow('La date de début doit précéder ou égaler la date de fin.');
   });
 
   it('createPeriodFromInput() délègue à createSchedulePeriod si dates valides', async () => {
@@ -283,7 +283,7 @@ describe('C10 schedule duplication', () => {
     repositoryMocks.listScheduleCopyTargets.mockResolvedValue([{ teacherId: 'teacher', classId: 'class', subject: 'Maths', subjectId: 'subject-1' }]);
     repositoryMocks.isTeacherBlocked.mockResolvedValue(state === 'blocked');
     repositoryMocks.findAssignedScheduleSubject.mockResolvedValue(state === 'blocked' ? { id: 'subject-1', name: 'Maths' } : null);
-    await expect(duplicatePeriod(db, 'period-1', { newName: 'Copie', newValidFrom: '2026-10-05', newValidTo: '2026-11-01', createdBy: 'user' })).rejects.toThrow(state === 'blocked' ? 'Teacher is blocked' : 'Teacher must be assigned');
+    await expect(duplicatePeriod(db, 'period-1', { newName: 'Copie', newValidFrom: '2026-10-05', newValidTo: '2026-11-01', createdBy: 'user' })).rejects.toThrow(state === 'blocked' ? 'Ce professeur est bloqué' : 'Affectez d’abord ce professeur');
     expect(repositoryMocks.duplicatePeriodWithSchedules).not.toHaveBeenCalled();
   });
 });

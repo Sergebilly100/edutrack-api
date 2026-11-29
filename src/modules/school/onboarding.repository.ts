@@ -32,7 +32,7 @@ export class OnboardingRepository {
       FROM public.tenants t WHERE t.schema_name = ${schemaName} LIMIT 1
     `);
     const state = result.rows[0];
-    if (!state) throw new Error('Tenant not found');
+    if (!state) throw new Error('École introuvable.');
     return state;
   }
 

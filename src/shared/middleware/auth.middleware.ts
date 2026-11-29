@@ -19,12 +19,12 @@ const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 const extractBearerToken = (request: FastifyRequest): string => {
   const authorization = request.headers.authorization;
   if (!authorization) {
-    throw new Error('Missing Authorization header');
+    throw new Error('Authentification requise. Reconnectez-vous.');
   }
 
   const [scheme, token] = authorization.split(' ');
   if (scheme !== 'Bearer' || !token) {
-    throw new Error('Invalid Authorization header');
+    throw new Error('En-tête d’authentification invalide. Reconnectez-vous.');
   }
 
   return token;
@@ -63,7 +63,7 @@ export class ParentAccessError extends Error {
   }
 }
 
-const internalError = (reply: FastifyReply, message = 'Internal server error'): FastifyReply => {
+const internalError = (reply: FastifyReply, message = 'Erreur interne. Réessayez dans un instant.'): FastifyReply => {
   return reply.code(500).send({
     error: message,
     code: 'INTERNAL_ERROR',
@@ -86,12 +86,12 @@ export const authenticateRequest = async (
     const token = extractBearerToken(request);
     claims = await verifyAccessToken(token);
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Invalid access token';
-    if (message === 'Missing Authorization header' || message === 'Invalid Authorization header') {
+    const message = error instanceof Error ? error.message : 'Session invalide ou expirée. Reconnectez-vous.';
+    if (message === 'Authentification requise. Reconnectez-vous.' || message === 'En-tête d’authentification invalide. Reconnectez-vous.') {
       return unauthorized(reply, message);
     }
 
-    return unauthorized(reply, 'Invalid access token');
+    return unauthorized(reply, 'Session invalide ou expirée. Reconnectez-vous.');
   }
 
   if (claims.readOnly && !READ_ONLY_METHODS.has(request.method.toUpperCase())) {
@@ -109,7 +109,7 @@ export const authenticateRequest = async (
     const isRefresh = method === 'POST' && url.startsWith('/api/v1/auth/refresh');
     if (!isChangePassword && !isMe && !isLogout && !isRefresh) {
       return reply.code(403).send({
-        error: 'Password change required',
+        error: 'Vous devez d’abord modifier votre mot de passe temporaire.',
         code: 'PASSWORD_CHANGE_REQUIRED',
         statusCode: 403,
       });
@@ -132,7 +132,7 @@ export const authenticateRequest = async (
         '[auth] redis_revocation_unavailable'
       );
       return reply.code(503).send({
-        error: 'Authentication temporarily unavailable',
+        error: 'La connexion est momentanément indisponible. Réessayez dans un instant.',
         code: 'AUTH_TEMPORARILY_UNAVAILABLE',
         statusCode: 503,
       });
@@ -177,7 +177,7 @@ export const authenticateRequest = async (
       { err: error instanceof Error ? error.message : 'unknown error' },
       '[auth] failed to resolve permissions'
     );
-    return internalError(reply, 'Failed to resolve permissions');
+    return internalError(reply, 'Impossible de vérifier vos autorisations. Réessayez dans un instant.');
   }
 };
 
@@ -185,15 +185,15 @@ export const requireRole =
   (role: AccessTokenClaims['role']) =>
   async (request: FastifyRequest, reply: FastifyReply): Promise<GuardResult> => {
     if (!request.auth) {
-      return unauthorized(reply, 'Unauthorized');
+      return unauthorized(reply, 'Authentification requise. Reconnectez-vous.');
     }
 
     if (request.auth.role !== role) {
-      return forbidden(reply, `Role ${role} required`);
+      return forbidden(reply, `Accès réservé au rôle : ${role}.`);
     }
     // Audit F-T1-08 : le rôle super_admin ne vaut que pour le schéma admin de la plateforme.
     if (role === 'super_admin' && !isPlatformAdmin(request.auth)) {
-      return forbidden(reply, 'Super admin required');
+      return forbidden(reply, 'Réservé au super administrateur.');
     }
   };
 
@@ -208,11 +208,11 @@ export const requireDirectorOrSecretary = async (
 
   const claims = request.auth;
   if (!claims) {
-    return unauthorized(reply, 'Unauthorized');
+    return unauthorized(reply, 'Authentification requise. Reconnectez-vous.');
   }
 
   if (!DIRECTOR_STAFF_ROLES.has(claims.role)) {
-    return forbidden(reply, 'Forbidden');
+    return forbidden(reply, 'Accès refusé.');
   }
 
   request.claims = claims;
@@ -229,11 +229,11 @@ export const requireTeacher = async (
 
   const claims = request.auth;
   if (!claims) {
-    return unauthorized(reply, 'Unauthorized');
+    return unauthorized(reply, 'Authentification requise. Reconnectez-vous.');
   }
 
   if (claims.role !== 'teacher') {
-    return forbidden(reply, 'Forbidden');
+    return forbidden(reply, 'Accès refusé.');
   }
 
   request.claims = claims;
@@ -250,15 +250,15 @@ export const requireTeacherPermission =
 
     const claims = request.auth;
     if (!claims) {
-      return unauthorized(reply, 'Unauthorized');
+      return unauthorized(reply, 'Authentification requise. Reconnectez-vous.');
     }
 
     if (claims.role !== 'teacher') {
-      return forbidden(reply, 'Forbidden');
+      return forbidden(reply, 'Accès refusé.');
     }
 
     if (!request.permissions?.has(permission)) {
-      return forbidden(reply, `Permission ${permission} required`);
+      return forbidden(reply, `Autorisation requise : ${permission}.`);
     }
 
     request.claims = claims;
@@ -275,11 +275,11 @@ export const requireTeacherOrDirector = async (
 
   const claims = request.auth;
   if (!claims) {
-    return unauthorized(reply, 'Unauthorized');
+    return unauthorized(reply, 'Authentification requise. Reconnectez-vous.');
   }
 
   if (claims.role !== 'teacher' && claims.role !== 'director') {
-    return forbidden(reply, 'Forbidden');
+    return forbidden(reply, 'Accès refusé.');
   }
 
   request.claims = claims;
@@ -296,11 +296,11 @@ export const requireDirector = async (
 
   const claims = request.auth;
   if (!claims) {
-    return unauthorized(reply, 'Unauthorized');
+    return unauthorized(reply, 'Authentification requise. Reconnectez-vous.');
   }
 
   if (claims.role !== 'director') {
-    return forbidden(reply, 'Forbidden');
+    return forbidden(reply, 'Accès refusé.');
   }
 
   request.claims = claims;
@@ -315,7 +315,7 @@ export const requirePermission =
     }
 
     if (!request.permissions?.has(permission)) {
-      return forbidden(reply, `Permission ${permission} required`);
+      return forbidden(reply, `Autorisation requise : ${permission}.`);
     }
   };
 
@@ -333,15 +333,15 @@ export const requireStaffPermission =
 
     const claims = request.auth;
     if (!claims) {
-      return unauthorized(reply, 'Unauthorized');
+      return unauthorized(reply, 'Authentification requise. Reconnectez-vous.');
     }
 
     if (!DIRECTOR_STAFF_ROLES.has(claims.role)) {
-      return forbidden(reply, 'Forbidden');
+      return forbidden(reply, 'Accès refusé.');
     }
 
     if (!request.permissions?.has(permission)) {
-      return forbidden(reply, `Permission ${permission} required`);
+      return forbidden(reply, `Autorisation requise : ${permission}.`);
     }
 
     request.claims = claims;
@@ -361,7 +361,7 @@ export const requireTeacherOrStaffPermission =
 
     const claims = request.auth;
     if (!claims) {
-      return unauthorized(reply, 'Unauthorized');
+      return unauthorized(reply, 'Authentification requise. Reconnectez-vous.');
     }
 
     if (claims.role === 'teacher') {
@@ -370,12 +370,12 @@ export const requireTeacherOrStaffPermission =
     }
 
     if (!DIRECTOR_STAFF_ROLES.has(claims.role)) {
-      return forbidden(reply, 'Forbidden');
+      return forbidden(reply, 'Accès refusé.');
     }
 
     const accepted = Array.isArray(permission) ? permission : [permission as PermissionKey];
     if (!accepted.some((candidate) => request.permissions?.has(candidate))) {
-      return forbidden(reply, `Permission ${accepted.join(' or ')} required`);
+      return forbidden(reply, `Autorisation requise : ${accepted.join(' ou ')}.`);
     }
 
     request.claims = claims;
@@ -397,11 +397,11 @@ export const requireParent = async (
     const token = extractBearerToken(request);
     claims = await verifyAccessToken(token);
   } catch {
-    return unauthorized(reply, 'Invalid access token');
+    return unauthorized(reply, 'Session invalide ou expirée. Reconnectez-vous.');
   }
 
   if (claims.role !== 'parent') {
-    return forbidden(reply, 'Forbidden');
+    return forbidden(reply, 'Accès refusé.');
   }
 
   // Audit F2-U0-06 : même révocation que le personnel. Après la réinitialisation de son mot de passe par l'école, un jeton
@@ -414,7 +414,7 @@ export const requireParent = async (
     if (error instanceof TokenRevocationUnavailableError) {
       request.log.error({ schema: claims.schemaName, userId: claims.sub }, '[auth] redis_revocation_unavailable');
       return reply.code(503).send({
-        error: 'Authentication temporarily unavailable',
+        error: 'La connexion est momentanément indisponible. Réessayez dans un instant.',
         code: 'AUTH_TEMPORARILY_UNAVAILABLE',
         statusCode: 503,
       });
@@ -449,7 +449,7 @@ export const requireParent = async (
 
   if (parentState.allowedStudentIds.length === 0) {
     return reply.code(403).send({
-      error: 'Parent portal access denied',
+      error: 'Accès au portail parent refusé.',
       code: 'PARENT_PORTAL_ACCESS_DENIED',
       statusCode: 403,
     });
@@ -459,7 +459,7 @@ export const requireParent = async (
     const mustChangePassword = parentState.mustChangePassword;
     if (mustChangePassword) {
       return reply.code(403).send({
-        error: 'Password change required',
+        error: 'Vous devez d’abord modifier votre mot de passe temporaire.',
         code: 'PASSWORD_CHANGE_REQUIRED',
         statusCode: 403,
       });
@@ -479,6 +479,6 @@ export const requireParent = async (
 export const checkStudentAccess = (request: FastifyRequest, studentId: string): void => {
   const allowed = request.allowedStudentIds ?? [];
   if (!allowed.includes(studentId)) {
-    throw new ParentAccessError(403, 'STUDENT_ACCESS_DENIED', 'Student access denied');
+    throw new ParentAccessError(403, 'STUDENT_ACCESS_DENIED', 'Accès à cet élève refusé.');
   }
 };

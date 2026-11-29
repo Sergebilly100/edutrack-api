@@ -695,7 +695,7 @@ export class EnrollmentsRepository {
     return this.db.transaction(async (tx) => {
       const repository = new EnrollmentsRepository(tx as Db);
       const existing = await repository.findRequiredDocumentTypesByIds(input.documentTypeIds);
-      if (existing.length !== input.documentTypeIds.length) throw new Error('Required document type group changed');
+      if (existing.length !== input.documentTypeIds.length) throw new Error('La liste des documents requis a changé : rechargez la page.');
       const selectedLevels = new Set(input.levelIds);
       const retainedLevels = new Set<string>();
 

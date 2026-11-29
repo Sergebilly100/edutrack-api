@@ -169,7 +169,7 @@ describe('POST /api/v1/attendance/qr-scan', () => {
   it('scan sans auth → requireTeacher bloque avec 401', async () => {
     mocks.requireTeacher.mockImplementationOnce(
       async (_request: unknown, reply: { code: (n: number) => { send: (b: unknown) => void } }) => {
-        reply.code(401).send({ error: 'Unauthorized', code: 'UNAUTHORIZED', statusCode: 401 });
+        reply.code(401).send({ error: 'Authentification requise. Reconnectez-vous.', code: 'UNAUTHORIZED', statusCode: 401 });
       }
     );
 
@@ -247,7 +247,7 @@ describe('POST /api/v1/attendance/qr-scan', () => {
   it('schedule non trouvé → 404 + SCHEDULE_NOT_FOUND', async () => {
     const { AttendanceModuleError } = await import('../../src/modules/attendance/attendance.service.js');
     mocks.qrScan.mockRejectedValueOnce(
-      new AttendanceModuleError('Schedule not found', 404, 'SCHEDULE_NOT_FOUND')
+      new AttendanceModuleError('Cours introuvable.', 404, 'SCHEDULE_NOT_FOUND')
     );
 
     const app = await buildApp();

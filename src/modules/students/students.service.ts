@@ -142,7 +142,7 @@ export class StudentsService {
   /** Export Excel des élèves de l'année choisie (active par défaut), sans aucune donnée financière. */
   async exportStudents(query: StudentsExportQuery): Promise<{ buffer: Buffer; fileName: string }> {
     const year = await this.repository.findExportSchoolYear(query.school_year_id);
-    if (!year) throw new StudentsModuleError('School year not found', 404, 'SCHOOL_YEAR_NOT_FOUND');
+    if (!year) throw new StudentsModuleError('Année scolaire introuvable.', 404, 'SCHOOL_YEAR_NOT_FOUND');
     const filters = { ...query, school_year_id: undefined };
     const rows = await this.repository.listStudentsForExport(filters, year.id);
     const buffer = await buildExportWorkbook({
@@ -221,8 +221,8 @@ export class StudentsService {
       }
       return result.student;
     } catch (error) {
-      if (error instanceof Error && error.message === 'Class not found') {
-        throw new StudentsModuleError('Class not found', 404, 'CLASS_NOT_FOUND');
+      if (error instanceof Error && error.message === 'Classe introuvable.') {
+        throw new StudentsModuleError('Classe introuvable.', 404, 'CLASS_NOT_FOUND');
       }
       if (isMatriculeUniqueViolation(error)) {
         throw new StudentsModuleError(
@@ -232,7 +232,7 @@ export class StudentsService {
         );
       }
       if (isDbConstraintError(error, '23503')) {
-        throw new StudentsModuleError('Class not found', 404, 'CLASS_NOT_FOUND');
+        throw new StudentsModuleError('Classe introuvable.', 404, 'CLASS_NOT_FOUND');
       }
       throw error;
     }
@@ -251,7 +251,7 @@ export class StudentsService {
         { ...input, ...(input.matricule !== undefined ? { matricule: trimMatricule(input.matricule) } : {}) },
         this.deps.createParentCredentials
       );
-      if (!result) throw new StudentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
+      if (!result) throw new StudentsModuleError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
       const parent = result.parentProvisioning;
       if (parent?.created && parent.temporaryPassword) {
         try {
@@ -268,7 +268,7 @@ export class StudentsService {
       return result.student;
     } catch (error) {
       if (error instanceof StudentsModuleError) throw error;
-      if (error instanceof Error && error.message === 'Enrollment owns class') {
+      if (error instanceof Error && error.message === 'Cette classe a des inscriptions : action impossible.') {
         throw new StudentsModuleError('Modifiez la classe depuis l’inscription de l’élève', 409, 'ENROLLMENT_CLASS_MANAGED');
       }
       if (isMatriculeUniqueViolation(error)) {
@@ -279,7 +279,7 @@ export class StudentsService {
         );
       }
       if (isDbConstraintError(error, '23503')) {
-        throw new StudentsModuleError('Class not found', 404, 'CLASS_NOT_FOUND');
+        throw new StudentsModuleError('Classe introuvable.', 404, 'CLASS_NOT_FOUND');
       }
       throw error;
     }
@@ -296,23 +296,23 @@ export class StudentsService {
       );
     }
     const student = await this.repository.softDeleteStudent(studentId);
-    if (!student) throw new StudentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
+    if (!student) throw new StudentsModuleError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
     return student;
   }
 
   async getStudentDetail(studentId: string, visibility: StudentProfileVisibility = fullStudentProfileVisibility): Promise<StudentDetailRecord> {
     const student = await this.repository.findStudentDetailById(studentId);
-    if (!student) throw new StudentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
+    if (!student) throw new StudentsModuleError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
     return visibleStudentDetail(student, visibility);
   }
 
   async getCurrentStudentProfile(studentId: string, visibility: StudentProfileVisibility = fullStudentProfileVisibility): Promise<CurrentStudentProfile> {
     const activeSchoolYear = await this.repository.findCurrentConfirmedSchoolYear(studentId);
     if (!activeSchoolYear) {
-      throw new StudentsModuleError('Student is not enrolled in the active school year', 404, 'STUDENT_NOT_CURRENTLY_ENROLLED');
+      throw new StudentsModuleError('L’élève n’est pas inscrit pour l’année scolaire active.', 404, 'STUDENT_NOT_CURRENTLY_ENROLLED');
     }
     const student = await this.repository.findStudentDetailById(studentId);
-    if (!student) throw new StudentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
+    if (!student) throw new StudentsModuleError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
     const isRepeating = await this.repository.findEnrollmentRepeating(studentId, activeSchoolYear.id);
     return { ...visibleStudentDetail(student, visibility), activeSchoolYear, isRepeating };
   }
@@ -324,7 +324,7 @@ export class StudentsService {
       this.repository.hasConfirmedEnrollmentInActiveSchoolYear(studentId),
       this.repository.findLatestHistoricalConfirmedSchoolYear(studentId),
     ]);
-    if (!student) throw new StudentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
+    if (!student) throw new StudentsModuleError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
     const isRepeating = await this.repository.findEnrollmentRepeating(studentId, latestConfirmedSchoolYear?.id);
     return { ...visibleStudentDetail(student, visibility), activeSchoolYear, latestConfirmedSchoolYear, confirmedInActiveYear, isRepeating };
   }
@@ -337,14 +337,14 @@ export class StudentsService {
     // Check the absence exists first
     const absence = await this.repository.findAbsenceById(attendanceId);
     if (!absence) {
-      throw new StudentsModuleError('Absence not found', 404, 'ABSENCE_NOT_FOUND');
+      throw new StudentsModuleError('Absence introuvable.', 404, 'ABSENCE_NOT_FOUND');
     }
     if (absence.status === 'excused') {
-      throw new StudentsModuleError('Absence already excused', 409, 'ALREADY_EXCUSED');
+      throw new StudentsModuleError('Cette absence est déjà justifiée.', 409, 'ALREADY_EXCUSED');
     }
     if (absence.status !== 'absent') {
       throw new StudentsModuleError(
-        'Only absent records can be excused',
+        'Seules les absences peuvent être justifiées.',
         422,
         'INVALID_STATUS_FOR_EXCUSE'
       );
@@ -353,7 +353,7 @@ export class StudentsService {
     const excused = await this.repository.excuseAbsence(attendanceId, input.reason, excusedBy);
     if (!excused) {
       // Race condition: another request excused it between the check and the UPDATE
-      throw new StudentsModuleError('Absence already excused', 409, 'ALREADY_EXCUSED');
+      throw new StudentsModuleError('Cette absence est déjà justifiée.', 409, 'ALREADY_EXCUSED');
     }
     return excused;
   }

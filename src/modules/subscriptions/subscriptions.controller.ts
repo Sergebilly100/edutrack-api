@@ -45,7 +45,7 @@ const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknow
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -77,7 +77,7 @@ const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknow
     '[subscriptions] unhandled error'
   );
   return reply.code(500).send({
-    error: 'Internal server error',
+    error: 'Erreur interne. Réessayez dans un instant.',
     code: 'INTERNAL_ERROR',
     statusCode: 500,
   });
@@ -112,7 +112,7 @@ const requireParentAccessDispatchPermission = async (
   }
 
   reply.code(403).send({
-    error: 'Permission to send parent access required',
+    error: 'Vous n’avez pas l’autorisation d’envoyer les accès parents.',
     code: 'FORBIDDEN',
     statusCode: 403,
   });
@@ -579,7 +579,7 @@ export default async function subscriptionsController(
 
         if (!options.pdfQueue) {
           return reply.code(503).send({
-            error: 'Export queue unavailable',
+            error: 'Le service d’export est indisponible. Réessayez plus tard.',
             code: 'EXPORT_QUEUE_UNAVAILABLE',
             statusCode: 503,
           });

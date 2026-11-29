@@ -24,7 +24,7 @@ export const periodUpdatePayloadSchema = z
     is_active: z.boolean().optional(),
   })
   .refine((value) => Object.values(value).some((v) => v !== undefined), {
-    message: 'At least one field must be provided',
+    message: 'Modifiez au moins un champ.',
   })
   .refine(
     (value) => {
@@ -91,7 +91,7 @@ export const schedulePayloadSchema = z
       return hasSlotId || hasTimes;
     },
     {
-      message: 'Provide either time_slot_id or both start_time and end_time',
+      message: 'Choisissez un créneau, ou indiquez une heure de début et une heure de fin.',
       path: ['time_slot_id'],
     }
   )
@@ -102,7 +102,7 @@ export const schedulePayloadSchema = z
       return isValidScheduleInterval(value.start_time, value.end_time);
     },
     {
-      message: 'start_time must be before end_time',
+      message: 'L’heure de début doit précéder l’heure de fin.',
       path: ['end_time'],
     }
   )
@@ -113,7 +113,7 @@ export const schedulePayloadSchema = z
       return !!value.effective_from;
     },
     {
-      message: 'effective_from is required for one_shot recurrence',
+      message: 'La date du cours unique est obligatoire.',
       path: ['effective_from'],
     }
   );

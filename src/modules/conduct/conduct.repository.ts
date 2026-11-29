@@ -801,7 +801,7 @@ export class ConductRepository {
         throw error;
       }
       const currentCoefficient = Number(permission.coefficient);
-      if (!Number.isFinite(currentCoefficient) || currentCoefficient <= 0) throw new Error('Invalid conduct coefficient');
+      if (!Number.isFinite(currentCoefficient) || currentCoefficient <= 0) throw new Error('Coefficient de conduite invalide.');
       const existing = await tx.execute<{ id: string; note: string }>(sql`
         SELECT id::text, note::text FROM conduct_grades
         WHERE student_id = ${input.student_id}::uuid AND grading_period_id = ${input.grading_period_id}::uuid FOR UPDATE

@@ -41,14 +41,14 @@ export class ClassDecisionsService {
     const status = await this.getReviewStatus(today);
     if (!status.activeSchoolYear) {
       throw new ClassDecisionsModuleError(
-        'No active school year is configured',
+        'Aucune année scolaire active n’est configurée.',
         409,
         'ACTIVE_SCHOOL_YEAR_REQUIRED'
       );
     }
     if (!status.visible) {
       throw new ClassDecisionsModuleError(
-        'End-of-year review has not started',
+        'La revue de fin d’année n’a pas commencé.',
         403,
         'END_OF_YEAR_REVIEW_NOT_OPEN'
       );
@@ -74,12 +74,12 @@ export class ClassDecisionsService {
   ) {
     const schoolYear = await this.requireOpenReview(today);
     if (input.nextLevelId && !(await this.repository.levelExists(input.nextLevelId))) {
-      throw new ClassDecisionsModuleError('Level not found', 400, 'NEXT_LEVEL_NOT_FOUND');
+      throw new ClassDecisionsModuleError('Niveau introuvable.', 400, 'NEXT_LEVEL_NOT_FOUND');
     }
     // Pas de décision sans moyenne générale annuelle : c'est elle qui fonde le passage.
     const annualAverage = await this.repository.findAnnualAverage(studentId, schoolYear.id);
     if (annualAverage === undefined) {
-      throw new ClassDecisionsModuleError('Student not found in the active school year', 404, 'STUDENT_NOT_FOUND');
+      throw new ClassDecisionsModuleError('Élève introuvable dans l’année scolaire active.', 404, 'STUDENT_NOT_FOUND');
     }
     if (annualAverage === null) {
       throw new ClassDecisionsModuleError(
@@ -105,7 +105,7 @@ export class ClassDecisionsService {
     });
     if (!decision) {
       throw new ClassDecisionsModuleError(
-        'Student not found in the active school year',
+        'Élève introuvable dans l’année scolaire active.',
         404,
         'STUDENT_NOT_FOUND'
       );
@@ -210,7 +210,7 @@ export class ClassDecisionsService {
     );
     for (const levelId of nextLevelIds) {
       if (!(await this.repository.levelExists(levelId))) {
-        throw new ClassDecisionsModuleError('Level not found', 400, 'NEXT_LEVEL_NOT_FOUND');
+        throw new ClassDecisionsModuleError('Niveau introuvable.', 400, 'NEXT_LEVEL_NOT_FOUND');
       }
     }
     const preview = await this.getBulkPreview(schoolYear.id, input);

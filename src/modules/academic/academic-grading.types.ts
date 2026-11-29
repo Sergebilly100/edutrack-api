@@ -33,7 +33,7 @@ const uniqueBatchAssignments = <T extends { assignments: Array<{ levelId: string
     if (seenLevelIds.has(assignment.levelId)) {
       context.addIssue({
         code: 'custom',
-        message: 'Each level can only be selected once',
+        message: 'Chaque niveau ne peut être choisi qu’une fois.',
         path: ['assignments', index, 'levelId'],
       });
     }
@@ -42,7 +42,7 @@ const uniqueBatchAssignments = <T extends { assignments: Array<{ levelId: string
     if (assignment.subjectId && seenSubjectIds.has(assignment.subjectId)) {
       context.addIssue({
         code: 'custom',
-        message: 'Each subject can only be selected once',
+        message: 'Chaque matière ne peut être choisie qu’une fois.',
         path: ['assignments', index, 'subjectId'],
       });
     }
@@ -66,7 +66,7 @@ export const updateSubjectsBulkBodySchema = z
       subjectId: z.string().uuid().optional(),
     })).min(1).max(100).refine(
       (assignments) => assignments.some((assignment) => assignment.subjectId !== undefined),
-      { message: 'At least one existing subject is required', path: ['assignments'] }
+      { message: 'Choisissez au moins une matière existante.', path: ['assignments'] }
     ),
   })
   .superRefine(uniqueBatchAssignments);
@@ -78,7 +78,7 @@ export const updateSubjectBodySchema = z
     coefficient: positiveDecimalSchema.optional(),
   })
   .refine((input) => input.name !== undefined || input.coefficient !== undefined || input.abbreviation !== undefined, {
-    message: 'At least one field is required',
+    message: 'Modifiez au moins un champ.',
   });
 
 export const listGradingPeriodsQuerySchema = z.object({
@@ -111,7 +111,7 @@ export const updateGradingPeriodBodySchema = z
     endDate: isoDateSchema.optional(),
   })
   .refine((input) => Object.values(input).some((value) => value !== undefined), {
-    message: 'At least one field is required',
+    message: 'Modifiez au moins un champ.',
   })
   .refine(
     (input) => !input.startDate || !input.endDate || input.startDate <= input.endDate,
@@ -129,7 +129,7 @@ export const createEvaluationBodySchema = z.object({
   evaluationDate: isoDateSchema.optional(),
 }).superRefine((input, context) => {
   if (input.type === 'scheduled' && !input.evaluationDate) {
-    context.addIssue({ code: 'custom', message: 'Evaluation date is required', path: ['evaluationDate'] });
+    context.addIssue({ code: 'custom', message: 'La date de l’évaluation est obligatoire.', path: ['evaluationDate'] });
   }
 });
 
@@ -152,7 +152,7 @@ export const upsertEvaluationGradeBodySchema = z
     status: z.enum(['absent', 'exempt']).nullable().optional(),
   })
   .refine((input) => input.score === null || input.score <= input.maxScore, {
-    message: 'Score must be less than or equal to max score',
+    message: 'La note ne peut pas dépasser le barème.',
     path: ['score'],
   })
   .refine((input) => !input.status || input.score === null, {

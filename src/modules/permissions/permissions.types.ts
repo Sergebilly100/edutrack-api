@@ -100,7 +100,7 @@ export const updatePositionBodySchema = z
     permissions: z.array(permissionKeySchema).optional(),
   })
   .refine((value) => value.name !== undefined || value.permissions !== undefined, {
-    message: 'At least one field must be provided',
+    message: 'Modifiez au moins un champ.',
   });
 
 export const positionIdParamsSchema = z.object({
@@ -119,7 +119,7 @@ export const createAdministrativeUserBodySchema = z
     password: z.string().min(8).max(128),
   })
   .refine((value) => value.email !== undefined || value.phone !== undefined, {
-    message: 'Either email or phone is required',
+    message: 'Indiquez un email ou un numéro de téléphone.',
   });
 
 export const updateAdministrativeUserBodySchema = z
@@ -132,7 +132,7 @@ export const updateAdministrativeUserBodySchema = z
     (value) =>
       value.name !== undefined || value.email !== undefined || value.phone !== undefined,
     {
-      message: 'At least one field must be provided',
+      message: 'Modifiez au moins un champ.',
     }
   )
   .refine(
@@ -148,7 +148,7 @@ export const updateAdministrativeUserBodySchema = z
       return value.email === undefined && value.phone === undefined;
     },
     {
-      message: 'Either email or phone is required',
+      message: 'Indiquez un email ou un numéro de téléphone.',
     }
   );
 
@@ -205,7 +205,7 @@ export const updateSchoolConfigBodySchema = z
       value.evaluationLateDays !== undefined ||
       value.studentAssignmentEnabled !== undefined,
     {
-      message: 'At least one field must be provided',
+      message: 'Modifiez au moins un champ.',
     }
   );
 

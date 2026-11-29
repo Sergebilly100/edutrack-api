@@ -61,7 +61,7 @@ const attachClaims = (
   reply: { code: (n: number) => { send: (p: unknown) => void } }
 ): boolean => {
   if (!request.headers.authorization) {
-    reply.code(401).send({ error: 'Missing Authorization header', code: 'UNAUTHORIZED', statusCode: 401 });
+    reply.code(401).send({ error: 'Authentification requise. Reconnectez-vous.', code: 'UNAUTHORIZED', statusCode: 401 });
     return false;
   }
   const role = (() => {
@@ -96,7 +96,7 @@ beforeEach(() => {
       if (!permissions.includes(permission)) {
         (reply as { code: (n: number) => { send: (p: unknown) => void } })
           .code(403)
-          .send({ error: `Permission ${permission} required`, code: 'FORBIDDEN', statusCode: 403 });
+          .send({ error: `Autorisation requise : ${permission}.`, code: 'FORBIDDEN', statusCode: 403 });
       }
     };
   });
@@ -362,7 +362,7 @@ describe('DELETE /api/v1/students/:id', () => {
   it('retourne 404 si introuvable', async () => {
     const { StudentsModuleError } = await import('../../src/modules/students/students.service.js');
     mocks.service.softDeleteStudent.mockRejectedValue(
-      new StudentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND')
+      new StudentsModuleError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND')
     );
     const app = await buildApp();
     const response = await app.inject({
@@ -529,7 +529,7 @@ describe('PATCH /api/v1/students/absences/:attendanceId/excuse', () => {
   it('retourne 404 si absence introuvable', async () => {
     const { StudentsModuleError } = await import('../../src/modules/students/students.service.js');
     mocks.service.excuseAbsence.mockRejectedValue(
-      new StudentsModuleError('Absence not found', 404, 'ABSENCE_NOT_FOUND')
+      new StudentsModuleError('Absence introuvable.', 404, 'ABSENCE_NOT_FOUND')
     );
     const app = await buildApp();
     const response = await app.inject({
@@ -545,7 +545,7 @@ describe('PATCH /api/v1/students/absences/:attendanceId/excuse', () => {
   it('retourne 409 si déjà excusée', async () => {
     const { StudentsModuleError } = await import('../../src/modules/students/students.service.js');
     mocks.service.excuseAbsence.mockRejectedValue(
-      new StudentsModuleError('Absence already excused', 409, 'ALREADY_EXCUSED')
+      new StudentsModuleError('Cette absence est déjà justifiée.', 409, 'ALREADY_EXCUSED')
     );
     const app = await buildApp();
     const response = await app.inject({

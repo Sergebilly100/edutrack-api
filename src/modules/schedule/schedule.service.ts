@@ -134,7 +134,7 @@ const parseDateInput = (date: string | Date): Date => {
 
   const parsed = new Date(`${date}T00:00:00.000Z`);
   if (Number.isNaN(parsed.getTime())) {
-    throw new Error('Invalid date');
+    throw new Error('Date invalide.');
   }
 
   return parsed;
@@ -306,11 +306,11 @@ export const duplicatePeriod = async (
 ): Promise<{ period: SchedulePeriod; copiedCount: number }> => {
   const sourcePeriod = await findSchedulePeriodById(db, sourcePeriodId);
   if (!sourcePeriod) {
-    throw new Error('Source schedule period not found');
+    throw new Error('Période d’emploi du temps d’origine introuvable.');
   }
 
   if (newPeriod.newValidFrom > newPeriod.newValidTo) {
-    throw new Error('new_valid_from must be before or equal to new_valid_to');
+    throw new Error('La nouvelle date de début doit précéder ou égaler la nouvelle date de fin.');
   }
 
   weeklyPeriodSchema.parse({ validFrom: newPeriod.newValidFrom, validTo: newPeriod.newValidTo });
@@ -319,7 +319,7 @@ export const duplicatePeriod = async (
     const executor = tx as unknown as QueryExecutor;
     const schedules = await listScheduleCopyTargets(executor, sourcePeriodId);
     for (const schedule of schedules) {
-      if (!schedule.subjectId) throw new Error('Historical schedule subject must be resolved before copying');
+      if (!schedule.subjectId) throw new Error('Associez d’abord une matière officielle à ce cours avant de le copier.');
       await resolveScheduleSubject(executor, {
         teacherId: schedule.teacherId, classId: schedule.classId, subjectId: schedule.subjectId,
       });
@@ -343,7 +343,7 @@ export const createPeriodFromInput = async (
   }
 ): Promise<SchedulePeriod> => {
   if (input.validFrom > input.validTo) {
-    throw new Error('valid_from must be before or equal to valid_to');
+    throw new Error('La date de début doit précéder ou égaler la date de fin.');
   }
 
   weeklyPeriodSchema.parse(input);
@@ -368,11 +368,11 @@ export const resolveTimeSlotId = async (
   }
 
   if (!input.startTime || !input.endTime) {
-    throw new Error('Either timeSlotId or both startTime and endTime must be provided');
+    throw new Error('Choisissez un créneau, ou indiquez une heure de début et une heure de fin.');
   }
 
   if (input.startTime >= input.endTime) {
-    throw new Error('startTime must be before endTime');
+    throw new Error('L’heure de début doit précéder l’heure de fin.');
   }
 
   const timeSlot = await findOrCreateTimeSlot(db, {
@@ -388,10 +388,10 @@ export const resolveScheduleSubject = async (
   input: { teacherId: string; classId: string; subjectId: string },
 ): Promise<{ id: string; name: string }> => {
   if (await isTeacherBlocked(db, input.teacherId)) {
-    throw new Error('Teacher is blocked and cannot be scheduled');
+    throw new Error('Ce professeur est bloqué : impossible de lui attribuer un cours.');
   }
   const subject = await findAssignedScheduleSubject(db, input);
-  if (!subject) throw new Error('Teacher must be assigned to this subject and class before scheduling');
+  if (!subject) throw new Error('Affectez d’abord ce professeur à cette matière et à cette classe.');
   return subject;
 };
 
@@ -401,7 +401,7 @@ export const repairHistoricalScheduleSubject = async (
   const executor = tx as unknown as QueryExecutor;
   const schedule = await findScheduleSubjectScope(executor, scheduleId);
   if (!schedule) return false;
-  if (schedule.subjectId) throw new Error('Schedule subject is already resolved');
+  if (schedule.subjectId) throw new Error('La matière de ce cours est déjà renseignée.');
   await resolveScheduleSubject(executor, {
     teacherId: schedule.teacherId, classId: schedule.classId, subjectId,
   });

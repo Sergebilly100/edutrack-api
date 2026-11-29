@@ -236,7 +236,7 @@ export class AttendanceService {
   ): Promise<CheckInResult> {
     const teacher = await this.repository.findTeacherByUserId(context.userId);
     if (!teacher) {
-      throw new AttendanceModuleError('Teacher profile not found', 404, 'TEACHER_NOT_FOUND');
+      throw new AttendanceModuleError('Profil professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     const schedule = await this.repository.findScheduleContextForTeacher(
@@ -244,7 +244,7 @@ export class AttendanceService {
       teacher.id
     );
     if (!schedule) {
-      throw new AttendanceModuleError('Schedule not found', 404, 'SCHEDULE_NOT_FOUND');
+      throw new AttendanceModuleError('Cours introuvable.', 404, 'SCHEDULE_NOT_FOUND');
     }
 
     const date = input.date ?? currentDateIso();
@@ -408,7 +408,7 @@ export class AttendanceService {
   ): Promise<{ success: true; actualMinutes: number; geoStatus: GeoStatus }> {
     const teacher = await this.repository.findTeacherByUserId(context.userId);
     if (!teacher) {
-      throw new AttendanceModuleError('Teacher profile not found', 404, 'TEACHER_NOT_FOUND');
+      throw new AttendanceModuleError('Profil professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     const schedule = await this.repository.findScheduleContextForTeacher(
@@ -416,7 +416,7 @@ export class AttendanceService {
       teacher.id
     );
     if (!schedule) {
-      throw new AttendanceModuleError('Schedule not found', 404, 'SCHEDULE_NOT_FOUND');
+      throw new AttendanceModuleError('Cours introuvable.', 404, 'SCHEDULE_NOT_FOUND');
     }
 
     const date = input.date ?? currentDateIso();
@@ -427,11 +427,11 @@ export class AttendanceService {
     });
 
     if (!existing?.checked_in_at) {
-      throw new AttendanceModuleError('Check-in not found', 404, 'CHECKIN_NOT_FOUND');
+      throw new AttendanceModuleError('Pointage d’arrivée introuvable.', 404, 'CHECKIN_NOT_FOUND');
     }
 
     if (existing.checked_out_at) {
-      throw new AttendanceModuleError('Check-out already recorded', 409, 'CHECKOUT_ALREADY_RECORDED');
+      throw new AttendanceModuleError('La fin du cours est déjà enregistrée.', 409, 'CHECKOUT_ALREADY_RECORDED');
     }
 
     // Audit F-T7-01 : un cours rejeté ou excusé par la direction est clos.
@@ -453,7 +453,7 @@ export class AttendanceService {
     // la contrainte UI en appelant directement l'API.
     if (flags.require_end_scan && !existing.room_scan_end_at) {
       throw new AttendanceModuleError(
-        'End QR scan is required before check-out',
+        'Scannez le QR de fin avant de terminer le cours.',
         422,
         'END_SCAN_REQUIRED'
       );
@@ -547,7 +547,7 @@ export class AttendanceService {
   }> {
     const teacher = await this.repository.findTeacherByUserId(context.userId);
     if (!teacher) {
-      throw new AttendanceModuleError('Teacher profile not found', 404, 'TEACHER_NOT_FOUND');
+      throw new AttendanceModuleError('Profil professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     const schedule = await this.repository.findScheduleContextForTeacher(
@@ -555,7 +555,7 @@ export class AttendanceService {
       teacher.id
     );
     if (!schedule) {
-      throw new AttendanceModuleError('Schedule not found', 404, 'SCHEDULE_NOT_FOUND');
+      throw new AttendanceModuleError('Cours introuvable.', 404, 'SCHEDULE_NOT_FOUND');
     }
 
     const date = input.date ?? currentDateIso();
@@ -704,7 +704,7 @@ export class AttendanceService {
     const isAllowed = await this.repository.isTeacherQrSkipAllowed(context.schemaName);
     if (!isAllowed) {
       throw new AttendanceModuleError(
-        'QR skip is disabled by school settings',
+        'L’école n’autorise pas de passer le scan du QR.',
         403,
         'QR_SKIP_DISABLED'
       );
@@ -712,7 +712,7 @@ export class AttendanceService {
 
     const teacher = await this.repository.findTeacherByUserId(context.userId);
     if (!teacher) {
-      throw new AttendanceModuleError('Teacher profile not found', 404, 'TEACHER_NOT_FOUND');
+      throw new AttendanceModuleError('Profil professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     const schedule = await this.repository.findScheduleContextForTeacher(
@@ -720,7 +720,7 @@ export class AttendanceService {
       teacher.id
     );
     if (!schedule) {
-      throw new AttendanceModuleError('Schedule not found', 404, 'SCHEDULE_NOT_FOUND');
+      throw new AttendanceModuleError('Cours introuvable.', 404, 'SCHEDULE_NOT_FOUND');
     }
 
     const date = input.date ?? currentDateIso();
@@ -780,7 +780,7 @@ export class AttendanceService {
   async getActive(context: ServiceContext): Promise<{ date: string; items: ActiveAttendanceItem[] }> {
     const teacher = await this.repository.findTeacherByUserId(context.userId);
     if (!teacher) {
-      throw new AttendanceModuleError('Teacher profile not found', 404, 'TEACHER_NOT_FOUND');
+      throw new AttendanceModuleError('Profil professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     const now = new Date();
@@ -816,7 +816,7 @@ export class AttendanceService {
   }>> {
     const teacher = await this.repository.findTeacherByUserId(context.userId);
     if (!teacher) {
-      throw new AttendanceModuleError('Teacher profile not found', 404, 'TEACHER_NOT_FOUND');
+      throw new AttendanceModuleError('Profil professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     return this.repository.getTeacherAttendanceByDate({
@@ -843,7 +843,7 @@ export class AttendanceService {
   }>> {
     const scheduleForWeek = await this.repository.getWeekScheduleForTeacher(userId, date);
     if (!scheduleForWeek) {
-      throw new AttendanceModuleError('No schedule found for this week', 404, 'SCHEDULE_NOT_FOUND');
+      throw new AttendanceModuleError('Aucun cours trouvé pour cette semaine.', 404, 'SCHEDULE_NOT_FOUND');
     }
 
     return scheduleForWeek.map(({ level_subjects, ...slot }) => ({
@@ -870,7 +870,7 @@ export class AttendanceService {
   ): Promise<{ upsertedCount: number; notifSendAfter: number; isLocked: boolean }> {
     const teacher = await this.repository.findTeacherByUserId(context.userId);
     if (!teacher) {
-      throw new AttendanceModuleError('Teacher profile not found', 404, 'TEACHER_NOT_FOUND');
+      throw new AttendanceModuleError('Profil professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     // Vérifier que ce schedule appartient bien au prof
@@ -879,7 +879,7 @@ export class AttendanceService {
       teacher.id
     );
     if (!schedule) {
-      throw new AttendanceModuleError('Schedule not found', 404, 'SCHEDULE_NOT_FOUND');
+      throw new AttendanceModuleError('Cours introuvable.', 404, 'SCHEDULE_NOT_FOUND');
     }
 
     const rollcallDeadline = this.computeAfterSlotEndMs(
@@ -921,7 +921,7 @@ export class AttendanceService {
     const allStudentIds = allStudents.map((student) => student.id);
     if (input.absentStudentIds.some((studentId) => !allStudentIds.includes(studentId))) {
       throw new AttendanceModuleError(
-        'One or more students do not have a confirmed enrollment in this class',
+        'Un ou plusieurs élèves n’ont pas d’inscription confirmée dans cette classe.',
         400,
         'STUDENT_CLASS_MISMATCH'
       );
@@ -1044,14 +1044,14 @@ export class AttendanceService {
   ): Promise<Array<{ student_id: string; status: 'present' | 'absent' | 'excused' | 'unmarked' }>> {
     const teacher = await this.repository.findTeacherByUserId(context.userId);
     if (!teacher) {
-      throw new AttendanceModuleError('Teacher profile not found', 404, 'TEACHER_NOT_FOUND');
+      throw new AttendanceModuleError('Profil professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
     const schedule = await this.repository.findScheduleContextForTeacher(
       input.scheduleId,
       teacher.id
     );
     if (!schedule) {
-      throw new AttendanceModuleError('Schedule not found', 404, 'SCHEDULE_NOT_FOUND');
+      throw new AttendanceModuleError('Cours introuvable.', 404, 'SCHEDULE_NOT_FOUND');
     }
     return this.repository.listStudentRollCallForSchedule({
       classId: schedule.classId ?? '',
@@ -1196,7 +1196,7 @@ export class AttendanceService {
     }>
   > {
     if (input.from > input.to) {
-      throw new AttendanceModuleError('to must be >= from', 400, 'INVALID_DATE_RANGE');
+      throw new AttendanceModuleError('La date de fin doit être postérieure ou égale à la date de début.', 400, 'INVALID_DATE_RANGE');
     }
     return this.repository.listHistoryForTeacher({
       teacherId: input.teacherId,
@@ -1229,7 +1229,7 @@ export class AttendanceService {
     }>
   > {
     if (input.from > input.to) {
-      throw new AttendanceModuleError('to must be >= from', 400, 'INVALID_DATE_RANGE');
+      throw new AttendanceModuleError('La date de fin doit être postérieure ou égale à la date de début.', 400, 'INVALID_DATE_RANGE');
     }
 
     return this.repository.listHistoryDetailForDirector({
@@ -1261,11 +1261,11 @@ export class AttendanceService {
     let teacherId: string | undefined;
     if (input.role === 'teacher') {
       if (!input.userId) {
-        throw new AttendanceModuleError('Unauthorized', 401, 'UNAUTHORIZED');
+        throw new AttendanceModuleError('Authentification requise. Reconnectez-vous.', 401, 'UNAUTHORIZED');
       }
       const teacher = await this.repository.findTeacherByUserId(input.userId);
       if (!teacher) {
-        throw new AttendanceModuleError('Teacher profile not found', 404, 'TEACHER_NOT_FOUND');
+        throw new AttendanceModuleError('Profil professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
       }
       teacherId = teacher.id;
     }

@@ -27,7 +27,7 @@ const handleError = (request: { log: { error: (obj: Record<string, unknown>, msg
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -46,7 +46,7 @@ const handleError = (request: { log: { error: (obj: Record<string, unknown>, msg
 
   request.log.error({ err: error }, 'Unexpected error in teachers module');
   return reply.code(500).send({
-    error: 'Unexpected error',
+    error: 'Erreur inattendue. Réessayez dans un instant.',
     code: 'INTERNAL_SERVER_ERROR',
     statusCode: 500,
   });
@@ -95,7 +95,7 @@ const requireAnyPermission = (permissions: readonly PermissionKey[]) => async (r
   }
 
   return reply.code(403).send({
-    error: `Permission ${permissions.join(' or ')} required`,
+    error: `Autorisation requise : ${permissions.join(' ou ')}.`,
     code: 'FORBIDDEN',
     statusCode: 403,
   });
@@ -199,7 +199,7 @@ export default async function teachersController(
 
         if (!options.pdfQueue) {
           return reply.code(503).send({
-            error: 'Export queue unavailable',
+            error: 'Le service d’export est indisponible. Réessayez plus tard.',
             code: 'EXPORT_QUEUE_UNAVAILABLE',
             statusCode: 503,
           });
@@ -282,7 +282,7 @@ export default async function teachersController(
           : touchesProfile && !request.permissions?.has('teachers.edit') ? 'teachers.edit'
             : null;
       if (missing) {
-        return reply.code(403).send({ error: `Permission ${missing} required`, code: 'FORBIDDEN', statusCode: 403 });
+        return reply.code(403).send({ error: `Autorisation requise : ${missing}.`, code: 'FORBIDDEN', statusCode: 403 });
       }
       const payload = updateTeacherBodySchema.parse(request.body ?? {});
    

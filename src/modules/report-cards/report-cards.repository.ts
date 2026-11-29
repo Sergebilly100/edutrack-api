@@ -402,7 +402,7 @@ export class ReportCardsRepository {
         AND grading_period_id = ${input.gradingPeriodId}::uuid AND status = 'completed'
       RETURNING id
     `);
-    if (getRows(result).length !== 1) throw new Error('Subject was not completed at correction approval');
+    if (getRows(result).length !== 1) throw new Error('La matière n’était pas terminée lors de l’approbation de la correction.');
     await this.db.execute(sql`
       INSERT INTO academic_change_audit (actor_user_id, class_id, subject_id, grading_period_id,
         claim_id, operation, old_value, new_value)

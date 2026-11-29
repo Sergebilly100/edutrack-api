@@ -23,7 +23,7 @@ export class HistoricalStudentsRepository extends MappingRepository {
       const access = await tx.execute<{ onboarding_completed: boolean }>(sql`
         SELECT onboarding_completed FROM public.tenants WHERE schema_name = current_schema() FOR UPDATE
       `);
-      if (access.rows[0]?.onboarding_completed !== false) throw new Error('Initial import closed');
+      if (access.rows[0]?.onboarding_completed !== false) throw new Error('L’import initial est clôturé.');
       return operation(tx as TenantDb);
     });
   }

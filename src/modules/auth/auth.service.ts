@@ -252,12 +252,12 @@ const verifyCredentialsWithKeycloak = async (
   }
 
   if (!response.ok) {
-    throw new Error('Invalid credentials');
+    throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
   const payload = (await response.json()) as unknown;
   if (!isObject(payload)) {
-    throw new Error('Invalid credentials');
+    throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
   const accessToken =
@@ -266,7 +266,7 @@ const verifyCredentialsWithKeycloak = async (
   const claims = idToken ? decodeJwtPayload(idToken) : decodeJwtPayload(accessToken);
   const subject = typeof claims.sub === 'string' ? claims.sub.trim() : '';
   if (!subject) {
-    throw new Error('Invalid credentials');
+    throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
   return { subject, claims };
@@ -360,7 +360,7 @@ export const verifyAccessToken = async (token: string): Promise<AccessTokenClaim
   }) as unknown;
 
   if (!isObject(payload)) {
-    throw new Error('Invalid access token');
+    throw new Error('Session invalide ou expirée. Reconnectez-vous.');
   }
 
   const sub = typeof payload.sub === 'string' ? payload.sub : '';
@@ -377,7 +377,7 @@ export const verifyAccessToken = async (token: string): Promise<AccessTokenClaim
   const tenantId = typeof payload.tenantId === 'string' ? payload.tenantId : undefined;
 
   if (!sub || !schemaName) {
-    throw new Error('Invalid access token');
+    throw new Error('Session invalide ou expirée. Reconnectez-vous.');
   }
 
   if (
@@ -388,7 +388,7 @@ export const verifyAccessToken = async (token: string): Promise<AccessTokenClaim
     role !== 'parent' &&
     role !== 'secretary'
   ) {
-    throw new Error('Invalid access token');
+    throw new Error('Session invalide ou expirée. Reconnectez-vous.');
   }
 
   return {
@@ -415,7 +415,7 @@ export const verifyRefreshToken = async (token: string): Promise<RefreshTokenCla
     !payload.sub ||
     typeof payload.schemaName !== 'string'
   ) {
-    throw new Error('Invalid refresh token');
+    throw new Error('Session expirée. Reconnectez-vous.');
   }
 
   return payload;
@@ -488,7 +488,7 @@ export const login = async (db: TenantDb, input: LoginInput): Promise<LoginResul
   })();
 
   if (!authUser || !authUser.isActive) {
-    throw new Error('Invalid credentials');
+    throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
   if (isKeycloakAuthEnabled()) {
@@ -503,13 +503,13 @@ export const login = async (db: TenantDb, input: LoginInput): Promise<LoginResul
           ? String(keycloakVerification.claims[claimName]).trim()
           : '';
       if (requireMatch && tenantClaim !== input.schemaName) {
-        throw new Error('Invalid credentials');
+        throw new Error('Identifiant ou mot de passe incorrect.');
       }
       if (
         authUser.keycloakSubject &&
         authUser.keycloakSubject !== keycloakVerification.subject
       ) {
-        throw new Error('Invalid credentials');
+        throw new Error('Identifiant ou mot de passe incorrect.');
       }
       await bindKeycloakSubjectIfNeeded(db, authUser.userId, keycloakVerification.subject);
     } catch (error) {
@@ -519,7 +519,7 @@ export const login = async (db: TenantDb, input: LoginInput): Promise<LoginResul
       ) {
         const validPassword = await argon2.verify(authUser.passwordHash, input.password);
         if (!validPassword) {
-          throw new Error('Invalid credentials');
+          throw new Error('Identifiant ou mot de passe incorrect.');
         }
       } else {
         throw error;
@@ -528,7 +528,7 @@ export const login = async (db: TenantDb, input: LoginInput): Promise<LoginResul
   } else {
     const validPassword = await argon2.verify(authUser.passwordHash, input.password);
     if (!validPassword) {
-      throw new Error('Invalid credentials');
+      throw new Error('Identifiant ou mot de passe incorrect.');
     }
   }
 
@@ -553,7 +553,7 @@ export const getMe = async (db: TenantDb, userId: string) => {
   const profile = await findUserProfileById(db, userId);
 
   if (!profile || !profile.isActive) {
-    throw new Error('Invalid credentials');
+    throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
   const positionNames =
@@ -583,11 +583,11 @@ export const refreshAccessToken = async (
     const shouldInvalidatePreviousToken = status !== 'inactive';
     if (status !== 'active') {
       if (status === 'inactive') {
-        throw new Error('Invalid refresh token');
+        throw new Error('Session expirée. Reconnectez-vous.');
       }
 
       if (!isLegacyRefreshFallbackEnabled()) {
-        throw new Error('Invalid refresh token');
+        throw new Error('Session expirée. Reconnectez-vous.');
       }
 
       await storeRefreshToken(db, {
@@ -637,14 +637,14 @@ export const refreshAccessToken = async (
     must_change_password: boolean;
   }>(parentResult)[0];
   if (!parent || !parent.is_active) {
-    throw new Error('Invalid credentials');
+    throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
   // Audit F2-U0-06 / F2-U1-04 : le refresh d'un parent (30 jours) tombe aussi à la réinitialisation de son mot de passe.
   const parentRevokeAt = await getRevokeAt(payload.schemaName, parent.id);
   const parentIssuedAt = typeof (payload as { iat?: unknown }).iat === 'number' ? (payload as { iat: number }).iat : 0;
   if (parentRevokeAt > 0 && parentIssuedAt <= parentRevokeAt) {
-    throw new Error('Invalid credentials');
+    throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
   const studentIds = await listEligibleParentStudentIds(db, parent.id);
@@ -754,12 +754,12 @@ export const changePassword = async (
 
   const profile = await findUserProfileById(db, input.userId);
   if (!profile || !profile.isActive) {
-    throw new Error('Invalid credentials');
+    throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
   const isCurrentPasswordValid = await argon2.verify(profile.passwordHash, input.currentPassword);
   if (!isCurrentPasswordValid) {
-    throw new Error('Current password is incorrect');
+    throw new Error('Le mot de passe actuel est incorrect.');
   }
 
   const passwordHash = await argon2.hash(input.newPassword);
@@ -810,7 +810,7 @@ export const updateMe = async (db: TenantDb, input: UpdateMeInput) => {
 
   const profile = await findUserProfileById(db, input.userId);
   if (!profile || !profile.isActive) {
-    throw new Error('Invalid credentials');
+    throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
   const positionNames =

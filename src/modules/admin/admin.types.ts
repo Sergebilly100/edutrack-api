@@ -107,7 +107,7 @@ export const updateSchoolDirectorBodySchema = z
     (value) =>
       value.name !== undefined || value.phone !== undefined || value.email !== undefined,
     {
-      message: 'At least one field must be provided',
+      message: 'Modifiez au moins un champ.',
     }
   )
   .refine(
@@ -123,7 +123,7 @@ export const updateSchoolDirectorBodySchema = z
       return value.phone === undefined && value.email === undefined;
     },
     {
-      message: 'Either phone or email is required',
+      message: 'Indiquez un numéro de téléphone ou un email.',
     }
   );
 
@@ -140,7 +140,7 @@ export const smsFeatureConfigBodySchema = z
       value.useRealHours !== undefined ||
       value.geoCheckEnabled !== undefined,
     {
-      message: 'At least one field must be provided',
+      message: 'Modifiez au moins un champ.',
     }
   );
 
@@ -228,7 +228,7 @@ export const updateSchoolConfigBodySchema = z
       value.logo_url !== undefined ||
       value.status !== undefined,
     {
-      message: 'At least one field must be provided',
+      message: 'Modifiez au moins un champ.',
     }
   );
 
@@ -580,7 +580,7 @@ export const updateSmsPlatformConfigBodySchema = z
       value.sms_maintenance_mode !== undefined ||
       value.sms_maintenance_message !== undefined,
     {
-      message: 'At least one field must be provided',
+      message: 'Modifiez au moins un champ.',
     }
   );
 

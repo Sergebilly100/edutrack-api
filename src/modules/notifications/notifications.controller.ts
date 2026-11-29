@@ -77,7 +77,7 @@ const querySchema = z.object({
         .filter(Boolean);
 
       if (parsed.some((item) => !notificationTypeSet.has(item as NotificationType))) {
-        throw new Error('Invalid notification type');
+        throw new Error('Type de notification invalide.');
       }
 
       return parsed as NotificationType[];
@@ -89,9 +89,9 @@ const handleError = (
   reply: FastifyReply,
   error: unknown
 ): FastifyReply => {
-  if (error instanceof ZodError || (error instanceof Error && error.message === 'Invalid notification type')) {
+  if (error instanceof ZodError || (error instanceof Error && error.message === 'Type de notification invalide.')) {
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -103,7 +103,7 @@ const handleError = (
   );
 
   return reply.code(500).send({
-    error: 'Internal server error',
+    error: 'Erreur interne. Réessayez dans un instant.',
     code: 'INTERNAL_ERROR',
     statusCode: 500,
   });
@@ -138,7 +138,7 @@ export default async function notificationsController(
     async (request, reply) => {
       if (!options.smsQueue) {
         return reply.code(503).send({
-          error: 'SMS queue not available',
+          error: 'L’envoi de SMS est indisponible. Réessayez plus tard.',
           code: 'SERVICE_UNAVAILABLE',
           statusCode: 503,
         });
@@ -168,23 +168,23 @@ export default async function notificationsController(
         });
 
         if (!row) {
-          return reply.code(404).send({ error: 'Notification not found', code: 'NOT_FOUND', statusCode: 404 });
+          return reply.code(404).send({ error: 'Notification introuvable.', code: 'NOT_FOUND', statusCode: 404 });
         }
 
         if (row.type === 'parent_access_credentials') {
           return reply.code(409).send({
-            error: 'Generate new parent access instead of retrying old credentials',
+            error: 'Générez de nouveaux accès parent au lieu de renvoyer les anciens.',
             code: 'PARENT_ACCESS_REQUIRES_NEW_ROTATION',
             statusCode: 409,
           });
         }
 
         if (row.status !== 'failed') {
-          return reply.code(409).send({ error: 'Only failed notifications can be retried', code: 'INVALID_STATUS', statusCode: 409 });
+          return reply.code(409).send({ error: 'Seules les notifications en échec peuvent être renvoyées.', code: 'INVALID_STATUS', statusCode: 409 });
         }
 
         if (row.channel !== 'sms' || !row.recipient_phone) {
-          return reply.code(422).send({ error: 'Only SMS notifications can be retried', code: 'UNPROCESSABLE', statusCode: 422 });
+          return reply.code(422).send({ error: 'Seuls les SMS peuvent être renvoyés.', code: 'UNPROCESSABLE', statusCode: 422 });
         }
 
         const queueRef = randomUUID();
@@ -257,7 +257,7 @@ export default async function notificationsController(
         const claims = request.claims!;
         if (claims.role !== 'director' && claims.role !== 'staff') {
           return reply.code(403).send({
-            error: 'Permission settings.sms_templates required',
+            error: 'Vous n’avez pas l’autorisation de modifier les modèles de SMS.',
             code: 'FORBIDDEN',
             statusCode: 403,
           });
@@ -275,7 +275,7 @@ export default async function notificationsController(
         const tenant = tenantResult.rows[0];
         if (!tenant) {
           return reply.code(404).send({
-            error: 'Tenant not found',
+            error: 'École introuvable.',
             code: 'NOT_FOUND',
             statusCode: 404,
           });
@@ -342,7 +342,7 @@ export default async function notificationsController(
         const claims = request.claims!;
         if (claims.role !== 'director' && claims.role !== 'staff') {
           return reply.code(403).send({
-            error: 'Permission settings.sms_templates required',
+            error: 'Vous n’avez pas l’autorisation de modifier les modèles de SMS.',
             code: 'FORBIDDEN',
             statusCode: 403,
           });
@@ -361,7 +361,7 @@ export default async function notificationsController(
         const tenant = tenantResult.rows[0];
         if (!tenant) {
           return reply.code(404).send({
-            error: 'Tenant not found',
+            error: 'École introuvable.',
             code: 'NOT_FOUND',
             statusCode: 404,
           });
@@ -406,7 +406,7 @@ export default async function notificationsController(
         const claims = request.claims!;
         if (claims.role !== 'director' && claims.role !== 'staff') {
           return reply.code(403).send({
-            error: 'Permission settings.sms_templates required',
+            error: 'Vous n’avez pas l’autorisation de modifier les modèles de SMS.',
             code: 'FORBIDDEN',
             statusCode: 403,
           });
@@ -424,7 +424,7 @@ export default async function notificationsController(
         const tenant = tenantResult.rows[0];
         if (!tenant) {
           return reply.code(404).send({
-            error: 'Tenant not found',
+            error: 'École introuvable.',
             code: 'NOT_FOUND',
             statusCode: 404,
           });

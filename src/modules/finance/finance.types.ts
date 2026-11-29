@@ -157,7 +157,7 @@ export const grantTuitionOverrideBodySchema = z.object({
   if (count !== 1) {
     context.addIssue({
       code: 'custom',
-      message: 'Exactly one of overrideTotalAmount or discountAmount is required',
+      message: 'Indiquez soit un montant total, soit une remise (pas les deux).',
     });
   }
 });

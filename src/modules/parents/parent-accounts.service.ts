@@ -124,18 +124,18 @@ export class ParentAccountsService {
   }): Promise<ParentAccessResult> {
     const requested = Array.from(new Set(input.channels));
     if (requested.length === 0 && !input.manualOnly) {
-      throw new ParentAccountsModuleError('Select a delivery channel', 400, 'PARENT_ACCESS_CHANNEL_REQUIRED');
+      throw new ParentAccountsModuleError('Choisissez un canal d’envoi.', 400, 'PARENT_ACCESS_CHANNEL_REQUIRED');
     }
     const parent = (await this.repository.listByIds([input.parentId]))[0];
-    if (!parent) throw new ParentAccountsModuleError('Parent not found', 404, 'PARENT_NOT_FOUND');
+    if (!parent) throw new ParentAccountsModuleError('Parent introuvable.', 404, 'PARENT_NOT_FOUND');
     if (requested.includes('sms') && !isUsableParentPhone(parent.phone)) {
-      throw new ParentAccountsModuleError('Parent phone is unavailable', 422, 'PARENT_PHONE_UNAVAILABLE');
+      throw new ParentAccountsModuleError('Le parent n’a pas de numéro de téléphone.', 422, 'PARENT_PHONE_UNAVAILABLE');
     }
     if (requested.includes('email') && !isUsableParentEmail(parent.email)) {
-      throw new ParentAccountsModuleError('Parent email is unavailable', 422, 'PARENT_EMAIL_UNAVAILABLE');
+      throw new ParentAccountsModuleError('Le parent n’a pas d’adresse email.', 422, 'PARENT_EMAIL_UNAVAILABLE');
     }
     if (requested.length > 0 && !this.deps.smsQueue) {
-      throw new ParentAccountsModuleError('Notification queue is unavailable', 503, 'PARENT_ACCESS_QUEUE_UNAVAILABLE');
+      throw new ParentAccountsModuleError('L’envoi des notifications est indisponible. Réessayez plus tard.', 503, 'PARENT_ACCESS_QUEUE_UNAVAILABLE');
     }
 
     const credentials = await createTemporaryParentCredentials(this.deps);
@@ -148,7 +148,7 @@ export class ParentAccountsService {
         await repository.updateTemporaryPassword(parent.id, credentials.passwordHash);
         const current = (await repository.listByIds([parent.id]))[0];
         if (!current || current.phone !== parent.phone || current.email !== parent.email) {
-          throw new ParentAccountsModuleError('Parent contact changed; reopen the dialog', 409, 'PARENT_CONTACT_CHANGED');
+          throw new ParentAccountsModuleError('Le contact du parent a changé : rouvrez la fenêtre.', 409, 'PARENT_CONTACT_CHANGED');
         }
         await repository.recordRotation({ parentId: parent.id, phone: parent.phone, actorUserId: input.actorUserId, rotationId });
         for (const channel of requested) {
@@ -181,8 +181,8 @@ export class ParentAccountsService {
       await Promise.allSettled(enqueued.map((job) => job.remove?.()));
       if (error instanceof ParentAccountsModuleError) throw error;
       throw queueFailure
-        ? new ParentAccountsModuleError('Unable to queue parent access', 503, 'PARENT_ACCESS_QUEUE_UNAVAILABLE')
-        : new ParentAccountsModuleError('Unable to reset parent access', 500, 'PARENT_ACCESS_RESET_FAILED');
+        ? new ParentAccountsModuleError('Impossible de programmer l’envoi des accès parent.', 503, 'PARENT_ACCESS_QUEUE_UNAVAILABLE')
+        : new ParentAccountsModuleError('Impossible de réinitialiser les accès parent.', 500, 'PARENT_ACCESS_RESET_FAILED');
     }
     // Audit F2-U1-04 (Q2-U1-3) : appareil perdu ou volé, la direction réinitialise : la session ouverte tombe tout de suite
     // (jetons d'accès et refresh émis avant maintenant).
@@ -205,7 +205,7 @@ export class ParentAccountsService {
   }): Promise<void> {
     if (!isFreeParentPortalEnabled(await this.repository.getParentPortalMode())) {
       throw new ParentAccountsModuleError(
-        'Parent access credentials are managed through subscriptions',
+        'Les accès parents se gèrent depuis les abonnements.',
         403,
         'PARENT_ACCESS_MANAGED_VIA_SUBSCRIPTIONS'
       );
@@ -213,7 +213,7 @@ export class ParentAccountsService {
 
     if (!this.deps.smsQueue) {
       throw new ParentAccountsModuleError(
-        'SMS queue is unavailable',
+        'L’envoi de SMS est indisponible. Réessayez plus tard.',
         503,
         'PARENT_ACCESS_QUEUE_UNAVAILABLE'
       );
@@ -233,7 +233,7 @@ export class ParentAccountsService {
       await this.repository.transaction(async (repository) => {
         const currentHash = await repository.getPasswordHashForUpdate(input.parentId);
         if (!currentHash || !(await argon2.verify(currentHash, input.temporaryPassword))) {
-          throw new ParentAccountsModuleError('Prepared access was superseded', 409, 'PARENT_ACCESS_SUPERSEDED');
+          throw new ParentAccountsModuleError('Ces accès ont été remplacés par des accès plus récents.', 409, 'PARENT_ACCESS_SUPERSEDED');
         }
         await repository.recordRotation({ parentId: input.parentId, phone: input.phone, actorUserId: null, rotationId, action: 'prepared' });
         await repository.insertAccessNotification({ parentId: input.parentId, phone: input.phone, rotationId, queueRef });
@@ -251,8 +251,8 @@ export class ParentAccountsService {
       await job?.remove?.().catch(() => undefined);
       if (error instanceof ParentAccountsModuleError) throw error;
       throw queueFailure
-        ? new ParentAccountsModuleError('Unable to queue parent access', 503, 'PARENT_ACCESS_QUEUE_UNAVAILABLE')
-        : new ParentAccountsModuleError('Unable to prepare parent access', 500, 'PARENT_ACCESS_PREPARATION_FAILED');
+        ? new ParentAccountsModuleError('Impossible de programmer l’envoi des accès parent.', 503, 'PARENT_ACCESS_QUEUE_UNAVAILABLE')
+        : new ParentAccountsModuleError('Impossible de préparer les accès parent.', 500, 'PARENT_ACCESS_PREPARATION_FAILED');
     }
   }
 
@@ -263,7 +263,7 @@ export class ParentAccountsService {
   }): Promise<{ items: ParentAccessDispatchItem[]; queued: number }> {
     if (!this.deps.smsQueue) {
       throw new ParentAccountsModuleError(
-        'SMS queue is unavailable',
+        'L’envoi de SMS est indisponible. Réessayez plus tard.',
         503,
         'PARENT_ACCESS_QUEUE_UNAVAILABLE'
       );
@@ -355,7 +355,7 @@ export class ParentAccountsService {
     );
     if (!available) {
       throw new ParentAccountsModuleError(
-        'Parent access credentials are managed through subscriptions',
+        'Les accès parents se gèrent depuis les abonnements.',
         403,
         'PARENT_ACCESS_MANAGED_VIA_SUBSCRIPTIONS'
       );
@@ -382,7 +382,7 @@ export class ParentAccountsService {
     );
     if (!available) {
       throw new ParentAccountsModuleError(
-        'Parent access credentials are managed through subscriptions',
+        'Les accès parents se gèrent depuis les abonnements.',
         403,
         'PARENT_ACCESS_MANAGED_VIA_SUBSCRIPTIONS'
       );
@@ -390,7 +390,7 @@ export class ParentAccountsService {
     await this.provisionMissingContacts(input.studentId);
     if (!(await this.repository.isLinkedToConfirmedStudent(input.parentId, input.studentId))) {
       throw new ParentAccountsModuleError(
-        'Parent access is unavailable for this student',
+        'Les accès parents ne sont pas disponibles pour cet élève.',
         404,
         'PARENT_ACCESS_NOT_FOUND'
       );
@@ -418,7 +418,7 @@ export class ParentAccountsService {
       !(await this.repository.isLinkedToConfirmedStudent(input.parentId, input.studentId))
     ) {
       throw new ParentAccountsModuleError(
-        'Parent access is unavailable for this student',
+        'Les accès parents ne sont pas disponibles pour cet élève.',
         404,
         'PARENT_ACCESS_NOT_FOUND'
       );

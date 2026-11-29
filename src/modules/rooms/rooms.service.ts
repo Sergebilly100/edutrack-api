@@ -111,7 +111,7 @@ export class RoomsService {
       return toPublicRoom(room);
     } catch (error) {
       if (isDbConstraintError(error, '23505')) {
-        throw new RoomsModuleError('Room already exists', 409, 'ROOM_CONFLICT');
+        throw new RoomsModuleError('Cette salle existe déjà.', 409, 'ROOM_CONFLICT');
       }
 
       throw error;
@@ -133,7 +133,7 @@ export class RoomsService {
     try {
       const room = await this.repository.updateRoom(roomId, input);
       if (!room) {
-        throw new RoomsModuleError('Room not found', 404, 'ROOM_NOT_FOUND');
+        throw new RoomsModuleError('Salle introuvable.', 404, 'ROOM_NOT_FOUND');
       }
 
       // Émettre événement pour audit logs
@@ -153,7 +153,7 @@ export class RoomsService {
       }
 
       if (isDbConstraintError(error, '23505')) {
-        throw new RoomsModuleError('Room already exists', 409, 'ROOM_CONFLICT');
+        throw new RoomsModuleError('Cette salle existe déjà.', 409, 'ROOM_CONFLICT');
       }
 
       throw error;
@@ -169,12 +169,12 @@ export class RoomsService {
       // Vérifier si la room existe
       const room = await this.repository.findRoomById(roomId);
       if (!room) {
-        throw new RoomsModuleError('Room not found', 404, 'ROOM_NOT_FOUND');
+        throw new RoomsModuleError('Salle introuvable.', 404, 'ROOM_NOT_FOUND');
       }
 
       // Si elle existe mais deleted = null, c'est qu'elle est utilisée
       throw new RoomsModuleError(
-        'Room is used in schedule slots and cannot be deleted',
+        'Cette salle est utilisée dans l’emploi du temps : suppression impossible.',
         409,
         'ROOM_HAS_SCHEDULES'
       );
@@ -195,14 +195,14 @@ export class RoomsService {
   async regenerateToken(roomId: string) {
     const room = await this.repository.findRoomById(roomId);
     if (!room) {
-      throw new RoomsModuleError('Room not found', 404, 'ROOM_NOT_FOUND');
+      throw new RoomsModuleError('Salle introuvable.', 404, 'ROOM_NOT_FOUND');
     }
 
     const oldToken = room.qrToken;
     const newToken = generateQrToken();
     const updated = await this.repository.regenerateRoomToken(roomId, newToken);
     if (!updated) {
-      throw new RoomsModuleError('Room not found', 404, 'ROOM_NOT_FOUND');
+      throw new RoomsModuleError('Salle introuvable.', 404, 'ROOM_NOT_FOUND');
     }
 
     // Émettre événement pour audit logs (alerte sécurité - ancien QR compromis)
@@ -225,7 +225,7 @@ export class RoomsService {
   async getRoomQr(roomId: string): Promise<{ room_name: string; qr_token: string; qr_url: string }> {
     const room = await this.repository.findRoomById(roomId);
     if (!room) {
-      throw new RoomsModuleError('Room not found', 404, 'ROOM_NOT_FOUND');
+      throw new RoomsModuleError('Salle introuvable.', 404, 'ROOM_NOT_FOUND');
     }
 
     return {

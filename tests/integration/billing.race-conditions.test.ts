@@ -239,6 +239,6 @@ describe('Billing Race Conditions - Partial Payments', () => {
         hoursToPay: 2,
         actor: { userId: directorId, role: 'director', schemaName: testSchemaName },
       }))
-    ).rejects.toThrow('hoursToPay exceeds remaining unpaid hours');
+    ).rejects.toThrow('Le nombre d’heures à payer dépasse les heures restant dues.');
   });
 });

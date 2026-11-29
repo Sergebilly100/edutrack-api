@@ -37,7 +37,7 @@ describe('rooms.service', () => {
     mockRepo.findRoomById.mockResolvedValue(null);
 
     await expect(service.deleteRoom('missing')).rejects.toMatchObject<Partial<RoomsModuleError>>({
-      message: 'Room not found',
+      message: 'Salle introuvable.',
       statusCode: 404,
       code: 'ROOM_NOT_FOUND',
     });
@@ -48,7 +48,7 @@ describe('rooms.service', () => {
     mockRepo.findRoomById.mockResolvedValue(baseRoom);
 
     await expect(service.deleteRoom('room-1')).rejects.toMatchObject<Partial<RoomsModuleError>>({
-      message: 'Room is used in schedule slots and cannot be deleted',
+      message: 'Cette salle est utilisée dans l’emploi du temps : suppression impossible.',
       statusCode: 409,
       code: 'ROOM_HAS_SCHEDULES',
     });
@@ -91,7 +91,7 @@ describe('rooms.service', () => {
     await expect(service.updateRoom('missing', { name: 'Salle B1' })).rejects.toMatchObject<
       Partial<RoomsModuleError>
     >({
-      message: 'Room not found',
+      message: 'Salle introuvable.',
       statusCode: 404,
       code: 'ROOM_NOT_FOUND',
     });
@@ -130,7 +130,7 @@ describe('rooms.service', () => {
     mockRepo.createRoom.mockRejectedValue(dbError);
 
     await expect(service.createRoom({ name: 'Salle A1' })).rejects.toMatchObject<Partial<RoomsModuleError>>({
-      message: 'Room already exists',
+      message: 'Cette salle existe déjà.',
       statusCode: 409,
       code: 'ROOM_CONFLICT',
     });
@@ -144,7 +144,7 @@ describe('rooms.service', () => {
     await expect(service.updateRoom('room-1', { name: 'Salle B1' })).rejects.toMatchObject<
       Partial<RoomsModuleError>
     >({
-      message: 'Room already exists',
+      message: 'Cette salle existe déjà.',
       statusCode: 409,
       code: 'ROOM_CONFLICT',
     });
@@ -154,7 +154,7 @@ describe('rooms.service', () => {
     mockRepo.findRoomById.mockResolvedValue(null);
 
     await expect(service.getRoomQr('missing')).rejects.toMatchObject<Partial<RoomsModuleError>>({
-      message: 'Room not found',
+      message: 'Salle introuvable.',
       statusCode: 404,
       code: 'ROOM_NOT_FOUND',
     });
@@ -194,7 +194,7 @@ describe('rooms.service', () => {
     mockRepo.findRoomById.mockResolvedValue(baseRoom);
 
     await expect(service.deleteRoom('room-1')).rejects.toMatchObject<Partial<RoomsModuleError>>({
-      message: 'Room is used in schedule slots and cannot be deleted',
+      message: 'Cette salle est utilisée dans l’emploi du temps : suppression impossible.',
       statusCode: 409,
       code: 'ROOM_HAS_SCHEDULES',
     });

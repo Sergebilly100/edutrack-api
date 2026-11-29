@@ -76,7 +76,7 @@ export class ParentPortalError extends Error {
 const parseWeek = (week: string): { weekStart: string; weekEnd: string; weekLabel: string } => {
   const match = week.match(/^(\d{4})-W(\d{2})$/);
   if (!match) {
-    throw new ParentPortalError('Invalid week format', 400, 'BAD_REQUEST');
+    throw new ParentPortalError('Format de semaine invalide.', 400, 'BAD_REQUEST');
   }
 
   const year = Number(match[1]);
@@ -124,7 +124,7 @@ export class ParentPortalService {
       !context.allowedStudentIds.includes(studentId) ||
       !(await this.repository.parentCanAccessStudent(context.parentId, studentId))
     ) {
-      throw new ParentPortalError('Student access denied', 403, 'STUDENT_ACCESS_DENIED');
+      throw new ParentPortalError('Accès à cet élève refusé.', 403, 'STUDENT_ACCESS_DENIED');
     }
   }
 
@@ -134,12 +134,12 @@ export class ParentPortalService {
   }): Promise<{ parentId: string; phone: string; full_name: string; email: string | null; studentIds: string[]; mustChangePassword: boolean }> {
     const parent = await this.repository.findParentByPhone(input.phone);
     if (!parent || !parent.is_active) {
-      throw new ParentPortalError('Invalid credentials', 401, 'UNAUTHORIZED');
+      throw new ParentPortalError('Identifiant ou mot de passe incorrect.', 401, 'UNAUTHORIZED');
     }
 
     const isValid = await argon2.verify(parent.password_hash, input.password);
     if (!isValid) {
-      throw new ParentPortalError('Invalid credentials', 401, 'UNAUTHORIZED');
+      throw new ParentPortalError('Identifiant ou mot de passe incorrect.', 401, 'UNAUTHORIZED');
     }
 
     const studentIds = await this.repository.listLinkedStudentIds(parent.id);
@@ -167,7 +167,7 @@ export class ParentPortalService {
   }): Promise<{ parentId: string; phone: string; studentIds: string[]; mustChangePassword: boolean }> {
     const parent = await this.repository.findParentById(input.parentId);
     if (!parent || !parent.is_active) {
-      throw new ParentPortalError('Invalid credentials', 401, 'UNAUTHORIZED');
+      throw new ParentPortalError('Identifiant ou mot de passe incorrect.', 401, 'UNAUTHORIZED');
     }
 
     const studentIds = await this.repository.listLinkedStudentIds(parent.id);
@@ -246,7 +246,7 @@ export class ParentPortalService {
 
     const classId = await this.repository.getStudentClassId(input.studentId);
     if (!classId) {
-      throw new ParentPortalError('Student not found', 404, 'STUDENT_NOT_FOUND');
+      throw new ParentPortalError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
     }
 
     const { weekStart, weekEnd, weekLabel } = parseWeek(input.week);
@@ -326,12 +326,12 @@ export class ParentPortalService {
 
     const gradeContext = await this.repository.getStudentActiveGradeContext(input.studentId);
     if (!gradeContext) {
-      throw new ParentPortalError('Student not found', 404, 'STUDENT_NOT_FOUND');
+      throw new ParentPortalError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
     }
 
     const periods = await this.repository.listGradePeriods(gradeContext.schoolYearId);
     if (input.gradingPeriodId && !periods.some((period) => period.id === input.gradingPeriodId)) {
-      throw new ParentPortalError('Grading period not found', 404, 'GRADING_PERIOD_NOT_FOUND');
+      throw new ParentPortalError('Période de notes introuvable.', 404, 'GRADING_PERIOD_NOT_FOUND');
     }
 
     const selectedPeriod = input.gradingPeriodId
@@ -552,12 +552,12 @@ export class ParentPortalService {
     const profile = await this.repository.findParentById(context.parentId);
 
     if (!profile || !profile.is_active) {
-      throw new ParentPortalError('Invalid credentials', 401, 'UNAUTHORIZED');
+      throw new ParentPortalError('Identifiant ou mot de passe incorrect.', 401, 'UNAUTHORIZED');
     }
 
     const ok = await argon2.verify(profile.password_hash, input.currentPassword);
     if (!ok) {
-      throw new ParentPortalError('Current password is incorrect', 401, 'UNAUTHORIZED');
+      throw new ParentPortalError('Le mot de passe actuel est incorrect.', 401, 'UNAUTHORIZED');
     }
 
     const hash = await argon2.hash(input.newPassword);

@@ -135,7 +135,7 @@ const updateMeSchema = z
       body.phone !== undefined ||
       body.profilePhotoUrl !== undefined,
     {
-      message: 'At least one field must be provided',
+      message: 'Modifiez au moins un champ.',
     }
   );
 
@@ -214,11 +214,11 @@ const getSchemaName = async (request: FastifyRequest): Promise<string> => {
   if (typeof subdomainHeader === 'string' && subdomainHeader.trim().length > 0) {
     const subdomain = subdomainHeader.trim().toLowerCase();
     if (!SUBDOMAIN_REGEX.test(subdomain)) {
-      throw new Error('Invalid tenant subdomain');
+      throw new Error('Adresse d’école invalide.');
     }
     const schema = await resolveSchemaBySubdomain(subdomain);
     if (!schema) {
-      throw new Error('Tenant not found');
+      throw new Error('École introuvable.');
     }
     return schema;
   }
@@ -235,7 +235,7 @@ const getSchemaName = async (request: FastifyRequest): Promise<string> => {
     if (tenant?.type === 'subdomain') {
       const schema = await resolveSchemaBySubdomain(tenant.value);
       if (!schema) {
-        throw new Error('Tenant not found');
+        throw new Error('École introuvable.');
       }
       return schema;
     }
@@ -248,18 +248,18 @@ const getSchemaName = async (request: FastifyRequest): Promise<string> => {
     }
   }
 
-  throw new Error('Missing tenant context');
+  throw new Error('École non identifiée. Reconnectez-vous.');
 };
 
 const extractBearerToken = (request: FastifyRequest): string => {
   const authorization = request.headers.authorization;
   if (!authorization) {
-    throw new Error('Missing Authorization header');
+    throw new Error('Authentification requise. Reconnectez-vous.');
   }
 
   const [scheme, token] = authorization.split(' ');
   if (scheme !== 'Bearer' || !token) {
-    throw new Error('Invalid Authorization header');
+    throw new Error('En-tête d’authentification invalide. Reconnectez-vous.');
   }
 
   return token;
@@ -346,7 +346,7 @@ const requireLiveClaims = async (request: FastifyRequest, reply: FastifyReply): 
       revokeAt = await getRevokeAt(claims.schemaName, claims.sub);
     } catch (error) {
       if (error instanceof TokenRevocationUnavailableError) {
-        reply.code(503).send({ error: 'Authentication temporarily unavailable', code: 'AUTH_TEMPORARILY_UNAVAILABLE', statusCode: 503 });
+        reply.code(503).send({ error: 'La connexion est momentanément indisponible. Réessayez dans un instant.', code: 'AUTH_TEMPORARILY_UNAVAILABLE', statusCode: 503 });
         return null;
       }
       throw error;
@@ -372,7 +372,7 @@ const requireLiveClaims = async (request: FastifyRequest, reply: FastifyReply): 
 const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
   if (error instanceof ZodError) {
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -401,21 +401,21 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
     });
   }
 
-  const message = error instanceof Error ? error.message : 'Unexpected error';
+  const message = error instanceof Error ? error.message : 'Erreur inattendue. Réessayez dans un instant.';
   const isUnauthorized =
-    message === 'Invalid credentials' ||
-    message === 'Only super admin can sign in from this domain' ||
-    message === 'Missing Authorization header' ||
-    message === 'Invalid Authorization header' ||
-    message === 'Missing refresh token' ||
-    message === 'Invalid refresh token' ||
-    message === 'Invalid access token' ||
-    message === 'Current password is incorrect' ||
+    message === 'Identifiant ou mot de passe incorrect.' ||
+    message === 'Seul le super administrateur peut se connecter depuis cette adresse.' ||
+    message === 'Authentification requise. Reconnectez-vous.' ||
+    message === 'En-tête d’authentification invalide. Reconnectez-vous.' ||
+    message === 'Session expirée : reconnectez-vous.' ||
+    message === 'Session expirée. Reconnectez-vous.' ||
+    message === 'Session invalide ou expirée. Reconnectez-vous.' ||
+    message === 'Le mot de passe actuel est incorrect.' ||
     (error instanceof Error && error.name === 'JWTExpired');
   const isForbidden =
     message === 'Modification de mot de passe non autorisée pour ce rôle' ||
     message === 'Session en lecture seule';
-  const isInternal = message === 'Session initialization failed';
+  const isInternal = message === 'Impossible d’ouvrir la session. Réessayez dans un instant.';
   // Audit F2-U2-07 : le SQLSTATE est dans `error.cause` avec drizzle (lecture via le module partagé).
   const isConflict = isUniqueViolation(error, 'users_email_unique') || isUniqueViolation(error, 'users_phone_unique');
 
@@ -493,7 +493,7 @@ export default async function authController(app: FastifyInstance): Promise<void
           // Les erreurs techniques (SQL, réseau, Keycloak indispo…) remontent
           // telles quelles en 500 et ne pénalisent pas l'utilisateur.
           const isCredentialsError =
-            loginErr instanceof Error && loginErr.message === 'Invalid credentials';
+            loginErr instanceof Error && loginErr.message === 'Identifiant ou mot de passe incorrect.';
           if (!isCredentialsError) {
             throw loginErr;
           }
@@ -531,7 +531,7 @@ export default async function authController(app: FastifyInstance): Promise<void
             { err: error instanceof Error ? error.message : 'unknown error', schemaName },
             '[auth] unable to persist refresh token at login'
           );
-          throw new Error('Session initialization failed');
+          throw new Error('Impossible d’ouvrir la session. Réessayez dans un instant.');
         }
         setRefreshCookie(reply, refreshToken);
 
@@ -573,7 +573,7 @@ export default async function authController(app: FastifyInstance): Promise<void
           );
         } catch (loginErr) {
           const isCredentialsError =
-            loginErr instanceof Error && loginErr.message === 'Invalid credentials';
+            loginErr instanceof Error && loginErr.message === 'Identifiant ou mot de passe incorrect.';
           if (!isCredentialsError) {
             throw loginErr;
           }
@@ -610,7 +610,7 @@ export default async function authController(app: FastifyInstance): Promise<void
             { err: error instanceof Error ? error.message : 'unknown error', schemaName: adminSchema() },
             '[auth] unable to persist refresh token at admin login'
           );
-          throw new Error('Session initialization failed');
+          throw new Error('Impossible d’ouvrir la session. Réessayez dans un instant.');
         }
         setRefreshCookie(reply, refreshToken);
 
@@ -633,7 +633,7 @@ export default async function authController(app: FastifyInstance): Promise<void
         const schemaName = await getSchemaName(request);
         const tenant = await resolveTenantBySchema(schemaName);
         if (!tenant) {
-          throw new Error('Tenant not found');
+          throw new Error('École introuvable.');
         }
 
         const lockState = await isLoginLocked(schemaName, body.phone);
@@ -660,7 +660,7 @@ export default async function authController(app: FastifyInstance): Promise<void
           const isCredentialsError =
             loginErr instanceof ParentPortalError &&
             loginErr.code === 'UNAUTHORIZED' &&
-            loginErr.message === 'Invalid credentials';
+            loginErr.message === 'Identifiant ou mot de passe incorrect.';
           if (!isCredentialsError) {
             throw loginErr;
           }
@@ -769,7 +769,7 @@ export default async function authController(app: FastifyInstance): Promise<void
         const cookies = parseCookies(request.headers.cookie);
         const refreshToken = cookies.refresh_token ?? parsedBody.refreshToken;
         if (!refreshToken) {
-          throw new Error('Missing refresh token');
+          throw new Error('Session expirée : reconnectez-vous.');
         }
 
         const payload = await verifyRefreshToken(refreshToken);
@@ -903,13 +903,13 @@ export default async function authController(app: FastifyInstance): Promise<void
             { err: error instanceof Error ? error.message : 'unknown error', schemaName: claims.schemaName },
             '[auth] unable to persist refresh token after password change'
           );
-          throw new Error('Session initialization failed');
+          throw new Error('Impossible d’ouvrir la session. Réessayez dans un instant.');
         }
         setRefreshCookie(reply, refreshToken);
 
         return reply.code(200).send({ message: 'Mot de passe mis à jour', ...result });
       } catch (error) {
-        if (error instanceof Error && error.message === 'Current password is incorrect') {
+        if (error instanceof Error && error.message === 'Le mot de passe actuel est incorrect.') {
           return reply.code(401).send({ error: 'Mot de passe actuel incorrect' });
         }
         return handleError(reply, error);

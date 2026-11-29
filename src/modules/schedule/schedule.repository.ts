@@ -591,7 +591,7 @@ export const duplicatePeriodWithSchedules = async (
 
   const [row] = getRows<DuplicatePeriodRow>(result);
   if (!row) {
-    throw new Error('Source schedule period not found');
+    throw new Error('Période d’emploi du temps d’origine introuvable.');
   }
 
   return {

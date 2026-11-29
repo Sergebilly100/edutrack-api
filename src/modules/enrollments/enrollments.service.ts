@@ -204,7 +204,7 @@ export class EnrollmentsService {
 
   async listReEnrollmentCandidates(input: { schoolYearId?: string; campaignStatus: 'decision_pending' | 'ready' | 'to_process' | 'awaiting_cashier' | 'awaiting_documents' | 'blocked_unpaid' | 'confirmed' | 're_enrolled' | 'excluded' | 'financial_unavailable' | 'all'; sourceSchoolYearId?: string; sourceSchoolYearLabel?: string; levelId?: string; classId?: string; search?: string; page: number; limit: number }) {
     if (!input.sourceSchoolYearLabel && !this.finance?.listReEnrollmentBalances) {
-      throw new EnrollmentsModuleError('Financial module is unavailable', 503, 'FINANCE_MODULE_UNAVAILABLE');
+      throw new EnrollmentsModuleError('Le module financier est indisponible. Réessayez plus tard.', 503, 'FINANCE_MODULE_UNAVAILABLE');
     }
     // Règle appliquée côté API : on ne parle de réinscription que depuis une année terminée (clôturée).
     if (input.sourceSchoolYearId) {
@@ -227,7 +227,7 @@ export class EnrollmentsService {
     for (const row of rows) {
       if (!row.is_historical_source && row.current_school_year_id && !balancesByYear.has(row.current_school_year_id)) {
         if (!this.finance?.listReEnrollmentBalances) {
-          throw new EnrollmentsModuleError('Financial module is unavailable', 503, 'FINANCE_MODULE_UNAVAILABLE');
+          throw new EnrollmentsModuleError('Le module financier est indisponible. Réessayez plus tard.', 503, 'FINANCE_MODULE_UNAVAILABLE');
         }
         balancesByYear.set(row.current_school_year_id, await this.finance.listReEnrollmentBalances(row.current_school_year_id));
       }
@@ -284,7 +284,7 @@ export class EnrollmentsService {
 
   async getStudentAcademicSummary(studentId: string, includeFinance = true) {
     const profile = await this.repository.getStudentSummaryProfile(studentId);
-    if (!profile) throw new EnrollmentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
+    if (!profile) throw new EnrollmentsModuleError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
     const history = await this.repository.listStudentAcademicSummary(studentId);
     const years = await Promise.all(history.map(async (row) => {
       if (!includeFinance || !this.finance) {
@@ -373,11 +373,11 @@ export class EnrollmentsService {
 
   async getStudentYearResults(studentId: string, schoolYearId: string) {
     const profile = await this.repository.getStudentSummaryProfile(studentId);
-    if (!profile) throw new EnrollmentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
+    if (!profile) throw new EnrollmentsModuleError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
     const history = await this.repository.listStudentAcademicSummary(studentId);
     const yearSummary = history.find((row) => row.school_year_id === schoolYearId);
     if (!yearSummary) {
-      throw new EnrollmentsModuleError('School year is not part of this student history', 404, 'STUDENT_YEAR_NOT_FOUND');
+      throw new EnrollmentsModuleError('Cette année scolaire ne fait pas partie de l’historique de l’élève.', 404, 'STUDENT_YEAR_NOT_FOUND');
     }
     const result = await this.repository.listStudentYearResults(studentId, schoolYearId);
     return {
@@ -407,15 +407,15 @@ export class EnrollmentsService {
 
   async getEnrollment(id: string) {
     const enrollment = await this.repository.findEnrollment(id);
-    if (!enrollment) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    if (!enrollment) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     return mapEnrollment(enrollment);
   }
 
   async getPaymentSummary(id: string) {
     const enrollment = await this.repository.findEnrollment(id);
-    if (!enrollment) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    if (!enrollment) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     if (!this.finance) {
-      throw new EnrollmentsModuleError('Financial module is unavailable', 503, 'FINANCE_MODULE_UNAVAILABLE');
+      throw new EnrollmentsModuleError('Le module financier est indisponible. Réessayez plus tard.', 503, 'FINANCE_MODULE_UNAVAILABLE');
     }
     const preview = enrollment.status === 'confirmed'
       ? null
@@ -476,10 +476,10 @@ export class EnrollmentsService {
       this.repository.getClassContext(input.classId),
     ]);
     if (!student || !student.is_active || student.lifecycle_status !== 'active') {
-      throw new EnrollmentsModuleError('Active student not found', 404, 'ACTIVE_STUDENT_NOT_FOUND');
+      throw new EnrollmentsModuleError('Élève actif introuvable.', 404, 'ACTIVE_STUDENT_NOT_FOUND');
     }
     if (!targetClass || !targetClass.is_active || !targetClass.level_id || targetClass.school_year_id !== input.schoolYearId) {
-      throw new EnrollmentsModuleError('Class does not belong to the selected school year', 400, 'CLASS_YEAR_MISMATCH');
+      throw new EnrollmentsModuleError('La classe n’appartient pas à l’année scolaire choisie.', 400, 'CLASS_YEAR_MISMATCH');
     }
     if (targetClass.school_year_status !== 'active') {
       throw new EnrollmentsModuleError('L’année scolaire doit être ouverte par le support avant toute inscription.', 409, 'SCHOOL_YEAR_NOT_OPEN');
@@ -496,38 +496,38 @@ export class EnrollmentsService {
             input.schoolYearId
           );
         if (!isHistoricalReEnrollment) {
-          throw new EnrollmentsModuleError('No matching historical enrollment source was found', 409, 'HISTORICAL_SOURCE_REQUIRED');
+          throw new EnrollmentsModuleError('Aucune inscription d’origine correspondante n’a été trouvée.', 409, 'HISTORICAL_SOURCE_REQUIRED');
         }
       } else {
         const yearContext = await this.repository.getReEnrollmentYearContext(input.studentId, input.schoolYearId);
         if (!yearContext || yearContext.target_school_year_id !== input.schoolYearId) {
-          throw new EnrollmentsModuleError('Target school year not found', 404, 'TARGET_SCHOOL_YEAR_NOT_FOUND');
+          throw new EnrollmentsModuleError('Année scolaire cible introuvable.', 404, 'TARGET_SCHOOL_YEAR_NOT_FOUND');
         }
         if (yearContext.source_school_year_id === input.schoolYearId) {
-          throw new EnrollmentsModuleError('Re-enrollment cannot target the current school year', 409, 'RE_ENROLLMENT_CURRENT_YEAR_FORBIDDEN');
+          throw new EnrollmentsModuleError('Une réinscription ne peut pas viser l’année scolaire en cours.', 409, 'RE_ENROLLMENT_CURRENT_YEAR_FORBIDDEN');
         }
         if (yearContext.source_school_year_status !== 'closed' || yearContext.target_school_year_status !== 'active' || !yearContext.target_school_year_start_date || yearContext.target_school_year_start_date <= yearContext.source_school_year_end_date) {
           throw new EnrollmentsModuleError(
-            'Re-enrollment requires a closed school year and a new active school year opened by the super administrator',
+            'La réinscription exige une année scolaire clôturée et une nouvelle année active ouverte par le super administrateur.',
             409,
             'RE_ENROLLMENT_YEAR_TRANSITION_REQUIRED'
           );
         }
         const followingYear = await this.repository.getFollowingSchoolYear(yearContext.source_school_year_id);
         if (followingYear?.id !== input.schoolYearId) {
-          throw new EnrollmentsModuleError('Re-enrollment must target the next school year', 409, 'RE_ENROLLMENT_NEXT_YEAR_REQUIRED');
+          throw new EnrollmentsModuleError('Une réinscription doit viser l’année scolaire suivante.', 409, 'RE_ENROLLMENT_NEXT_YEAR_REQUIRED');
         }
         if (!student.final_decision) {
-          throw new EnrollmentsModuleError('A validated class decision is required', 409, 'CLASS_DECISION_REQUIRED');
+          throw new EnrollmentsModuleError('Une décision de passage validée est requise.', 409, 'CLASS_DECISION_REQUIRED');
         }
         if (student.final_decision === 'expelled') {
-          throw new EnrollmentsModuleError('An expelled student cannot be re-enrolled', 409, 'STUDENT_EXPELLED');
+          throw new EnrollmentsModuleError('Un élève exclu ne peut pas être réinscrit.', 409, 'STUDENT_EXPELLED');
         }
         const expectedLevelId = student.final_decision === 'repeat'
           ? (student.next_level_id ?? student.current_level_id)
           : student.next_level_id;
         if (!expectedLevelId || targetClass.level_id !== expectedLevelId) {
-          throw new EnrollmentsModuleError('Target class does not match the validated decision', 400, 'DECISION_CLASS_MISMATCH');
+          throw new EnrollmentsModuleError('La classe choisie ne correspond pas à la décision validée.', 400, 'DECISION_CLASS_MISMATCH');
         }
       }
     }
@@ -536,7 +536,7 @@ export class EnrollmentsService {
     if (input.type === 're_registration' && !isHistoricalReEnrollment) {
       if (!student.current_school_year_id || !this.finance) {
         throw new EnrollmentsModuleError(
-          'Previous-year financial status is unavailable',
+          'La situation financière de l’année précédente est indisponible.',
           409,
           'PREVIOUS_FINANCIAL_STATUS_UNAVAILABLE'
         );
@@ -564,7 +564,7 @@ export class EnrollmentsService {
       };
     } catch (error) {
       if (isUniqueViolation(error)) {
-        throw new EnrollmentsModuleError('Student is already enrolled for this school year', 409, 'ENROLLMENT_ALREADY_EXISTS');
+        throw new EnrollmentsModuleError('L’élève est déjà inscrit pour cette année scolaire.', 409, 'ENROLLMENT_ALREADY_EXISTS');
       }
       throw error;
     }
@@ -581,7 +581,7 @@ export class EnrollmentsService {
 
   async updateEnrollment(id: string, input: { classId?: string; status?: 'pending_cashier' | 'pending_dossier'; isRepeating?: boolean | null; levelId?: string; expectedActiveSchoolYearId?: string }) {
     const current = await this.repository.findEnrollment(id);
-    if (!current) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    if (!current) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     const enrollmentClass = await this.repository.getClassContext(current.class_id);
     if (enrollmentClass?.school_year_status !== 'active') {
       throw new EnrollmentsModuleError('L’année scolaire doit être ouverte par le support avant toute modification d’inscription.', 409, 'SCHOOL_YEAR_NOT_OPEN');
@@ -589,16 +589,16 @@ export class EnrollmentsService {
     // Le statut redoublant est descriptif : il reste modifiable après confirmation, mais seul.
     const isRepeatingOnlyPatch = input.isRepeating !== undefined && input.classId === undefined && input.status === undefined;
     if (current.status === 'confirmed' && !isRepeatingOnlyPatch) {
-      throw new EnrollmentsModuleError('A confirmed enrollment cannot be edited', 409, 'CONFIRMED_ENROLLMENT_IMMUTABLE');
+      throw new EnrollmentsModuleError('Une inscription confirmée ne peut pas être modifiée.', 409, 'CONFIRMED_ENROLLMENT_IMMUTABLE');
     }
     if (input.status && !canTransitionEnrollment(current.status, input.status)) {
-      throw new EnrollmentsModuleError('Invalid enrollment status transition', 409, 'INVALID_ENROLLMENT_TRANSITION');
+      throw new EnrollmentsModuleError('Changement de statut d’inscription non autorisé.', 409, 'INVALID_ENROLLMENT_TRANSITION');
     }
     let targetLevelId: string | null = null;
     if (input.classId) {
       const targetClass = await this.repository.getClassContext(input.classId);
       if (!targetClass || !targetClass.is_active || !targetClass.level_id || targetClass.school_year_id !== current.school_year_id) {
-        throw new EnrollmentsModuleError('Class does not belong to the enrollment school year', 400, 'CLASS_YEAR_MISMATCH');
+        throw new EnrollmentsModuleError('La classe n’appartient pas à l’année scolaire de l’inscription.', 400, 'CLASS_YEAR_MISMATCH');
       }
       if (targetClass.school_year_status !== 'active') {
         throw new EnrollmentsModuleError('L’année scolaire doit être ouverte par le support avant toute modification d’inscription.', 409, 'SCHOOL_YEAR_NOT_OPEN');
@@ -610,7 +610,7 @@ export class EnrollmentsService {
     if (!saved) throw new EnrollmentsModuleError('La classe, le niveau ou l’année a changé. Vérifiez la sélection avant de continuer.', 409, 'CLASS_SELECTION_CHANGED');
     if (targetLevelId) await this.repository.ensureRequiredDocuments(current.student_id, targetLevelId);
     const updated = await this.repository.findEnrollment(id);
-    if (!updated) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    if (!updated) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     return mapEnrollment(updated);
   }
 
@@ -621,16 +621,16 @@ export class EnrollmentsService {
     schoolReceiptReference: string;
   }) {
     const current = await this.repository.findEnrollment(id);
-    if (!current) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    if (!current) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     const schoolClass = await this.repository.getClassContext(current.class_id);
     if (schoolClass?.school_year_status !== 'active') {
       throw new EnrollmentsModuleError('L’année scolaire doit être ouverte par le support avant toute confirmation d’inscription.', 409, 'SCHOOL_YEAR_NOT_OPEN');
     }
     if (!canTransitionEnrollment(current.status, 'confirmed')) {
-      throw new EnrollmentsModuleError('Payment cannot be confirmed for this enrollment', 409, 'PAYMENT_CONFIRMATION_BLOCKED');
+      throw new EnrollmentsModuleError('Le paiement ne peut pas être confirmé pour cette inscription.', 409, 'PAYMENT_CONFIRMATION_BLOCKED');
     }
     if (!this.finance) {
-      throw new EnrollmentsModuleError('Financial module is unavailable', 503, 'FINANCE_MODULE_UNAVAILABLE');
+      throw new EnrollmentsModuleError('Le module financier est indisponible. Réessayez plus tard.', 503, 'FINANCE_MODULE_UNAVAILABLE');
     }
     let parentAlertsPayment: {
       amountFcfa: number;
@@ -658,7 +658,7 @@ export class EnrollmentsService {
       if (prepared.requirement.required) {
         if (!prepared.createSubscription) {
           throw new EnrollmentsModuleError(
-            'Parent alerts subscription could not be prepared',
+            'L’abonnement aux alertes parents n’a pas pu être préparé.',
             409,
             'PARENT_ALERTS_SUBSCRIPTION_NOT_PREPARED'
           );
@@ -677,7 +677,7 @@ export class EnrollmentsService {
       ...input,
     });
     const enrollment = await this.repository.findEnrollment(id);
-    if (!enrollment) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    if (!enrollment) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     const documents = await this.repository.listStudentDocuments(current.student_id);
     const missingMandatoryDocuments = documents.filter((document) => document.is_active && document.is_mandatory && document.status !== 'provided').map(mapDocument);
     return {
@@ -706,16 +706,16 @@ export class EnrollmentsService {
   /** Confirmation d'un élève sans montant à payer (bourse à 100 %, scolarité déjà soldée) : voir `FinanceService.confirmEnrollmentWithoutPayment`. */
   async confirmWithoutPayment(id: string, actor: { userId: string; role: string }) {
     const current = await this.repository.findEnrollment(id);
-    if (!current) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    if (!current) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     const schoolClass = await this.repository.getClassContext(current.class_id);
     if (schoolClass?.school_year_status !== 'active') {
       throw new EnrollmentsModuleError('L’année scolaire doit être ouverte par le support avant toute confirmation d’inscription.', 409, 'SCHOOL_YEAR_NOT_OPEN');
     }
     if (!canTransitionEnrollment(current.status, 'confirmed')) {
-      throw new EnrollmentsModuleError('Payment cannot be confirmed for this enrollment', 409, 'PAYMENT_CONFIRMATION_BLOCKED');
+      throw new EnrollmentsModuleError('Le paiement ne peut pas être confirmé pour cette inscription.', 409, 'PAYMENT_CONFIRMATION_BLOCKED');
     }
     if (!this.finance) {
-      throw new EnrollmentsModuleError('Financial module is unavailable', 503, 'FINANCE_MODULE_UNAVAILABLE');
+      throw new EnrollmentsModuleError('Le module financier est indisponible. Réessayez plus tard.', 503, 'FINANCE_MODULE_UNAVAILABLE');
     }
     // Un abonnement Alertes Parents imposé reste à encaisser : la confirmation sans paiement n'est alors pas possible.
     if (this.parentAlerts && this.schemaName) {
@@ -730,7 +730,7 @@ export class EnrollmentsService {
     }
     await this.finance.confirmEnrollmentWithoutPayment({ enrollmentId: id, actorUserId: actor.userId, actorRole: actor.role });
     const enrollment = await this.repository.findEnrollment(id);
-    if (!enrollment) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    if (!enrollment) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     const documents = await this.repository.listStudentDocuments(current.student_id);
     const missingMandatoryDocuments = documents.filter((document) => document.is_active && document.is_mandatory && document.status !== 'provided').map(mapDocument);
     return {
@@ -744,13 +744,13 @@ export class EnrollmentsService {
 
   async deleteEnrollment(id: string) {
     const current = await this.repository.findEnrollment(id);
-    if (!current) throw new EnrollmentsModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+    if (!current) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     const schoolClass = await this.repository.getClassContext(current.class_id);
     if (schoolClass?.school_year_status !== 'active') {
       throw new EnrollmentsModuleError('L’année scolaire doit être ouverte par le support avant toute modification d’inscription.', 409, 'SCHOOL_YEAR_NOT_OPEN');
     }
     if (current.status === 'confirmed') {
-      throw new EnrollmentsModuleError('A confirmed enrollment cannot be deleted', 409, 'CONFIRMED_ENROLLMENT_IMMUTABLE');
+      throw new EnrollmentsModuleError('Une inscription confirmée ne peut pas être supprimée.', 409, 'CONFIRMED_ENROLLMENT_IMMUTABLE');
     }
     await this.repository.deleteEnrollment(id);
     return { deleted: true };
@@ -760,7 +760,7 @@ export class EnrollmentsService {
   listRequiredDocumentLevels() { return this.repository.listRequiredDocumentLevels(); }
   async createRequiredDocumentTypes(input: { levelIds: string[]; name: string; isMandatory: boolean }) {
     if (!(await this.repository.levelsExist(input.levelIds))) {
-      throw new EnrollmentsModuleError('One or more levels were not found', 404, 'LEVEL_NOT_FOUND');
+      throw new EnrollmentsModuleError('Un ou plusieurs niveaux sont introuvables.', 404, 'LEVEL_NOT_FOUND');
     }
     return this.repository.createRequiredDocumentTypes(input.levelIds.map((levelId) => ({
       levelId,
@@ -772,15 +772,15 @@ export class EnrollmentsService {
     documentTypeIds: string[]; levelIds: string[]; name: string; isMandatory: boolean;
   }) {
     if (!(await this.repository.levelsExist(input.levelIds))) {
-      throw new EnrollmentsModuleError('One or more levels were not found', 404, 'LEVEL_NOT_FOUND');
+      throw new EnrollmentsModuleError('Un ou plusieurs niveaux sont introuvables.', 404, 'LEVEL_NOT_FOUND');
     }
     if (!(await this.repository.requiredDocumentTypesExist(input.documentTypeIds))) {
-      throw new EnrollmentsModuleError('One or more document rules were not found', 404, 'DOCUMENT_TYPE_NOT_FOUND');
+      throw new EnrollmentsModuleError('Une ou plusieurs règles de documents sont introuvables.', 404, 'DOCUMENT_TYPE_NOT_FOUND');
     }
     return this.repository.syncRequiredDocumentTypes(input);
   }
   async createRequiredDocumentType(input: { levelId: string; name: string; isMandatory: boolean }) {
-    if (!(await this.repository.levelExists(input.levelId))) throw new EnrollmentsModuleError('Level not found', 404, 'LEVEL_NOT_FOUND');
+    if (!(await this.repository.levelExists(input.levelId))) throw new EnrollmentsModuleError('Niveau introuvable.', 404, 'LEVEL_NOT_FOUND');
     try {
       const documentType = await this.repository.createRequiredDocumentType(input);
       if (!documentType) throw new Error('Failed to create required document type');
@@ -788,18 +788,18 @@ export class EnrollmentsService {
       return documentType;
     }
     catch (error) {
-      if (isUniqueViolation(error)) throw new EnrollmentsModuleError('Document type already exists for this level', 409, 'DOCUMENT_TYPE_ALREADY_EXISTS');
+      if (isUniqueViolation(error)) throw new EnrollmentsModuleError('Ce type de document existe déjà pour ce niveau.', 409, 'DOCUMENT_TYPE_ALREADY_EXISTS');
       throw error;
     }
   }
   async updateRequiredDocumentType(id: string, input: { name?: string; isMandatory?: boolean; isActive?: boolean }) {
     const result = await this.repository.updateRequiredDocumentType(id, input);
-    if (!result) throw new EnrollmentsModuleError('Document type not found', 404, 'DOCUMENT_TYPE_NOT_FOUND');
+    if (!result) throw new EnrollmentsModuleError('Type de document introuvable.', 404, 'DOCUMENT_TYPE_NOT_FOUND');
     if (result.is_active) await this.repository.syncRequiredDocumentToOpenEnrollments(result.id, result.level_id);
     return result;
   }
   async deleteRequiredDocumentType(id: string) {
-    if (!(await this.repository.deleteRequiredDocumentType(id))) throw new EnrollmentsModuleError('Document type not found', 404, 'DOCUMENT_TYPE_NOT_FOUND');
+    if (!(await this.repository.deleteRequiredDocumentType(id))) throw new EnrollmentsModuleError('Type de document introuvable.', 404, 'DOCUMENT_TYPE_NOT_FOUND');
     return { archived: true };
   }
   async listStudentDocuments(studentId: string) {
@@ -812,7 +812,7 @@ export class EnrollmentsService {
       this.repository.getStudentNotificationContext(studentId),
       this.repository.listStudentDocuments(studentId),
     ]);
-    if (!student) throw new EnrollmentsModuleError('Student not found', 404, 'STUDENT_NOT_FOUND');
+    if (!student) throw new EnrollmentsModuleError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
 
     const mappedDocuments = deduplicateRequiredDocuments(documents).map(mapDocument);
     const missingMandatoryDocuments = mappedDocuments.filter(
@@ -837,36 +837,36 @@ export class EnrollmentsService {
   }
   async getStudentDocument(id: string) {
     const document = await this.repository.findStudentDocument(id);
-    if (!document) throw new EnrollmentsModuleError('Student document not found', 404, 'STUDENT_DOCUMENT_NOT_FOUND');
+    if (!document) throw new EnrollmentsModuleError('Document de l’élève introuvable.', 404, 'STUDENT_DOCUMENT_NOT_FOUND');
     return mapDocument(document);
   }
   async assertDocumentTypeAllowed(studentId: string, documentTypeId: string) {
     if (!(await this.repository.isDocumentTypeAllowedForStudent(studentId, documentTypeId))) {
-      throw new EnrollmentsModuleError('Document type is not active for the student level', 400, 'DOCUMENT_TYPE_NOT_ALLOWED');
+      throw new EnrollmentsModuleError('Ce type de document n’est pas actif pour le niveau de l’élève.', 400, 'DOCUMENT_TYPE_NOT_ALLOWED');
     }
   }
   async upsertStudentDocument(input: { studentId: string; documentTypeId: string; status: StudentDocumentStatus; r2Key?: string | null; fileUrl?: string | null; notes?: string | null }) {
     await this.assertDocumentTypeAllowed(input.studentId, input.documentTypeId);
     try { return mapDocument((await this.repository.upsertStudentDocument(input))!); }
     catch (error) {
-      if (isForeignKeyViolation(error)) throw new EnrollmentsModuleError('Student or document type not found', 404, 'DOCUMENT_OWNER_NOT_FOUND');
+      if (isForeignKeyViolation(error)) throw new EnrollmentsModuleError('Élève ou type de document introuvable.', 404, 'DOCUMENT_OWNER_NOT_FOUND');
       throw error;
     }
   }
   async updateStudentDocument(id: string, input: { status?: StudentDocumentStatus; r2Key?: string | null; fileUrl?: string | null; notes?: string | null }) {
     const current = await this.repository.findStudentDocument(id);
-    if (!current) throw new EnrollmentsModuleError('Student document not found', 404, 'STUDENT_DOCUMENT_NOT_FOUND');
+    if (!current) throw new EnrollmentsModuleError('Document de l’élève introuvable.', 404, 'STUDENT_DOCUMENT_NOT_FOUND');
     const finalStatus = input.status ?? current.status;
     const finalR2Key = input.r2Key !== undefined ? input.r2Key : current.r2_key;
     const finalFileUrl = input.fileUrl !== undefined ? input.fileUrl : current.file_url;
     if (finalStatus === 'provided' && !finalR2Key && !finalFileUrl) {
-      throw new EnrollmentsModuleError('A provided document requires a file reference', 400, 'DOCUMENT_FILE_REQUIRED');
+      throw new EnrollmentsModuleError('Un document déclaré fourni doit avoir un fichier joint.', 400, 'DOCUMENT_FILE_REQUIRED');
     }
     return mapDocument((await this.repository.updateStudentDocument(id, input))!);
   }
   async deleteStudentDocument(id: string) {
     const deleted = await this.repository.deleteStudentDocument(id);
-    if (!deleted) throw new EnrollmentsModuleError('Student document not found', 404, 'STUDENT_DOCUMENT_NOT_FOUND');
+    if (!deleted) throw new EnrollmentsModuleError('Document de l’élève introuvable.', 404, 'STUDENT_DOCUMENT_NOT_FOUND');
     return { deleted: true, r2Key: deleted.r2_key };
   }
 }

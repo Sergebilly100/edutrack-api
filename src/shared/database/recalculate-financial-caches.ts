@@ -27,7 +27,7 @@ async function main() {
       "SELECT schema_name FROM public.tenants WHERE status = 'active' AND ($1::text IS NULL OR schema_name = $1) ORDER BY schema_name",
       [schemas[0] ?? null]
     );
-    if (!allActive && result.rows.length !== 1) throw new Error('Active school not found');
+    if (!allActive && result.rows.length !== 1) throw new Error('École active introuvable.');
     for (const { schema_name: schema } of result.rows) {
       if (!/^[a-z][a-z0-9_]{0,62}$/.test(schema)) throw new Error('Invalid tenant schema');
       const client = await pool.connect();

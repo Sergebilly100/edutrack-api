@@ -35,7 +35,7 @@ const handleError = (
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -55,7 +55,7 @@ const handleError = (
   );
 
   return reply.code(500).send({
-    error: 'Internal server error',
+    error: 'Erreur interne. Réessayez dans un instant.',
     code: 'INTERNAL_ERROR',
     statusCode: 500,
   });
@@ -362,7 +362,7 @@ export default async function validationsController(app: FastifyInstance): Promi
       const useRealHours = result.rows[0]?.use_real_hours ?? false;
       if (!useRealHours) {
         return reply.code(400).send({
-          error: 'Real hours are disabled for this school',
+          error: 'Les heures réelles sont désactivées pour cette école.',
           code: 'REAL_HOURS_DISABLED',
           statusCode: 400,
         });

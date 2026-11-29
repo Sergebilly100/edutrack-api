@@ -26,7 +26,7 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -55,7 +55,7 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
     '[parent-portal] unhandled error'
   );
   return reply.code(500).send({
-    error: 'Internal server error',
+    error: 'Erreur interne. Réessayez dans un instant.',
     code: 'INTERNAL_ERROR',
     statusCode: 500,
   });

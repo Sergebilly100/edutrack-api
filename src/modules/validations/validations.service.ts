@@ -51,7 +51,7 @@ export class ValidationsService {
   private async lockUndecided(attendanceId: string, tx: Parameters<ValidationsRepository['lockAttendanceForDecision']>[1], notFoundCode: string): Promise<void> {
     const locked = await this.repository.lockAttendanceForDecision(attendanceId, tx);
     if (!locked) {
-      throw new ValidationModuleError('Validation not found', 404, notFoundCode);
+      throw new ValidationModuleError('Validation introuvable.', 404, notFoundCode);
     }
     if (DECIDED_STATUSES.has(locked.validation_status)) {
       throw new ValidationModuleError(
@@ -85,7 +85,7 @@ export class ValidationsService {
       await this.lockUndecided(input.attendanceId, tx, 'VALIDATION_NOT_FOUND');
       const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
       if (!ctx) {
-        throw new ValidationModuleError('Validation not found', 404, 'VALIDATION_NOT_FOUND');
+        throw new ValidationModuleError('Validation introuvable.', 404, 'VALIDATION_NOT_FOUND');
       }
       const fullHours = Number(ctx.schedule_duration_minutes) / 60;
       assertValidatedHoursWithinSlot(input.validatedHours, fullHours);
@@ -149,7 +149,7 @@ export class ValidationsService {
       await this.lockUndecided(input.attendanceId, tx, 'VALIDATION_NOT_FOUND');
       const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
       if (!ctx) {
-        throw new ValidationModuleError('Validation not found', 404, 'VALIDATION_NOT_FOUND');
+        throw new ValidationModuleError('Validation introuvable.', 404, 'VALIDATION_NOT_FOUND');
       }
       await this.repository.reject(
         { attendanceId: input.attendanceId, reason: input.reason, validatedBy: context.userId },
@@ -310,7 +310,7 @@ export class ValidationsService {
       await this.lockUndecided(input.attendanceId, tx, 'ATTENDANCE_NOT_FOUND');
       const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
       if (!ctx) {
-        throw new ValidationModuleError('Attendance record not found', 404, 'ATTENDANCE_NOT_FOUND');
+        throw new ValidationModuleError('Pointage introuvable.', 404, 'ATTENDANCE_NOT_FOUND');
       }
       await this.repository.invalidateSession(
         { attendanceId: input.attendanceId, reason: input.reason, validatedBy: context.userId },
@@ -361,7 +361,7 @@ export class ValidationsService {
     await this.repository.transaction(async (tx) => {
       const locked = await this.repository.lockAttendanceForDecision(input.attendanceId, tx);
       if (!locked) {
-        throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
+        throw new ValidationModuleError('Pointage introuvable.', 404, 'ATTENDANCE_NOT_FOUND');
       }
       if (!DECIDED_STATUSES.has(locked.validation_status)) {
         throw new ValidationModuleError('Aucune décision à annuler pour cette séance.', 409, 'NO_DECISION_TO_CANCEL');
@@ -375,7 +375,7 @@ export class ValidationsService {
       }
       const ctx = await this.repository.findValidationContext(input.attendanceId, tx);
       if (!ctx) {
-        throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
+        throw new ValidationModuleError('Pointage introuvable.', 404, 'ATTENDANCE_NOT_FOUND');
       }
       if (await this.repository.hasSalaryPaymentForMonth(ctx.teacher_id, ctx.date, tx)) {
         throw new ValidationModuleError(
@@ -433,11 +433,11 @@ export class ValidationsService {
         lock: true,
       });
       if (!locked) {
-        throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
+        throw new ValidationModuleError('Pointage introuvable.', 404, 'ATTENDANCE_NOT_FOUND');
       }
       if (locked.validation_status === 'approved') {
         throw new ValidationModuleError(
-          'This session is already approved',
+          'Cette séance est déjà validée.',
           409,
           'SESSION_ALREADY_APPROVED'
         );
@@ -455,7 +455,7 @@ export class ValidationsService {
         locked.end_scan_action_cancelled_at === null
       ) {
         throw new ValidationModuleError(
-          'An action has already been applied to this session',
+          'Une action a déjà été appliquée à cette séance.',
           409,
           'END_SCAN_ACTION_ALREADY_SET'
         );
@@ -553,11 +553,11 @@ export class ValidationsService {
         lock: true,
       });
       if (!locked) {
-        throw new ValidationModuleError('Attendance not found', 404, 'ATTENDANCE_NOT_FOUND');
+        throw new ValidationModuleError('Pointage introuvable.', 404, 'ATTENDANCE_NOT_FOUND');
       }
       if (locked.end_scan_action !== 'sanctioned' || locked.end_scan_action_cancelled_at !== null) {
         throw new ValidationModuleError(
-          'No active sanction to cancel for this session',
+          'Aucune sanction active à annuler pour cette séance.',
           409,
           'NO_ACTIVE_SANCTION'
         );
@@ -615,7 +615,7 @@ export class ValidationsService {
   ): Promise<{ success: true }> {
     const found = await this.repository.findTeacherNotification(notificationId, userId);
     if (!found) {
-      throw new ValidationModuleError('Notification not found', 404, 'NOTIFICATION_NOT_FOUND');
+      throw new ValidationModuleError('Notification introuvable.', 404, 'NOTIFICATION_NOT_FOUND');
     }
     await this.repository.markNotificationRead(notificationId);
     return { success: true };

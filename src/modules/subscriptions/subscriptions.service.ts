@@ -94,7 +94,7 @@ export class SubscriptionsService {
   private async resolveActorUserId(actorUserId: string): Promise<string> {
     const resolved = await this.repository.resolveActorUserId(actorUserId);
     if (!resolved) {
-      throw new SubscriptionsModuleError('No eligible school user found to record this action', 422, 'NO_ELIGIBLE_ACTOR');
+      throw new SubscriptionsModuleError('Aucun utilisateur de l’école ne peut être associé à cette action.', 422, 'NO_ELIGIBLE_ACTOR');
     }
     return resolved;
   }
@@ -316,7 +316,7 @@ export class SubscriptionsService {
   }) {
     if (!input.payload.paid_now) {
       throw new SubscriptionsModuleError(
-        'A parent alerts subscription must be paid before it is activated',
+        'Un abonnement aux alertes parents doit être payé avant son activation.',
         400,
         'SUBSCRIPTION_PAYMENT_REQUIRED'
       );
@@ -326,19 +326,19 @@ export class SubscriptionsService {
 
     const tenantId = await this.repository.getTenantIdBySchemaName(input.schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
     const feature = await this.repository.getSmsFeatureByTenantId(tenantId);
     if (!feature?.is_enabled || !feature.monetize_parent_alerts) {
-      throw new SubscriptionsModuleError('SMS feature is not enabled', 422, 'SMS_FEATURE_NOT_ENABLED');
+      throw new SubscriptionsModuleError('Les SMS ne sont pas activés pour cette école.', 422, 'SMS_FEATURE_NOT_ENABLED');
     }
     if (!feature.sms_unit_price_fcfa || feature.sms_unit_price_fcfa <= 0) {
-      throw new SubscriptionsModuleError('SMS price is not configured', 422, 'SMS_PRICE_NOT_CONFIGURED');
+      throw new SubscriptionsModuleError('Le prix des SMS n’est pas configuré.', 422, 'SMS_PRICE_NOT_CONFIGURED');
     }
 
     const students = await this.repository.getStudentsByIds(input.payload.student_ids);
     if (students.length !== input.payload.student_ids.length) {
-      throw new SubscriptionsModuleError('Some students were not found', 400, 'INVALID_STUDENT_IDS');
+      throw new SubscriptionsModuleError('Certains élèves sont introuvables.', 400, 'INVALID_STUDENT_IDS');
     }
 
     const tempPassword = generateInitialPassword(10);
@@ -380,7 +380,7 @@ export class SubscriptionsService {
     } catch (error) {
       if (isUniqueViolation(error)) {
         throw new SubscriptionsModuleError(
-          'Subscription conflicts with an existing active link',
+          'Cet abonnement entre en conflit avec un rattachement actif existant.',
           409,
           'SUBSCRIPTION_LINK_CONFLICT'
         );
@@ -416,7 +416,7 @@ export class SubscriptionsService {
   async getParentDetails(parentId: string) {
     const parent = await this.repository.getParentById(parentId);
     if (!parent) {
-      throw new SubscriptionsModuleError('Parent not found', 404, 'PARENT_NOT_FOUND');
+      throw new SubscriptionsModuleError('Parent introuvable.', 404, 'PARENT_NOT_FOUND');
     }
     const subscriptions = await this.repository.getParentSubscriptions(parentId);
     const subscriptionIds = subscriptions.map((item) => item.id);
@@ -464,7 +464,7 @@ export class SubscriptionsService {
   }) {
     if (!input.payload.paid_now) {
       throw new SubscriptionsModuleError(
-        'A parent alerts renewal must be paid when it is requested',
+        'Un renouvellement des alertes parents doit être payé à la demande.',
         400,
         'SUBSCRIPTION_RENEWAL_PAYMENT_REQUIRED'
       );
@@ -472,39 +472,39 @@ export class SubscriptionsService {
     await this.assertWithinSchoolYear(input.payload.duration_months);
     const parent = await this.repository.getParentById(input.parentId);
     if (!parent) {
-      throw new SubscriptionsModuleError('Parent not found', 404, 'PARENT_NOT_FOUND');
+      throw new SubscriptionsModuleError('Parent introuvable.', 404, 'PARENT_NOT_FOUND');
     }
     // Un abonnement par enfant : chaque enfant dont le dernier abonnement est échu
     // (et non annulé) est renouvelé ; un enfant encore couvert ne l'est pas.
     const candidates = await this.repository.listRenewalCandidates(input.parentId);
     if (candidates.length === 0) {
-      throw new SubscriptionsModuleError('No previous subscription found', 404, 'SUBSCRIPTION_NOT_FOUND');
+      throw new SubscriptionsModuleError('Aucun abonnement précédent trouvé.', 404, 'SUBSCRIPTION_NOT_FOUND');
     }
     const today = todayInBusinessTimezone();
     const eligible = candidates.filter((item) => isParentAlertsRenewalEligible(item.status, item.ends_at, today));
     if (eligible.length === 0) {
       throw new SubscriptionsModuleError(
-        'The subscription can only be renewed after it expires',
+        'L’abonnement ne peut être renouvelé qu’après son expiration.',
         409,
         'SUBSCRIPTION_RENEWAL_NOT_ELIGIBLE'
       );
     }
     const renewable = eligible.filter((item) => item.enrolled);
     if (renewable.length === 0) {
-      throw new SubscriptionsModuleError('No linked students', 400, 'NO_STUDENTS_LINKED');
+      throw new SubscriptionsModuleError('Aucun élève rattaché.', 400, 'NO_STUDENTS_LINKED');
     }
     const lastEndsAt = renewable.reduce((max, item) => (item.ends_at > max ? item.ends_at : max), renewable[0]!.ends_at);
 
     const tenantId = await this.repository.getTenantIdBySchemaName(input.schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
     const feature = await this.repository.getSmsFeatureByTenantId(tenantId);
     if (!feature?.is_enabled || !feature.monetize_parent_alerts) {
-      throw new SubscriptionsModuleError('Paid parent alerts are not enabled', 422, 'SMS_FEATURE_NOT_ENABLED');
+      throw new SubscriptionsModuleError('Les alertes parents payantes ne sont pas activées.', 422, 'SMS_FEATURE_NOT_ENABLED');
     }
     if (!feature?.sms_unit_price_fcfa || feature.sms_unit_price_fcfa <= 0) {
-      throw new SubscriptionsModuleError('SMS price is not configured', 422, 'SMS_PRICE_NOT_CONFIGURED');
+      throw new SubscriptionsModuleError('Le prix des SMS n’est pas configuré.', 422, 'SMS_PRICE_NOT_CONFIGURED');
     }
 
     const { startsAt, endsAt } = this.repository.computeRenewalStartsAndEnds(
@@ -548,13 +548,13 @@ export class SubscriptionsService {
   }) {
     const parent = await this.repository.getParentById(input.parentId);
     if (!parent) {
-      throw new SubscriptionsModuleError('Parent not found', 404, 'PARENT_NOT_FOUND');
+      throw new SubscriptionsModuleError('Parent introuvable.', 404, 'PARENT_NOT_FOUND');
     }
 
     const activeSubscription = await this.repository.getActiveSubscriptionByParentId(input.parentId);
     if (!activeSubscription) {
       throw new SubscriptionsModuleError(
-        'Parent contact can only be updated for an active subscription',
+        'Le contact du parent ne peut être modifié que pour un abonnement actif.',
         409,
         'ACTIVE_SUBSCRIPTION_REQUIRED'
       );
@@ -562,7 +562,7 @@ export class SubscriptionsService {
 
     const existingParent = await this.repository.findParentByPhone(input.payload.phone);
     if (existingParent && existingParent.id !== input.parentId) {
-      throw new SubscriptionsModuleError('Parent already exists', 409, 'PARENT_ALREADY_EXISTS');
+      throw new SubscriptionsModuleError('Ce parent existe déjà.', 409, 'PARENT_ALREADY_EXISTS');
     }
 
     const actorUserId = await this.resolveActorUserId(input.actorUserId);
@@ -604,13 +604,13 @@ export class SubscriptionsService {
   }): Promise<void> {
     const subscription = await this.repository.getSubscriptionById(input.subscriptionId);
     if (!subscription) {
-      throw new SubscriptionsModuleError('Subscription not found', 404, 'SUBSCRIPTION_NOT_FOUND');
+      throw new SubscriptionsModuleError('Abonnement introuvable.', 404, 'SUBSCRIPTION_NOT_FOUND');
     }
     if (subscription.parent_id !== input.parentId) {
-      throw new SubscriptionsModuleError('Subscription does not belong to this parent', 403, 'SUBSCRIPTION_OWNERSHIP_MISMATCH');
+      throw new SubscriptionsModuleError('Cet abonnement n’appartient pas à ce parent.', 403, 'SUBSCRIPTION_OWNERSHIP_MISMATCH');
     }
     if (subscription.status === 'cancelled') {
-      throw new SubscriptionsModuleError('Subscription is already cancelled', 409, 'SUBSCRIPTION_ALREADY_CANCELLED');
+      throw new SubscriptionsModuleError('Cet abonnement est déjà annulé.', 409, 'SUBSCRIPTION_ALREADY_CANCELLED');
     }
 
     // Fenêtre d'annulation : uniquement dans les 7 jours suivant la souscription.
@@ -649,7 +649,7 @@ export class SubscriptionsService {
   async getSchoolSmsFeatureSettings(schemaName: string) {
     const tenantId = await this.repository.getTenantIdBySchemaName(schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
 
     const feature = await this.repository.getSmsFeatureByTenantId(tenantId);
@@ -687,7 +687,7 @@ export class SubscriptionsService {
   async updateSchoolSmsUnitPrice(input: { schemaName: string; smsUnitPriceFcfa: number; actor?: { userId: string; role: string } }) {
     const tenantId = await this.repository.getTenantIdBySchemaName(input.schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
 
     const previous = input.actor ? await this.repository.getSmsFeatureByTenantId(tenantId) : null;
@@ -720,13 +720,13 @@ export class SubscriptionsService {
   }) {
     const tenantId = await this.repository.getTenantIdBySchemaName(input.schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
 
     const current = await this.repository.getSmsFeatureByTenantId(tenantId);
     if (!current?.is_enabled || !current.monetize_parent_alerts) {
       throw new SubscriptionsModuleError(
-        'Parent alerts settings are only available when the paid service is enabled',
+        'Les réglages des alertes parents ne sont disponibles que si le service payant est activé.',
         409,
         'PARENT_ALERTS_PAID_SERVICE_DISABLED'
       );
@@ -756,7 +756,7 @@ export class SubscriptionsService {
   async getEnrollmentAlertRequirement(schemaName: string, studentId: string): Promise<EnrollmentAlertRequirement> {
     const tenantId = await this.repository.getTenantIdBySchemaName(schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
     const feature = await this.repository.getSmsFeatureByTenantId(tenantId);
     const required = Boolean(
@@ -771,7 +771,7 @@ export class SubscriptionsService {
       : null;
     if (required && (monthlyPriceFcfa <= 0 || !durationMonths)) {
       throw new SubscriptionsModuleError(
-        'The mandatory parent alerts price and period are not configured',
+        'Le prix et la période des alertes parents obligatoires ne sont pas configurés.',
         409,
         'PARENT_ALERTS_CONFIGURATION_INVALID'
       );
@@ -807,7 +807,7 @@ export class SubscriptionsService {
     }
     if (requirement.parentContactMissing || !requirement.parentName || !requirement.parentPhone || !requirement.durationMonths) {
       throw new SubscriptionsModuleError(
-        'A parent name and valid phone number are required before confirming enrollment',
+        'Le nom du parent et un numéro de téléphone valide sont requis avant de confirmer l’inscription.',
         409,
         'PARENT_ALERTS_PARENT_CONTACT_REQUIRED'
       );
@@ -924,7 +924,7 @@ export class SubscriptionsService {
     const targetMonth = month ?? monthKeyInBusinessTimezone();
     const tenantId = await this.repository.getTenantIdBySchemaName(schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
     const feature = await this.repository.getSmsFeatureByTenantId(tenantId);
     const summary = await this.repository.getRevenueSummary({ tenantId, month: targetMonth });
@@ -947,7 +947,7 @@ export class SubscriptionsService {
   async revenueHistory(schemaName: string, months: number) {
     const tenantId = await this.repository.getTenantIdBySchemaName(schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
     return this.repository.listRevenueHistory({ tenantId, months });
   }
@@ -962,7 +962,7 @@ export class SubscriptionsService {
   async revenuePayments(schemaName: string, month: string) {
     const tenantId = await this.repository.getTenantIdBySchemaName(schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
     return this.repository.listCommissionPaymentsForMonth({ tenantId, month });
   }
@@ -970,7 +970,7 @@ export class SubscriptionsService {
   async commissionOverdueAlerts(schemaName: string) {
     const tenantId = await this.repository.getTenantIdBySchemaName(schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
     const now = new Date();
     const currentMonth = monthKeyInBusinessTimezone(now);
@@ -994,7 +994,7 @@ export class SubscriptionsService {
   async revenueSubscriptionDetails(schemaName: string, month: string) {
     const tenantId = await this.repository.getTenantIdBySchemaName(schemaName);
     if (!tenantId) {
-      throw new SubscriptionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new SubscriptionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
     return this.repository.listRevenueSubscriptionDetails(month);
   }

@@ -94,7 +94,7 @@ export class PermissionsService {
   private async requireSchoolConfig(schemaName: string) {
     const config = await this.repository.getSchoolConfigBySchemaName(schemaName);
     if (!config) {
-      throw new PermissionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new PermissionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
     return config;
   }
@@ -172,7 +172,7 @@ export class PermissionsService {
     ]);
 
     if (!schoolConfig) {
-      throw new PermissionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new PermissionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
 
     return {
@@ -224,7 +224,7 @@ export class PermissionsService {
   ) {
     if (input.evaluationGraceDays !== undefined || input.evaluationLateDays !== undefined) {
       const current = await this.repository.getSchoolConfigBySchemaName(schemaName);
-      if (!current) throw new PermissionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      if (!current) throw new PermissionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
       const grace = input.evaluationGraceDays ?? current.evaluation_grace_days;
       const late = input.evaluationLateDays ?? current.evaluation_late_days;
       if (grace >= late) {
@@ -238,7 +238,7 @@ export class PermissionsService {
   async listPositions(schemaName: string) {
     const schoolConfig = await this.repository.getSchoolConfigBySchemaName(schemaName);
     if (!schoolConfig) {
-      throw new PermissionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new PermissionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
 
     const positions = await this.repository.listPositions();
@@ -308,7 +308,7 @@ export class PermissionsService {
     });
 
     if (!position) {
-      throw new PermissionsModuleError('Position not found', 404, 'POSITION_NOT_FOUND');
+      throw new PermissionsModuleError('Poste introuvable.', 404, 'POSITION_NOT_FOUND');
     }
 
     return { position };
@@ -317,12 +317,12 @@ export class PermissionsService {
   async deletePosition(positionId: string) {
     const existingPosition = await this.repository.findPositionById(positionId);
     if (!existingPosition) {
-      throw new PermissionsModuleError('Position not found', 404, 'POSITION_NOT_FOUND');
+      throw new PermissionsModuleError('Poste introuvable.', 404, 'POSITION_NOT_FOUND');
     }
 
     if (existingPosition.assignmentsCount > 0) {
       throw new PermissionsModuleError(
-        'Position has active assignments',
+        'Ce poste a encore des personnes affectées.',
         409,
         'POSITION_HAS_ASSIGNMENTS'
       );
@@ -343,12 +343,12 @@ export class PermissionsService {
     ]);
 
     if (!position) {
-      throw new PermissionsModuleError('Position not found', 404, 'POSITION_NOT_FOUND');
+      throw new PermissionsModuleError('Poste introuvable.', 404, 'POSITION_NOT_FOUND');
     }
 
     if (!userAssignable) {
       throw new PermissionsModuleError(
-        'Only active administrative users can be assigned to a position',
+        'Seuls les utilisateurs administratifs actifs peuvent être affectés à un poste.',
         400,
         'INVALID_ASSIGNMENT_TARGET'
       );
@@ -367,7 +367,7 @@ export class PermissionsService {
   async unassignPosition(positionId: string, userId: string) {
     const position = await this.repository.findPositionById(positionId);
     if (!position) {
-      throw new PermissionsModuleError('Position not found', 404, 'POSITION_NOT_FOUND');
+      throw new PermissionsModuleError('Poste introuvable.', 404, 'POSITION_NOT_FOUND');
     }
 
     await this.repository.unassignPosition(positionId, userId);
@@ -393,7 +393,7 @@ export class PermissionsService {
     ]);
 
     if (!schoolConfig) {
-      throw new PermissionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+      throw new PermissionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     }
 
     if (currentAdminCount >= planLimits.max_admin_positions) {

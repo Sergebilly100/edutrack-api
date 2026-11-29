@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import './shared/utils/zod-locale.js';
 import { buildMidyearImportService } from './modules/finance/midyear-import.service.js';
 
 import cors from '@fastify/cors';
@@ -24,6 +25,7 @@ import { assertNoMockNotificationsInProduction } from './shared/config/mock-noti
 import { assertNoSharedImportPasswordInProduction } from './shared/config/shared-import-password.js';
 import { createRequestPathRedis } from './shared/cache/request-redis.js';
 import { rateLimitPluginOptions } from './shared/utils/rate-limit.js';
+import { globalErrorPayload, ROUTE_NOT_FOUND_MESSAGE } from './shared/http/error-messages.js';
 import { resolveTrustProxy } from './shared/utils/trust-proxy.js';
 import { getSchemaVersionStatus, isSchemaReadinessBlocking } from './shared/database/schema-version.js';
 import { registerRequestIdHeaderHook, registerResponseHooks } from './shared/http/response-hooks.js';
@@ -526,12 +528,13 @@ app.setErrorHandler((rawError, request, reply) => {
   }
   request.log.error({ err: error.message, url: request.url }, 'request_error');
   if (reply.sent) return;
-  const statusCode = error.statusCode ?? 500;
-  reply.code(statusCode).send({
-    error: statusCode >= 500 ? 'Internal error' : error.message,
-    code: statusCode >= 500 ? 'INTERNAL' : (error.code ?? 'ERROR'),
-    statusCode,
-  });
+  const payload = globalErrorPayload(error);
+  reply.code(payload.statusCode).send(payload);
+});
+
+// Route inconnue : réponse au format d'erreur de l'API, en français (au lieu de « Route GET:/x not found »).
+app.setNotFoundHandler((_request, reply) => {
+  reply.code(404).send({ error: ROUTE_NOT_FOUND_MESSAGE, code: 'ROUTE_NOT_FOUND', statusCode: 404 });
 });
 
 app.addHook('onClose', async () => {

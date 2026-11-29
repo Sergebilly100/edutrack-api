@@ -46,26 +46,26 @@ const requireStudentsListAccess = async (
 
   const claims = request.auth;
   if (!claims) {
-    return forbidden(reply, 'Unauthorized', 'UNAUTHORIZED');
+    return forbidden(reply, 'Authentification requise. Reconnectez-vous.', 'UNAUTHORIZED');
   }
 
   if (claims.role === 'teacher') {
     const classId = (request.query as { class_id?: string } | undefined)?.class_id;
     if (!classId) {
-      return forbidden(reply, 'Teacher must provide class_id');
+      return forbidden(reply, 'Choisissez une classe.');
     }
     return;
   }
 
   if (!request.permissions?.has('students.view')) {
-    return forbidden(reply, 'Permission students.view required');
+    return forbidden(reply, 'Vous n’avez pas l’autorisation de consulter les élèves.');
   }
 };
 const requireFinancialProfilesAccess = async (request: FastifyRequest, reply: FastifyReply): Promise<FastifyReply | void> => {
   await requirePermission('students.view')(request, reply);
   if (reply.sent) return;
   if (!request.permissions?.has('payments.view') && !request.permissions?.has('payments.record') && !request.permissions?.has('tuition.edit')) {
-    return forbidden(reply, 'Financial permission required');
+    return forbidden(reply, 'Vous n’avez pas l’autorisation d’accéder aux finances.');
   }
 };
 
@@ -92,7 +92,7 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -128,7 +128,7 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
   const code = databaseError?.cause?.code ?? databaseError?.code;
   reply.log.error({ code: typeof code === 'string' && /^[0-9A-Z]{5}$/.test(code) ? code : 'INTERNAL_SERVER_ERROR' }, '[students] unexpected error');
   return reply.code(500).send({
-    error: 'Unexpected error',
+    error: 'Erreur inattendue. Réessayez dans un instant.',
     code: 'INTERNAL_SERVER_ERROR',
     statusCode: 500,
   });
@@ -150,7 +150,7 @@ const studentParentAccessResetBodySchema = z.object({
   channels: z.array(z.enum(['sms', 'email'])).max(2),
   manual_only: z.boolean().optional(),
 }).refine((value) => value.channels.length > 0 || value.manual_only === true, {
-  message: 'Select a channel or explicit manual delivery',
+  message: 'Choisissez un canal d’envoi ou la remise en main propre.',
 });
 
 export default async function studentsController(
@@ -285,7 +285,7 @@ export default async function studentsController(
               teacherUserId: claims.sub,
               classId: query.class_id as string,
             });
-            if (!canAccess) throw new StudentsModuleError('Forbidden', 403, 'FORBIDDEN');
+            if (!canAccess) throw new StudentsModuleError('Accès refusé.', 403, 'FORBIDDEN');
           }
 
           return service.listStudents(query);
@@ -305,7 +305,7 @@ export default async function studentsController(
     async (request, reply) => {
       try {
         const claims = request.claims!;
-        if (claims.role === 'teacher') return forbidden(reply, 'Permission students.view required');
+        if (claims.role === 'teacher') return forbidden(reply, 'Vous n’avez pas l’autorisation de consulter les élèves.');
         const query = studentsExportQuerySchema.parse(request.query ?? {});
         if (!(await isDataExportAllowed(claims.schemaName))) {
           return reply.code(403).send(exportDisabledBody);
@@ -357,8 +357,8 @@ export default async function studentsController(
     async (request, reply) => {
       try {
         const query = studentsListQuerySchema.parse(request.query ?? {});
-        if (!query.school_year_id) return reply.code(400).send({ error: 'school_year_id is required' });
-        if (!query.search || query.search.length < 2) return reply.code(400).send({ error: 'A search of at least 2 characters is required' });
+        if (!query.school_year_id) return reply.code(400).send({ error: 'L’année scolaire est obligatoire.' });
+        if (!query.search || query.search.length < 2) return reply.code(400).send({ error: 'Saisissez au moins 2 caractères pour rechercher.' });
         const result = await withTenantSchema(request.claims!.schemaName, async (tenantDb) =>
           buildStudentsService(tenantDb).listFinancialProfiles({ ...query, limit: Math.min(query.limit, 20), include_blocked_reenrollments: true })
         );
@@ -441,7 +441,7 @@ export default async function studentsController(
 
         if (!options.pdfQueue) {
           return reply.code(503).send({
-            error: 'Export queue unavailable',
+            error: 'Le service d’export est indisponible. Réessayez plus tard.',
             code: 'EXPORT_QUEUE_UNAVAILABLE',
             statusCode: 503,
           });
@@ -688,13 +688,13 @@ export default async function studentsController(
 
         // Parent : explicitement exclu du PRD pour cette vue.
         if (role === 'parent' || role === 'super_admin') {
-          if (role === 'parent') return forbidden(reply, 'Acces non autorise');
+          if (role === 'parent') return forbidden(reply, 'Accès non autorisé.');
         }
         if (role !== 'director' && role !== 'staff' && role !== 'teacher' && role !== 'super_admin') {
-          return forbidden(reply, 'Forbidden');
+          return forbidden(reply, 'Accès refusé.');
         }
         if (role !== 'teacher' && !request.permissions?.has('students.view')) {
-          return forbidden(reply, 'Permission students.view required');
+          return forbidden(reply, 'Vous n’avez pas l’autorisation de consulter les élèves.');
         }
 
         const result = await withTenantSchema(claims.schemaName, async (tenantDb) =>

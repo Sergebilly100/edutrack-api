@@ -20,13 +20,13 @@ const unsubscribeBodySchema = z.object({
 
 const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknown): FastifyReply => {
   if (error instanceof ZodError) {
-    return reply.code(400).send({ error: 'Validation error', code: 'BAD_REQUEST', statusCode: 400 });
+    return reply.code(400).send({ error: 'Données invalides : vérifiez les informations saisies.', code: 'BAD_REQUEST', statusCode: 400 });
   }
   request.log.error(
     { err: error instanceof Error ? error.message : 'unknown' },
     '[push] unhandled error'
   );
-  return reply.code(500).send({ error: 'Internal error', code: 'INTERNAL', statusCode: 500 });
+  return reply.code(500).send({ error: 'Erreur interne. Réessayez dans un instant.', code: 'INTERNAL', statusCode: 500 });
 };
 
 const registerSubscription = async (
@@ -69,7 +69,7 @@ export default async function pushController(app: FastifyInstance): Promise<void
     try {
       const claims = request.claims;
       if (!claims) {
-        return reply.code(401).send({ error: 'Unauthorized', code: 'UNAUTHORIZED', statusCode: 401 });
+        return reply.code(401).send({ error: 'Authentification requise. Reconnectez-vous.', code: 'UNAUTHORIZED', statusCode: 401 });
       }
       return await registerSubscription(request, reply, 'user', claims.sub, claims.schemaName);
     } catch (error) {
@@ -81,7 +81,7 @@ export default async function pushController(app: FastifyInstance): Promise<void
     try {
       const claims = request.claims;
       if (!claims) {
-        return reply.code(401).send({ error: 'Unauthorized', code: 'UNAUTHORIZED', statusCode: 401 });
+        return reply.code(401).send({ error: 'Authentification requise. Reconnectez-vous.', code: 'UNAUTHORIZED', statusCode: 401 });
       }
       return await removeSubscription(request, reply, claims.schemaName);
     } catch (error) {
@@ -94,7 +94,7 @@ export default async function pushController(app: FastifyInstance): Promise<void
     try {
       const claims = request.claims;
       if (!claims || !request.parentId) {
-        return reply.code(401).send({ error: 'Unauthorized', code: 'UNAUTHORIZED', statusCode: 401 });
+        return reply.code(401).send({ error: 'Authentification requise. Reconnectez-vous.', code: 'UNAUTHORIZED', statusCode: 401 });
       }
       return await registerSubscription(request, reply, 'parent', request.parentId, claims.schemaName);
     } catch (error) {
@@ -106,7 +106,7 @@ export default async function pushController(app: FastifyInstance): Promise<void
     try {
       const claims = request.claims;
       if (!claims) {
-        return reply.code(401).send({ error: 'Unauthorized', code: 'UNAUTHORIZED', statusCode: 401 });
+        return reply.code(401).send({ error: 'Authentification requise. Reconnectez-vous.', code: 'UNAUTHORIZED', statusCode: 401 });
       }
       return await removeSubscription(request, reply, claims.schemaName);
     } catch (error) {

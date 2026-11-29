@@ -22,7 +22,7 @@ async function main(): Promise<void> {
       "SELECT schema_name FROM public.tenants WHERE ($1::text IS NULL AND status = 'active') OR schema_name = $1 ORDER BY schema_name",
       [schemas[0] ?? null]
     );
-    if (!allActive && tenants.rows.length !== 1) throw new Error('School not found');
+    if (!allActive && tenants.rows.length !== 1) throw new Error('École introuvable.');
     for (const { schema_name: schema } of tenants.rows) {
       if (!/^school_[a-z0-9_]{1,56}$/.test(schema)) throw new Error('Invalid tenant schema');
       const client = await pool.connect();

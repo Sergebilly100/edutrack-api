@@ -14,4 +14,4 @@ export const isDataExportAllowed = async (schemaName: string): Promise<boolean> 
   return list[0]?.allowed !== false;
 };
 
-export const exportDisabledBody = { error: 'Data export is disabled for this school', code: 'EXPORT_DISABLED', statusCode: 403 } as const;
+export const exportDisabledBody = { error: 'L’export de données est désactivé pour cette école.', code: 'EXPORT_DISABLED', statusCode: 403 } as const;

@@ -1,4 +1,6 @@
 import 'dotenv/config';
+// Même locale de validation que server.ts.
+import '../../src/shared/utils/zod-locale.js';
 
 // Runs before test modules: a static db import must never select the dev DB.
 if (!process.env.DATABASE_URL_TEST) {

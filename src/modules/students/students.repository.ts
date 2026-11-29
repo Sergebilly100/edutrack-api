@@ -732,7 +732,7 @@ export class StudentsRepository {
 
       const created = getRows<StudentRow>(result)[0];
       if (!created) throw new Error('Unable to create student');
-      if (input.class_id && !created.class_name) throw new Error('Class not found');
+      if (input.class_id && !created.class_name) throw new Error('Classe introuvable.');
 
       if (created.is_active && created.class_id) {
         await this.adjustClassStudentCount(created.class_id, executor);
@@ -811,7 +811,7 @@ export class StudentsRepository {
     if (!current) return null;
 
     if (current.has_enrollment && input.class_id !== undefined && input.class_id !== current.resolved_class_id) {
-      throw new Error('Enrollment owns class');
+      throw new Error('Cette classe a des inscriptions : action impossible.');
     }
     const nextClassId = current.has_enrollment ? current.class_id : input.class_id ?? current.class_id;
     const previousClassId = current.has_enrollment ? current.resolved_class_id : current.class_id;

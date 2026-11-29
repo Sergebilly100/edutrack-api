@@ -22,7 +22,7 @@ describe('dead letter des accès parent', () => {
     await onFailed!(job, new Error('Provider returned Secret SAFE234567'));
     const stored = vi.mocked(deadLetterQueue.add).mock.calls[0]?.[1];
     expect(stored?.data).toEqual({ notificationType: 'parent_access_credentials', redacted: true });
-    expect(stored?.failedReason).toBe('Parent access delivery failed');
+    expect(stored?.failedReason).toBe('L’envoi des accès parent a échoué.');
     expect(JSON.stringify(stored)).not.toContain('SAFE234567');
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain('SAFE234567');
   });

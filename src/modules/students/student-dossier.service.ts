@@ -34,13 +34,13 @@ export class StudentDossierService {
   }): Promise<StudentDossier> {
     const student = await this.repository.findStudentProfile(input.studentId);
     if (!student) {
-      throw new StudentDossierError('Student not found', 404, 'STUDENT_NOT_FOUND');
+      throw new StudentDossierError('Élève introuvable.', 404, 'STUDENT_NOT_FOUND');
     }
 
     if (input.role === 'teacher') {
       const teacherId = await this.repository.findTeacherIdByUserId(input.userId);
       if (!teacherId || !(await this.repository.teacherCanAccessStudent(teacherId, input.studentId, input.date))) {
-        throw new StudentDossierError('Forbidden', 403, 'FORBIDDEN');
+        throw new StudentDossierError('Accès refusé.', 403, 'FORBIDDEN');
       }
       return {
         student,

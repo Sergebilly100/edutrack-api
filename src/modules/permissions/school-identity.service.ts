@@ -66,7 +66,7 @@ export class SchoolIdentityService {
 
   private async requireRow(schemaName: string): Promise<SchoolIdentityRow> {
     const row = await this.repository.getIdentity(schemaName);
-    if (!row) throw new PermissionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+    if (!row) throw new PermissionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     return row;
   }
 
@@ -199,7 +199,7 @@ export class SchoolIdentityService {
 
   async deleteSeal(schemaName: string) {
     const previous = await this.repository.clearSeal(schemaName);
-    if (!previous) throw new PermissionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+    if (!previous) throw new PermissionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     await this.removeKeys(schemaName, [previous.originalKey, previous.processedKey]);
     return this.getIdentity(schemaName);
   }
@@ -294,7 +294,7 @@ export class SchoolIdentityService {
 
   async deleteLogo(schemaName: string) {
     const previousUrl = await this.repository.replaceLogo(schemaName, null);
-    if (previousUrl === undefined) throw new PermissionsModuleError('Tenant not found', 404, 'TENANT_NOT_FOUND');
+    if (previousUrl === undefined) throw new PermissionsModuleError('École introuvable.', 404, 'TENANT_NOT_FOUND');
     await this.removeKeys(schemaName, [this.storage.keyFromPublicUrl(previousUrl)]);
     return this.getIdentity(schemaName);
   }

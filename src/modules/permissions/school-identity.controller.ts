@@ -24,7 +24,7 @@ const logoFromUrlBodySchema = z.object({ url: z.string().trim().min(8).max(2048)
 
 const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknown): FastifyReply => {
   if (error instanceof ZodError) {
-    return reply.code(400).send({ error: 'Validation error', code: 'BAD_REQUEST', statusCode: 400 });
+    return reply.code(400).send({ error: 'Données invalides : vérifiez les informations saisies.', code: 'BAD_REQUEST', statusCode: 400 });
   }
   if (error instanceof PermissionsModuleError) {
     return reply
@@ -36,7 +36,7 @@ const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknow
     { err: error instanceof Error ? error.message : 'unknown error' },
     '[school-identity] unhandled error'
   );
-  return reply.code(500).send({ error: 'Internal server error', code: 'INTERNAL_ERROR', statusCode: 500 });
+  return reply.code(500).send({ error: 'Erreur interne. Réessayez dans un instant.', code: 'INTERNAL_ERROR', statusCode: 500 });
 };
 
 const readUpload = async (request: FastifyRequest): Promise<{ buffer: Buffer; fileName: string }> => {

@@ -556,9 +556,9 @@ export const processNotificationJob = async (
           return false;
         })
       );
-      if (failed) throw new Error('Parent access delivery failed');
+      if (failed) throw new Error('L’envoi des accès parent a échoué.');
     } catch {
-      throw new Error('Parent access delivery failed');
+      throw new Error('L’envoi des accès parent a échoué.');
     }
     return;
   }

@@ -8,7 +8,7 @@ const SCHEMA_NAME_REGEX = /^[a-z][a-z0-9_]{2,63}$/;
 
 const badRequest = (reply: FastifyReply): FastifyReply => {
   return reply.code(400).send({
-    error: 'Invalid or missing x-tenant-schema header',
+    error: 'École non identifiée : en-tête d’école manquant ou invalide.',
     code: 'BAD_REQUEST',
     statusCode: 400,
   });

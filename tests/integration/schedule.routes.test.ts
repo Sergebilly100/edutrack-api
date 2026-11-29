@@ -396,7 +396,7 @@ describe('POST /api/v1/schedule - couverture de période', () => {
 
   it('refuse l’ajout d’un créneau à un professeur bloqué → 409 TEACHER_BLOCKED', async () => {
     mocks.resolveScheduleSubject.mockRejectedValueOnce(
-      new Error('Teacher is blocked and cannot be scheduled')
+      new Error('Ce professeur est bloqué : impossible de lui attribuer un cours.')
     );
 
     const app = await buildApp();

@@ -209,10 +209,10 @@ describe('notifications.queue', () => {
       queueRef: 'parent-retry-ref', parentAccessSentUpdate: { parentId: '11111111-1111-4111-8111-111111111111' },
     };
     await expect(processNotificationJob(job, { repository, smsSender, emailSender }, 1, 3))
-      .rejects.toThrow('Parent access delivery failed');
+      .rejects.toThrow('L’envoi des accès parent a échoué.');
     expect(repository.updateNotificationLogStatus).not.toHaveBeenCalled();
     await expect(processNotificationJob(job, { repository, smsSender, emailSender }, 3, 3))
-      .rejects.toThrow('Parent access delivery failed');
+      .rejects.toThrow('L’envoi des accès parent a échoué.');
     expect(repository.updateNotificationLogStatus).toHaveBeenCalledWith(tenantDb, { queueRef: job.queueRef, status: 'failed' });
   });
 

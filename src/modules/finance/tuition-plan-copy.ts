@@ -74,13 +74,13 @@ export class TuitionPlanCopyService {
     const year = rows<{ label: string; status: string }>(await db.execute(sql`
       SELECT label, status::text AS status FROM school_years WHERE id = ${schoolYearId}::uuid
     `))[0];
-    if (!year) throw new FinanceModuleError('School year not found', 404, 'TUITION_SCOPE_NOT_FOUND');
+    if (!year) throw new FinanceModuleError('Année scolaire introuvable.', 404, 'TUITION_SCOPE_NOT_FOUND');
     return year;
   }
 
   private async loadSource(db: FinanceDb, levelId: string, schoolYearId: string) {
     const level = rows<{ name: string }>(await db.execute(sql`SELECT name FROM levels WHERE id = ${levelId}::uuid`))[0];
-    if (!level) throw new FinanceModuleError('Level not found', 404, 'TUITION_SCOPE_NOT_FOUND');
+    if (!level) throw new FinanceModuleError('Niveau introuvable.', 404, 'TUITION_SCOPE_NOT_FOUND');
     const plan = rows<PlanRow>(await db.execute(sql`${PLAN_SELECT} WHERE tp.level_id = ${levelId}::uuid AND tp.school_year_id = ${schoolYearId}::uuid`))[0];
     if (!plan) {
       throw new FinanceModuleError('Le niveau source n’a pas encore de plan de frais à copier.', 404, 'SOURCE_PLAN_NOT_FOUND');

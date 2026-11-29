@@ -30,7 +30,7 @@ describe('schedule.schemas', () => {
       return;
     }
 
-    expect(parsed.error.issues[0]?.message).toContain('At least one field must be provided');
+    expect(parsed.error.issues[0]?.message).toContain('Modifiez au moins un champ.');
   });
 
   it('periodUpdatePayloadSchema accepte { is_active: true }', () => {

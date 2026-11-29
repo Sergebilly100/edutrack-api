@@ -209,7 +209,7 @@ const requirePdfJobAccess =
     const params = jobParamsSchema.safeParse(request.params ?? {});
     if (!params.success) {
       return reply.code(400).send({
-        error: 'Validation error',
+        error: 'Données invalides : vérifiez les informations saisies.',
         code: 'BAD_REQUEST',
         statusCode: 400,
       });
@@ -218,7 +218,7 @@ const requirePdfJobAccess =
     const job = await billingPdfQueue.getJob(params.data.jobId);
     if (!job) {
       return reply.code(404).send({
-        error: 'Job not found',
+        error: 'Export introuvable.',
         code: 'JOB_NOT_FOUND',
         statusCode: 404,
       });
@@ -226,7 +226,7 @@ const requirePdfJobAccess =
 
     if (!canReadPdfJob(job, request)) {
       return reply.code(403).send({
-        error: 'Forbidden',
+        error: 'Accès refusé.',
         code: 'FORBIDDEN',
         statusCode: 403,
       });
@@ -245,7 +245,7 @@ const handleError = (
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -264,7 +264,7 @@ const handleError = (
     '[billing] unhandled error'
   );
   return reply.code(500).send({
-    error: 'Internal server error',
+    error: 'Erreur interne. Réessayez dans un instant.',
     code: 'INTERNAL_ERROR',
     statusCode: 500,
   });
@@ -656,7 +656,7 @@ export default async function billingController(
       const job = await billingPdfQueue.getJob(params.jobId);
       if (!job) {
         return reply.code(404).send({
-          error: 'Job not found',
+          error: 'Export introuvable.',
           code: 'JOB_NOT_FOUND',
           statusCode: 404,
         });
@@ -712,7 +712,7 @@ export default async function billingController(
       const job = await billingPdfQueue.getJob(params.jobId);
       if (!job) {
         return reply.code(404).send({
-          error: 'Job not found',
+          error: 'Export introuvable.',
           code: 'JOB_NOT_FOUND',
           statusCode: 404,
         });
@@ -756,7 +756,7 @@ export default async function billingController(
 
       if (Date.now() > query.expires) {
         return reply.code(401).send({
-          error: 'Download URL expired',
+          error: 'Le lien de téléchargement a expiré. Relancez l’export.',
           code: 'DOWNLOAD_URL_EXPIRED',
           statusCode: 401,
         });
@@ -764,7 +764,7 @@ export default async function billingController(
 
       if (!verifyDownloadSignature(params.jobId, query.expires, query.uid, query.signature)) {
         return reply.code(401).send({
-          error: 'Invalid download signature',
+          error: 'Lien de téléchargement invalide.',
           code: 'INVALID_DOWNLOAD_SIGNATURE',
           statusCode: 401,
         });
@@ -773,7 +773,7 @@ export default async function billingController(
       const job = await billingPdfQueue.getJob(params.jobId);
       if (!job) {
         return reply.code(404).send({
-          error: 'Job not found',
+          error: 'Export introuvable.',
           code: 'JOB_NOT_FOUND',
           statusCode: 404,
         });
@@ -786,7 +786,7 @@ export default async function billingController(
       const state = await job.getState();
       if (state !== 'completed') {
         return reply.code(409).send({
-          error: 'Export not ready',
+          error: 'L’export n’est pas encore prêt.',
           code: 'JOB_NOT_COMPLETED',
           statusCode: 409,
         });
@@ -795,7 +795,7 @@ export default async function billingController(
       const result = resolveJobFileResult(job.returnvalue);
       if (!result) {
         return reply.code(500).send({
-          error: 'Missing job export file',
+          error: 'Le fichier d’export est introuvable. Relancez l’export.',
           code: 'JOB_RESULT_INVALID',
           statusCode: 500,
         });
@@ -832,7 +832,7 @@ export default async function billingController(
         resolvedExportRoot = await realpath(exportDirRoot);
       } catch {
         return reply.code(400).send({
-          error: 'Invalid file path or export directory',
+          error: 'Chemin de fichier ou dossier d’export invalide.',
           code: 'INVALID_EXPORT_PATH',
           statusCode: 400,
         });
@@ -845,7 +845,7 @@ export default async function billingController(
           '[billing] Path traversal attempt detected'
         );
         return reply.code(400).send({
-          error: 'Invalid file path',
+          error: 'Chemin de fichier invalide.',
           code: 'INVALID_EXPORT_PATH',
           statusCode: 400,
         });

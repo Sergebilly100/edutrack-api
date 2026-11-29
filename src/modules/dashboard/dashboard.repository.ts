@@ -14,7 +14,7 @@ const monthToBounds = (month: string): { monthStart: string; monthEnd: string } 
   const monthNumber = Number(monthRaw);
 
   if (!Number.isInteger(year) || !Number.isInteger(monthNumber) || monthNumber < 1 || monthNumber > 12) {
-    throw new Error('Invalid month format');
+    throw new Error('Format de mois invalide (AAAA-MM attendu).');
   }
 
   const monthStart = `${yearRaw}-${monthRaw}-01`;

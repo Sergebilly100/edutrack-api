@@ -230,7 +230,7 @@ export class TeachersService {
   async getTeacherById(teacherId: string): Promise<TeacherDTO> {
     const row = await this.repository.getTeacherById(teacherId);
     if (!row) {
-      throw new TeachersModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new TeachersModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
     return toDTO(row);
   }
@@ -291,7 +291,7 @@ export class TeachersService {
   async updateTeacher(teacherId: string, input: UpdateTeacherInput, actorId?: string | null) {
     const current = await this.repository.getTeacherById(teacherId);
     if (!current) {
-      throw new TeachersModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new TeachersModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     if (input.teaching_assignments !== undefined && (current.is_blocked || !current.is_active || input.is_blocked === true || input.is_active === false)) {
@@ -318,7 +318,7 @@ export class TeachersService {
 
     if (nextType === 'vacataire' && nextHourlyRate === null) {
       throw new TeachersModuleError(
-        'Hourly rate is required for vacataire',
+        'Le taux horaire est obligatoire pour un vacataire.',
         400,
         'HOURLY_RATE_REQUIRED'
       );
@@ -326,7 +326,7 @@ export class TeachersService {
 
     if (nextType === 'permanent' && nextMonthlySalary === null) {
       throw new TeachersModuleError(
-        'Monthly salary is required for permanent',
+        'Le salaire mensuel est obligatoire pour un permanent.',
         400,
         'MONTHLY_SALARY_REQUIRED'
       );
@@ -337,7 +337,7 @@ export class TeachersService {
         await this.repository.hasOutstandingUnpaidSalaryRecords(teacherId);
       if (hasOutstandingUnpaidSalaryRecords) {
         throw new TeachersModuleError(
-          'Teacher type change is blocked until all salary records are paid',
+          'Le type de professeur ne peut changer qu’une fois tous ses salaires payés.',
           409,
           'TEACHER_TYPE_CHANGE_BLOCKED'
         );
@@ -393,7 +393,7 @@ export class TeachersService {
       throw error;
     }
     if (!updated) {
-      throw new TeachersModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new TeachersModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
     return { ...toDTO(updated), classes_without_homeroom_teacher: input.teaching_assignments === undefined ? [] : await this.getHomeroomReminder() };
   }
@@ -401,7 +401,7 @@ export class TeachersService {
   async softDeleteTeacher(teacherId: string) {
     const deleted = await this.repository.softDeleteTeacher(teacherId);
     if (!deleted) {
-      throw new TeachersModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new TeachersModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
     return toDTO(deleted);
   }
@@ -409,7 +409,7 @@ export class TeachersService {
   async getTeacherStats(teacherId: string, dateFrom: string, dateTo: string) {
     const stats = await this.repository.getTeacherStats(teacherId, dateFrom, dateTo);
     if (!stats) {
-      throw new TeachersModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new TeachersModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
     return stats;
   }
@@ -443,7 +443,7 @@ export class TeachersService {
   }> {
     const reset = await this.repository.resetTeacherPassword(teacherId);
     if (!reset) {
-      throw new TeachersModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new TeachersModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
     // Audit F2-U1-04 (Q2-U1-3) : les jetons d'accès déjà émis tombent aussi (les refresh sont révoqués par le dépôt).
     if (schemaName) await recordPasswordReset(schemaName, reset.userId);
@@ -485,7 +485,7 @@ export class TeachersService {
    */
   async exportTeachers(query: TeachersExportQuery): Promise<{ buffer: Buffer; fileName: string }> {
     const year = await this.repository.findExportSchoolYear(query.school_year_id);
-    if (!year) throw new TeachersModuleError('School year not found', 404, 'SCHOOL_YEAR_NOT_FOUND');
+    if (!year) throw new TeachersModuleError('Année scolaire introuvable.', 404, 'SCHOOL_YEAR_NOT_FOUND');
     const filters = { ...query, school_year_id: undefined };
     const rows = await this.repository.listTeachersForExport(filters, year.id);
     const buffer = await buildExportWorkbook({

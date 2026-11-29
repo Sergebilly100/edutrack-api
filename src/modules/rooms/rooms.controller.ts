@@ -18,7 +18,7 @@ const handleError = (
 ): FastifyReply => {
   if (error instanceof ZodError) {
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -36,7 +36,7 @@ const handleError = (
     const code = (error as { code?: string }).code;
     if (code === '23505') {
       return reply.code(409).send({
-        error: 'Conflict with existing data',
+        error: 'Ces données entrent en conflit avec des données existantes.',
         code: 'CONFLICT',
         statusCode: 409,
       });
@@ -48,7 +48,7 @@ const handleError = (
     '[rooms] unhandled error'
   );
   return reply.code(500).send({
-    error: 'Internal server error',
+    error: 'Erreur interne. Réessayez dans un instant.',
     code: 'INTERNAL_ERROR',
     statusCode: 500,
   });

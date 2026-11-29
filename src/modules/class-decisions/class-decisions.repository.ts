@@ -318,7 +318,7 @@ export class ClassDecisionsRepository {
           SELECT student_id::text FROM upserted
         `);
         if (getRows(result).length !== 1) {
-          throw new Error('Student is no longer eligible for the active school year');
+          throw new Error('L’élève n’est plus éligible pour l’année scolaire active.');
         }
       }
     });

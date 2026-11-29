@@ -103,7 +103,7 @@ const handleError = (reply: FastifyReply, error: unknown, request?: FastifyReque
     const dateProblem = dateValidationProblem(error);
     if (dateProblem) return reply.code(400).send(dateProblem);
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
@@ -134,20 +134,20 @@ const handleError = (reply: FastifyReply, error: unknown, request?: FastifyReque
     });
   }
 
-  const message = error instanceof Error ? error.message : 'Unexpected error';
+  const message = error instanceof Error ? error.message : 'Erreur inattendue. Réessayez dans un instant.';
 
   // Audit F-T4-08 : une erreur SQL (Drizzle « Failed query: … » ou code
   // PostgreSQL) ne doit jamais renvoyer la requête, les noms de schémas ou la
   // structure au client. Le détail reste dans le log serveur ci-dessus.
   if (pgCode || message.startsWith('Failed query')) {
     return reply.code(500).send({
-      error: 'Internal error',
+      error: 'Erreur interne. Réessayez dans un instant.',
       code: 'INTERNAL',
       statusCode: 500,
     });
   }
 
-  if (message === 'Tenant not found') {
+  if (message === 'École introuvable.') {
     return reply.code(404).send({
       error: message,
       code: 'NOT_FOUND',
@@ -156,10 +156,10 @@ const handleError = (reply: FastifyReply, error: unknown, request?: FastifyReque
   }
 
   if (
-    message === 'Invalid access token' ||
-    message === 'Unauthorized' ||
-    message === 'Missing Authorization header' ||
-    message === 'Invalid Authorization header'
+    message === 'Session invalide ou expirée. Reconnectez-vous.' ||
+    message === 'Authentification requise. Reconnectez-vous.' ||
+    message === 'Authentification requise. Reconnectez-vous.' ||
+    message === 'En-tête d’authentification invalide. Reconnectez-vous.'
   ) {
     return reply.code(401).send({
       error: message,
@@ -270,7 +270,7 @@ export default async function adminController(
     { preHandler: preHandlers },
     async (request, reply) => {
       if (!deadLetterQueue) {
-        return reply.code(503).send({ error: 'DLQ unavailable', code: 'DLQ_UNAVAILABLE' });
+        return reply.code(503).send({ error: 'La file des échecs est indisponible.', code: 'DLQ_UNAVAILABLE' });
       }
       const { jobId } = z.object({ jobId: z.string().min(1) }).parse(request.params);
       try {

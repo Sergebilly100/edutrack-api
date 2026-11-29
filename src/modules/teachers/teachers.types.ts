@@ -87,7 +87,7 @@ const fullPayloadSchema = z
       ctx.addIssue({
         code: "custom",
         path: ['phone'],
-        message: 'phone or email is required',
+        message: 'Indiquez un numéro de téléphone ou un email.',
       });
     }
 
@@ -95,7 +95,7 @@ const fullPayloadSchema = z
       ctx.addIssue({
         code: "custom",
         path: ['hourly_rate'],
-        message: 'hourly_rate is required for vacataire',
+        message: 'Le taux horaire est obligatoire pour un vacataire.',
       });
     }
 
@@ -103,7 +103,7 @@ const fullPayloadSchema = z
       ctx.addIssue({
         code: "custom",
         path: ['monthly_salary'],
-        message: 'monthly_salary is required for permanent',
+        message: 'Le salaire mensuel est obligatoire pour un permanent.',
       });
     }
   });
@@ -116,7 +116,7 @@ const onboardingPayloadSchema = z.object({
   subjects: z.array(z.string().trim().min(1).max(100)).default([]),
 }).refine(hasTeacherContact, {
   path: ['phone'],
-  message: 'phone or email is required',
+  message: 'Indiquez un numéro de téléphone ou un email.',
 });
 
 export const createTeacherBodySchema = z.union([fullPayloadSchema, onboardingPayloadSchema]);
@@ -144,7 +144,7 @@ export const updateTeacherBodySchema = z
     blocked_reason: z.string().trim().max(500).nullable().optional(),
   })
   .refine((payload) => Object.keys(payload).length > 0, {
-    message: 'At least one field is required',
+    message: 'Modifiez au moins un champ.',
   });
 
 export const teacherParamsSchema = z.object({

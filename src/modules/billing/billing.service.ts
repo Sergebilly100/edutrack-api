@@ -18,11 +18,11 @@ const monthToBounds = (month: string): { monthStart: string; monthEnd: string } 
   const monthNumber = Number(monthRaw);
 
   if (!Number.isInteger(year) || !Number.isInteger(monthNumber) || monthNumber < 1 || monthNumber > 12) {
-    throw new BillingModuleError('Invalid month format', 400, 'INVALID_MONTH');
+    throw new BillingModuleError('Format de mois invalide (AAAA-MM attendu).', 400, 'INVALID_MONTH');
   }
 
   if (year < 2000 || year > 2100) {
-    throw new BillingModuleError('Year out of valid range (2000-2100)', 400, 'INVALID_MONTH');
+    throw new BillingModuleError('Année hors de la plage autorisée (2000-2100).', 400, 'INVALID_MONTH');
   }
 
   const monthStart = `${yearRaw}-${monthRaw}-01`;
@@ -254,7 +254,7 @@ export class BillingService {
 
     const teacher = await this.repository.findTeacherById(teacherId);
     if (!teacher) {
-      throw new BillingModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new BillingModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     // le détail jour par jour des heures planifiées et effectuées, avec les statuts de pointage (présent/absent/late/excused/not_marked) pour chaque cours du mois, utilisé pour afficher la timeline de pointage dans le détail du salaire du prof. 
@@ -401,7 +401,7 @@ export class BillingService {
 
     const currentTeacher = await this.repository.findTeacherById(teacherId);
     if (!currentTeacher) {
-      throw new BillingModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new BillingModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     const teacherMetrics = (
@@ -619,7 +619,7 @@ export class BillingService {
           : existing.total_fcfa;
       if (paidAmount + HOURS_PRECISION_EPSILON >= existing.total_fcfa) {
         throw new BillingModuleError(
-          'Salary already paid for this month',
+          'Le salaire de ce mois est déjà payé.',
           409,
           'SALARY_ALREADY_PAID_FOR_MONTH'
         );
@@ -644,7 +644,7 @@ export class BillingService {
       // Validation préliminaire (avant transaction)
       if (input.hoursToPay === undefined || !Number.isFinite(input.hoursToPay) || input.hoursToPay <= 0) {
         throw new BillingModuleError(
-          'hoursToPay is required for vacataire payment',
+          'Indiquez le nombre d’heures à payer pour un vacataire.',
           400,
           'HOURS_TO_PAY_REQUIRED'
         );
@@ -675,17 +675,17 @@ export class BillingService {
         // La transaction a échoué : soit heures insuffisantes, soit record non trouvé
         const errorMessage = error instanceof Error ? error.message : 'Unknown error';
 
-        if (errorMessage.includes('insufficient remaining hours')) {
+        if (errorMessage.includes('heures restantes insuffisantes')) {
           throw new BillingModuleError(
-            'hoursToPay exceeds remaining unpaid hours',
+            'Le nombre d’heures à payer dépasse les heures restant dues.',
             400,
             'HOURS_TO_PAY_EXCEEDS_REMAINING'
           );
         }
 
-        if (errorMessage.includes('record not found')) {
+        if (errorMessage.includes('fiche de salaire introuvable')) {
           throw new BillingModuleError(
-            'Salary record not found',
+            'Fiche de salaire introuvable.',
             404,
             'SALARY_RECORD_NOT_FOUND'
           );
@@ -714,7 +714,7 @@ export class BillingService {
     // de rôle supplémentaire ici : tout détenteur de la permission peut décaisser.
     const existing = await this.repository.getSalaryRecordById(input.recordId);
     if (!existing) {
-      throw new BillingModuleError('Salary record not found', 404, 'SALARY_RECORD_NOT_FOUND');
+      throw new BillingModuleError('Fiche de salaire introuvable.', 404, 'SALARY_RECORD_NOT_FOUND');
     }
     let updated;
     // Garde trace du paiement effectivement créé pour émettre l'event de recalcul
@@ -733,18 +733,18 @@ export class BillingService {
       // dans une transaction (sinon double paiement sur clics simultanés).
       ({ updated, recordedPayment, replayed } = await this.repository.transaction(async (txRepository) => {
         if (!(await txRepository.lockSalaryRecord(input.recordId))) {
-          throw new BillingModuleError('Salary record not found', 404, 'SALARY_RECORD_NOT_FOUND');
+          throw new BillingModuleError('Fiche de salaire introuvable.', 404, 'SALARY_RECORD_NOT_FOUND');
         }
         const locked = await txRepository.getSalaryRecordById(input.recordId);
         if (!locked) {
-          throw new BillingModuleError('Salary record not found', 404, 'SALARY_RECORD_NOT_FOUND');
+          throw new BillingModuleError('Fiche de salaire introuvable.', 404, 'SALARY_RECORD_NOT_FOUND');
         }
         return new BillingService(txRepository).payLockedSalaryRecord(input, locked);
       }));
     }
 
     if (!updated) {
-      throw new BillingModuleError('Salary record not found', 404, 'SALARY_RECORD_NOT_FOUND');
+      throw new BillingModuleError('Fiche de salaire introuvable.', 404, 'SALARY_RECORD_NOT_FOUND');
     }
 
     if (!replayed) await this.repository.auditSalaryAction({
@@ -811,7 +811,7 @@ export class BillingService {
   async getTeacherPaymentHistory(teacherId: string, limit: number, offset = 0) {
     const teacher = await this.repository.findTeacherById(teacherId);
     if (!teacher) {
-      throw new BillingModuleError('Teacher not found', 404, 'TEACHER_NOT_FOUND');
+      throw new BillingModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
     const rows = await this.repository.listTeacherPaymentHistory(teacherId, limit, offset);

@@ -156,7 +156,7 @@ describe('auth routes', () => {
   });
 
   it('POST /api/v1/auth/login/teacher - mauvais mot de passe → 401', async () => {
-    mocks.login.mockRejectedValue(new Error('Invalid credentials'));
+    mocks.login.mockRejectedValue(new Error('Identifiant ou mot de passe incorrect.'));
     const app = await buildApp();
 
     const response = await app.inject({
@@ -210,7 +210,7 @@ describe('auth routes', () => {
 
     expect(response.statusCode).toBe(400);
     const body = parseBody(response.body) as { error: string };
-    expect(body.error).toBe('Validation error');
+    expect(body.error).toBe('Données invalides : vérifiez les informations saisies.');
     await app.close();
   });
 
@@ -349,7 +349,7 @@ describe('auth routes', () => {
       role: 'director',
       schemaName: 'tenant_demo',
     });
-    mocks.changePassword.mockRejectedValue(new Error('Current password is incorrect'));
+    mocks.changePassword.mockRejectedValue(new Error('Le mot de passe actuel est incorrect.'));
     const app = await buildApp();
 
     const response = await app.inject({

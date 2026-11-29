@@ -150,10 +150,10 @@ export class FinanceService {
     const context = await repository.getAmountDueContext(studentId, schoolYearId, allowPending, allowHistorical);
     if (!context) {
       if (!allowPending && !(await repository.hasConfirmedEnrollment(studentId, schoolYearId, allowHistorical))) {
-        throw new FinanceModuleError('A confirmed enrollment is required for this school year', 409, 'CONFIRMED_ENROLLMENT_REQUIRED');
+        throw new FinanceModuleError('Une inscription confirmée est requise pour cette année scolaire.', 409, 'CONFIRMED_ENROLLMENT_REQUIRED');
       }
       throw new FinanceModuleError(
-        'A tuition plan is required for the student level and school year',
+        'Un barème de scolarité est requis pour le niveau et l’année scolaire de l’élève.',
         409,
         'TUITION_PLAN_REQUIRED',
         await repository.getTuitionPlanRequiredContext(studentId, schoolYearId, allowPending, allowHistorical) ?? undefined
@@ -199,7 +199,7 @@ export class FinanceService {
       return this.amountDueWith(this.repository, studentId, schoolYearId);
     }
     if (!(await this.repository.hasPendingEnrollment(studentId, schoolYearId))) {
-      throw new FinanceModuleError('A confirmed enrollment is required for this school year', 409, 'CONFIRMED_ENROLLMENT_REQUIRED');
+      throw new FinanceModuleError('Une inscription confirmée est requise pour cette année scolaire.', 409, 'CONFIRMED_ENROLLMENT_REQUIRED');
     }
     return this.amountDueWith(this.repository, studentId, schoolYearId, true);
   }
@@ -369,7 +369,7 @@ export class FinanceService {
 
   async getHistoricalFinancialStatus(studentId: string, schoolYearId: string, asOfDate = todayIso()) {
     if (!(await this.repository.hasConfirmedEnrollment(studentId, schoolYearId, true))) {
-      throw new FinanceModuleError('A confirmed historical enrollment is required', 409, 'CONFIRMED_ENROLLMENT_REQUIRED');
+      throw new FinanceModuleError('Une inscription confirmée de l’année concernée est requise.', 409, 'CONFIRMED_ENROLLMENT_REQUIRED');
     }
     return this.financialStatusWith(studentId, schoolYearId, asOfDate, true);
   }
@@ -761,9 +761,9 @@ export class FinanceService {
 
   async assertPaymentBelongsToStudent(paymentId: string, studentId: string) {
     const payment = await this.repository.findPayment(paymentId);
-    if (!payment) throw new FinanceModuleError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
+    if (!payment) throw new FinanceModuleError('Paiement introuvable.', 404, 'PAYMENT_NOT_FOUND');
     if (payment.student_id !== studentId) {
-      throw new FinanceModuleError('Payment does not belong to this student', 403, 'PAYMENT_ACCESS_DENIED');
+      throw new FinanceModuleError('Ce paiement n’appartient pas à cet élève.', 403, 'PAYMENT_ACCESS_DENIED');
     }
     return mapPayment(payment);
   }
@@ -797,11 +797,11 @@ export class FinanceService {
       const repository = new FinanceRepository(tx as FinanceDb);
       const enrollment = await repository.lockEnrollment(input.enrollmentId);
       if (!enrollment) {
-        throw new FinanceModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+        throw new FinanceModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
       }
       if (!['pending_cashier', 'pending_dossier'].includes(enrollment.status)) {
         throw new FinanceModuleError(
-          'Payment cannot be confirmed for this enrollment',
+          'Le paiement ne peut pas être confirmé pour cette inscription.',
           409,
           'PAYMENT_CONFIRMATION_BLOCKED'
         );
@@ -816,7 +816,7 @@ export class FinanceService {
       const alertsAmount = input.parentAlerts?.amountFcfa ?? 0;
       if (remainingDue <= 0 && alertsAmount <= 0) {
         throw new FinanceModuleError(
-          'No remaining amount can be recorded for this enrollment',
+          'Aucun montant restant ne peut être encaissé pour cette inscription.',
           409,
           'ENROLLMENT_NOTHING_TO_PAY'
         );
@@ -839,13 +839,13 @@ export class FinanceService {
       }
       if (amount > remainingDue + alertsAmount) {
         throw new FinanceModuleError(
-          'Payment amount cannot exceed the remaining tuition and parent alerts amounts',
+          'Le montant dépasse le reste à payer (scolarité et alertes parents).',
           400,
           'ENROLLMENT_PAYMENT_EXCEEDS_REMAINING_DUE'
         );
       }
       if (alertsAmount > 0 && !input.parentAlerts) {
-        throw new FinanceModuleError('Parent alerts payment details are missing', 409, 'PARENT_ALERTS_PAYMENT_REQUIRED');
+        throw new FinanceModuleError('Les informations de paiement des alertes parents sont manquantes.', 409, 'PARENT_ALERTS_PAYMENT_REQUIRED');
       }
       const allocationAmounts = allocateEnrollmentPayment({
         amount,
@@ -910,9 +910,9 @@ export class FinanceService {
     return this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
       const enrollment = await repository.lockEnrollment(input.enrollmentId);
-      if (!enrollment) throw new FinanceModuleError('Enrollment not found', 404, 'ENROLLMENT_NOT_FOUND');
+      if (!enrollment) throw new FinanceModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
       if (!['pending_cashier', 'pending_dossier'].includes(enrollment.status)) {
-        throw new FinanceModuleError('Payment cannot be confirmed for this enrollment', 409, 'PAYMENT_CONFIRMATION_BLOCKED');
+        throw new FinanceModuleError('Le paiement ne peut pas être confirmé pour cette inscription.', 409, 'PAYMENT_CONFIRMATION_BLOCKED');
       }
       await repository.lockStudentYearPayments(enrollment.student_id, enrollment.school_year_id);
       const due = await this.amountDueWith(repository, enrollment.student_id, enrollment.school_year_id, true);
@@ -950,12 +950,12 @@ export class FinanceService {
     return this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
       const current = await repository.findPayment(id);
-      if (!current) throw new FinanceModuleError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
+      if (!current) throw new FinanceModuleError('Paiement introuvable.', 404, 'PAYMENT_NOT_FOUND');
       if (!canCancelPayment(current.status)) {
-        throw new FinanceModuleError('Payment is already cancelled', 409, 'PAYMENT_ALREADY_CANCELLED');
+        throw new FinanceModuleError('Ce paiement est déjà annulé.', 409, 'PAYMENT_ALREADY_CANCELLED');
       }
       const payment = await repository.cancelPayment(id, actorUserId, reason);
-      if (!payment) throw new FinanceModuleError('Payment cancellation conflict', 409, 'PAYMENT_CANCELLATION_CONFLICT');
+      if (!payment) throw new FinanceModuleError('Ce paiement a été modifié entre-temps : actualisez la page.', 409, 'PAYMENT_CANCELLATION_CONFLICT');
       const financialStatus = await new FinanceService(repository).getFinancialStatusForYear(
         payment.student_id,
         payment.school_year_id
@@ -999,7 +999,7 @@ export class FinanceService {
         const context = await new FinanceService(repository).getAmountDueForAgreement(input.studentId, input.schoolYearId);
         if (input.discountAmount !== undefined && input.discountAmount > context.planTotalAmount) {
           throw new FinanceModuleError(
-            'Discount cannot exceed the tuition plan amount', 400, 'DISCOUNT_EXCEEDS_TUITION'
+            'La remise ne peut pas dépasser le montant de la scolarité.', 400, 'DISCOUNT_EXCEEDS_TUITION'
           );
         }
         const adjustedTuitionAmount = input.overrideTotalAmount ?? Math.max(
@@ -1290,14 +1290,14 @@ export class FinanceService {
     for (const step of input.scheduleSteps) {
       if (step.dueDate <= previousDate || step.cumulativeAmountExpected < previousAmount) {
         throw new FinanceModuleError(
-          'Schedule steps must have increasing dates and cumulative amounts',
+          'Les échéances doivent avoir des dates et des montants cumulés croissants.',
           400,
           'INVALID_CUMULATIVE_SCHEDULE'
         );
       }
       if (step.cumulativeAmountExpected > input.totalAmount) {
         throw new FinanceModuleError(
-          'A cumulative expected amount cannot exceed the tuition total',
+          'Un montant cumulé attendu ne peut pas dépasser le total de la scolarité.',
           400,
           'SCHEDULE_EXCEEDS_TUITION'
         );
@@ -1353,7 +1353,7 @@ export class FinanceService {
         throw new FinanceModuleError('L’année scolaire doit être ouverte par le support.', 409, 'SCHOOL_YEAR_NOT_OPEN');
       }
       if ((error as { code?: string }).code === '23503') {
-        throw new FinanceModuleError('Level or school year not found', 404, 'TUITION_SCOPE_NOT_FOUND');
+        throw new FinanceModuleError('Niveau ou année scolaire introuvable.', 404, 'TUITION_SCOPE_NOT_FOUND');
       }
       throw error;
     }
@@ -1427,7 +1427,7 @@ export class FinanceService {
   }
   async getReceiptPayload(paymentId: string) {
     const payment = await this.repository.getReceiptContext(paymentId);
-    if (!payment) throw new FinanceModuleError('Payment not found', 404, 'PAYMENT_NOT_FOUND');
+    if (!payment) throw new FinanceModuleError('Paiement introuvable.', 404, 'PAYMENT_NOT_FOUND');
     // F2-U7-02 (Q2-U3 : refus) : un paiement annulé n'a pas de reçu. Même garde pour la route et le worker PDF.
     if (payment.status === 'cancelled') {
       throw new FinanceModuleError('Ce paiement a été annulé : aucun reçu ne peut être édité.', 409, 'PAYMENT_CANCELLED');

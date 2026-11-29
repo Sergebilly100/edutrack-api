@@ -68,14 +68,14 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
   }
   if (error instanceof ZodError) {
     return reply.code(400).send({
-      error: 'Validation error',
+      error: 'Données invalides : vérifiez les informations saisies.',
       code: 'BAD_REQUEST',
       statusCode: 400,
     });
   }
 
   if (error instanceof Error) {
-    if (error.message === 'Missing Authorization header' || error.message === 'Invalid Authorization header') {
+    if (error.message === 'Authentification requise. Reconnectez-vous.' || error.message === 'En-tête d’authentification invalide. Reconnectez-vous.') {
       return reply.code(401).send({
         error: error.message,
         code: 'UNAUTHORIZED',
@@ -83,7 +83,7 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
       });
     }
 
-    if (error.message === 'Tenant not found') {
+    if (error.message === 'École introuvable.') {
       return reply.code(404).send({
         error: error.message,
         code: 'NOT_FOUND',
@@ -98,7 +98,7 @@ const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
   );
 
   return reply.code(500).send({
-    error: 'Internal server error',
+    error: 'Erreur interne. Réessayez dans un instant.',
     code: 'INTERNAL_ERROR',
     statusCode: 500,
   });
@@ -129,11 +129,11 @@ const resolveSchemaNameFromPublicRequest = async (request: FastifyRequest): Prom
   if (typeof subdomainHeader === 'string' && subdomainHeader.trim().length > 0) {
     const subdomain = subdomainHeader.trim().toLowerCase();
     if (!SUBDOMAIN_REGEX.test(subdomain)) {
-      throw new Error('Invalid tenant subdomain');
+      throw new Error('Adresse d’école invalide.');
     }
     const schema = await resolveSchemaBySubdomain(subdomain);
     if (!schema) {
-      throw new Error('Tenant not found');
+      throw new Error('École introuvable.');
     }
     return schema;
   }
@@ -150,7 +150,7 @@ const resolveSchemaNameFromPublicRequest = async (request: FastifyRequest): Prom
     if (tenant?.type === 'subdomain') {
       const schema = await resolveSchemaBySubdomain(tenant.value);
       if (!schema) {
-        throw new Error('Tenant not found');
+        throw new Error('École introuvable.');
       }
       return schema;
     }
@@ -162,7 +162,7 @@ const resolveSchemaNameFromPublicRequest = async (request: FastifyRequest): Prom
     }
   }
 
-  throw new Error('Tenant not found');
+  throw new Error('École introuvable.');
 };
 
 const fetchSchoolInfoBySchema = async (schemaName: string) => {
@@ -186,7 +186,7 @@ const fetchSchoolInfoBySchema = async (schemaName: string) => {
   const tenant = getRows<TenantInfoRow>(tenantResult)[0];
 
   if (!tenant) {
-    throw new Error('Tenant not found');
+    throw new Error('École introuvable.');
   }
 
   const tenantMetrics = await withTenantSchema(schemaName, async (tenantDb) => {
@@ -268,7 +268,7 @@ export default async function schoolController(app: FastifyInstance): Promise<vo
 
       if (!school) {
         return reply.code(404).send({
-          error: 'Tenant not found',
+          error: 'École introuvable.',
           code: 'NOT_FOUND',
           statusCode: 404,
         });
@@ -285,7 +285,7 @@ export default async function schoolController(app: FastifyInstance): Promise<vo
       const claims = request.claims;
       if (!claims) {
         return reply.code(401).send({
-          error: 'Unauthorized',
+          error: 'Authentification requise. Reconnectez-vous.',
           code: 'UNAUTHORIZED',
           statusCode: 401,
         });

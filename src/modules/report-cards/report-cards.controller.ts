@@ -32,7 +32,7 @@ const handleError = (
 ): FastifyReply => {
   if (error instanceof ZodError) {
     return reply.code(400).send({
-      error: 'Invalid request',
+      error: 'Requête invalide : vérifiez les informations saisies.',
       code: 'VALIDATION_ERROR',
       statusCode: 400,
       details: error.issues,
@@ -55,7 +55,7 @@ const handleError = (
   }
   request.log.error({ err: error }, '[report-cards] Unexpected error');
   return reply.code(500).send({
-    error: 'Internal server error',
+    error: 'Erreur interne. Réessayez dans un instant.',
     code: 'INTERNAL_ERROR',
     statusCode: 500,
   });
