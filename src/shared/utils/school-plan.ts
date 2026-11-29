@@ -63,8 +63,8 @@ export type SchoolSmsFeatureFlags = {
 /** Numéro de plan affiché (1, 2, 3) : ordre de la grille commerciale. */
 export const SCHOOL_PLAN_NUMBER: Readonly<Record<SchoolSmsMode, 1 | 2 | 3>> = {
   disabled: 1,
-  free: 2,
-  subscription: 3,
+  subscription: 2,
+  free: 3,
 };
 
 /** Équivalent mensuel du montant négocié (sert au MRR et au calendrier de paiement). */
