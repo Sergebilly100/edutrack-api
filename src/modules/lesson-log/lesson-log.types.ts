@@ -39,15 +39,20 @@ export const saveEntryBodySchema = z.object({
 });
 export type SaveEntryBody = z.infer<typeof saveEntryBodySchema>;
 
+/** Mois civil AAAA-MM : restreint la liste aux séances de ce mois (dans l'année scolaire choisie). */
+const monthFilter = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mois attendu au format AAAA-MM');
+
 export const teacherSessionsQuerySchema = z.object({
   gradingPeriodId: uuid.optional(),
   classId: uuid.optional(),
+  month: monthFilter.optional(),
 });
 
 export const directionFiltersSchema = z.object({
   schoolYearId: uuid.optional(),
   gradingPeriodId: uuid.optional(),
   classId: uuid.optional(),
+  month: monthFilter.optional(),
   search: z.string().trim().max(100).optional(),
 });
 export type DirectionFilters = z.infer<typeof directionFiltersSchema>;

@@ -159,6 +159,29 @@ export const nextCourseDate = (afterDate: string, weekdays: readonly number[]): 
   return null;
 };
 
+/** Premier et dernier jour (AAAA-MM-JJ) d'un mois AAAA-MM. */
+export const monthBounds = (month: string): { fromDate: string; toDate: string } => {
+  const [year, monthNumber] = month.split('-').map(Number) as [number, number];
+  const lastDay = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  return { fromDate: `${month}-01`, toDate: `${month}-${String(lastDay).padStart(2, '0')}` };
+};
+
+/**
+ * Mois (AAAA-MM) proposés au filtre : de l'ouverture de l'année scolaire à sa fin, sans dépasser le mois
+ * courant (aucune séance tenue dans le futur), du plus récent au plus ancien.
+ */
+export const schoolYearMonths = (startDate: string, endDate: string, today: string): string[] => {
+  const last = (endDate < today ? endDate : today).slice(0, 7);
+  const months: string[] = [];
+  let cursor = startDate.slice(0, 7);
+  while (cursor <= last && months.length < 24) {
+    months.push(cursor);
+    const [year, monthNumber] = cursor.split('-').map(Number) as [number, number];
+    cursor = monthNumber === 12 ? `${year + 1}-01` : `${year}-${String(monthNumber + 1).padStart(2, '0')}`;
+  }
+  return months.reverse();
+};
+
 type SaveDecision = { status: LessonLogEntryStatus; modifiedAfterPublication: boolean };
 
 /** Statut d'une entrée après un enregistrement du professeur (règle de validation avant publication). */
@@ -226,30 +249,39 @@ export class LessonLogService {
     };
   }
 
-  async teacherList(userId: string, query: { gradingPeriodId?: string; classId?: string }) {
+  private async schoolYearMonthOptions(schoolYearId: string | null, settings: LessonLogSettings, now: Date): Promise<string[]> {
+    if (!schoolYearId) return [];
+    const bounds = await this.repository.findSchoolYearBounds(schoolYearId);
+    return bounds ? schoolYearMonths(bounds.start_date, bounds.end_date, localParts(now, settings.timezone).date) : [];
+  }
+
+  async teacherList(userId: string, query: { gradingPeriodId?: string; classId?: string; month?: string }) {
     const settings = await this.settings();
     const now = this.clock();
     const teacherId = await this.teacherIdOrThrow(userId);
     const schoolYearId = await this.repository.activeSchoolYearId();
     if (!schoolYearId) {
-      return { schoolYearId: null, periods: [], classes: [], gradingPeriodId: null, classId: null, pending: [], entries: [], validationRequired: settings.validationRequired };
+      return { schoolYearId: null, periods: [], months: [], classes: [], gradingPeriodId: null, classId: null, pending: [], entries: [], validationRequired: settings.validationRequired };
     }
     const periods = await this.repository.listGradingPeriods(schoolYearId);
     const gradingPeriodId = query.gradingPeriodId ?? await this.currentPeriodId(schoolYearId, settings, now) ?? periods[periods.length - 1]?.id ?? null;
+    // Un mois choisi prime sur la période : le mois est déjà borné à l'année scolaire.
+    const heldPeriodId = query.month ? null : gradingPeriodId;
     const classes = await this.repository.listTeacherClasses(teacherId, schoolYearId);
     const sessions = await this.repository.listSessions({
-      filters: this.baseFilters(settings, now, { teacherId, schoolYearId, gradingPeriodId, classId: query.classId ?? null }),
+      filters: this.baseFilters(settings, now, { teacherId, schoolYearId, gradingPeriodId: heldPeriodId, classId: query.classId ?? null, ...(query.month ? monthBounds(query.month) : {}) }),
       lateCutoff: lessonLogLateCutoff(now, settings.lateThresholdHours),
       limit: 500,
     }).then((rows) => rows.map((row) => toSessionDto(row, now)));
     return {
       schoolYearId,
       periods: periods.map((period) => ({ id: period.id, label: period.label, startDate: period.start_date, endDate: period.end_date })),
+      months: await this.schoolYearMonthOptions(schoolYearId, settings, now),
       classes,
       gradingPeriodId,
       classId: query.classId ?? null,
       pending: sessions.filter((session) => session.status === 'to_write' || session.status === 'late')
-        .sort((a, b) => a.sessionDate.localeCompare(b.sessionDate) || a.startTime.localeCompare(b.startTime)),
+        .sort((a, b) => b.sessionDate.localeCompare(a.sessionDate) || b.startTime.localeCompare(a.startTime)),
       entries: sessions.filter((session) => session.status === 'to_validate' || session.status === 'published'),
       validationRequired: settings.validationRequired,
     };
@@ -558,10 +590,13 @@ export class LessonLogService {
 
   private async directionFilters(filters: DirectionFilters, settings: LessonLogSettings, now: Date): Promise<HeldSessionFilters> {
     const schoolYearId = filters.schoolYearId ?? await this.repository.activeSchoolYearId();
-    const gradingPeriodId = filters.gradingPeriodId === undefined && schoolYearId
-      ? await this.currentPeriodId(schoolYearId, settings, now)
-      : filters.gradingPeriodId ?? null;
-    return this.baseFilters(settings, now, { schoolYearId, gradingPeriodId, classId: filters.classId ?? null });
+    // Un mois choisi prime sur la période : le mois est déjà borné à l'année scolaire.
+    const gradingPeriodId = filters.month
+      ? null
+      : filters.gradingPeriodId === undefined && schoolYearId
+        ? await this.currentPeriodId(schoolYearId, settings, now)
+        : filters.gradingPeriodId ?? null;
+    return this.baseFilters(settings, now, { schoolYearId, gradingPeriodId, classId: filters.classId ?? null, ...(filters.month ? monthBounds(filters.month) : {}) });
   }
 
   async directionSummary(filters: DirectionFilters) {
@@ -574,6 +609,7 @@ export class LessonLogService {
     return {
       schoolYearId: held.schoolYearId ?? null,
       gradingPeriodId: held.gradingPeriodId ?? null,
+      months: await this.schoolYearMonthOptions(held.schoolYearId ?? null, settings, now),
       held: counts.held,
       written,
       writtenRate: counts.held > 0 ? Math.round((written / counts.held) * 100) : null,
@@ -611,7 +647,7 @@ export class LessonLogService {
     const rows = await this.repository.listSessions({
       filters: held, lateCutoff, statuses: [query.status], search: query.search,
       limit: query.limit + 1, offset: (query.page - 1) * query.limit,
-      order: query.status === 'late' || query.status === 'to_write' ? 'oldest' : 'newest',
+      order: 'newest',
     });
     return {
       items: rows.slice(0, query.limit).map((row) => toSessionDto(row, now)),

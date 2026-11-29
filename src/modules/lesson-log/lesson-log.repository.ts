@@ -181,6 +181,12 @@ export class LessonLogRepository {
     `))[0]?.id ?? null;
   }
 
+  async findSchoolYearBounds(schoolYearId: string): Promise<{ start_date: string; end_date: string } | null> {
+    return rows<{ start_date: string; end_date: string }>(await this.db.execute(sql`
+      SELECT start_date::text, end_date::text FROM school_years WHERE id = ${schoolYearId}::uuid
+    `))[0] ?? null;
+  }
+
   async listGradingPeriods(schoolYearId: string): Promise<Array<{ id: string; label: string; start_date: string; end_date: string; order_index: number }>> {
     return rows(await this.db.execute(sql`
       SELECT id::text, label, start_date::text, end_date::text, order_index
