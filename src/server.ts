@@ -94,6 +94,20 @@ import {
 } from './modules/subscriptions/subscriptions.maintenance.js';
 import studentsController from './modules/students/students.controller.js';
 import scheduleController from './modules/schedule/schedule.controller.js';
+import lessonLogController from './modules/lesson-log/lesson-log.controller.js';
+import {
+  createLessonLogRemindersQueue,
+  createLessonLogRemindersWorker,
+  LESSON_LOG_REMINDERS_QUEUE_NAME,
+  scheduleLessonLogReminders,
+} from './modules/lesson-log/lesson-log.worker.js';
+import parentFeedController from './modules/parent-feed/parent-feed.controller.js';
+import {
+  createParentFeedQueue,
+  createParentFeedWorker,
+  PARENT_FEED_QUEUE_NAME,
+  scheduleParentFeed,
+} from './modules/parent-feed/parent-feed.worker.js';
 import teachersController from './modules/teachers/teachers.controller.js';
 import validationsController from './modules/validations/validations.controller.js';
 import { closeDbPool, db } from './shared/database/db.js';
@@ -243,6 +257,13 @@ const financialAlertsWorker = new Worker(
   }
 );
 attachFailedHandler(financialAlertsWorker, FINANCIAL_ALERTS_QUEUE_NAME, { deadLetterQueue, logger: app.log });
+// Cahier de textes : rappels programmés / automatiques et notifications parents (outbox), toutes les 5 min.
+const lessonLogRemindersQueue = createLessonLogRemindersQueue(sharedRedis);
+const lessonLogRemindersWorker = createLessonLogRemindersWorker(sharedRedis, lessonLogRemindersQueue);
+attachFailedHandler(lessonLogRemindersWorker, LESSON_LOG_REMINDERS_QUEUE_NAME, { deadLetterQueue, logger: app.log });
+const parentFeedQueue = createParentFeedQueue(sharedRedis);
+const parentFeedWorker = createParentFeedWorker(sharedRedis, parentFeedQueue);
+attachFailedHandler(parentFeedWorker, PARENT_FEED_QUEUE_NAME, { deadLetterQueue, logger: app.log });
 const notificationsService = new NotificationsService({
   smsQueue: notificationsQueue,
 });
@@ -416,6 +437,8 @@ app.register(schoolIdentityController);
 app.register(subscriptionsController, { pdfQueue: billingPdfQueue, smsQueue: notificationsQueue });
 app.register(parentPortalController);
 app.register(pushController);
+app.register(lessonLogController);
+app.register(parentFeedController);
 
 app.get('/health', async () => ({ status: 'ok' }));
 
@@ -446,6 +469,8 @@ const readinessWorkers = (): Array<{ name: string; isRunning: () => boolean }> =
   { name: 'geo-auto-approve', isRunning: () => geoAutoApproveWorker.isRunning() },
   { name: 'financial-cache', isRunning: () => financialCacheWorker.isRunning() },
   { name: FINANCIAL_ALERTS_QUEUE_NAME, isRunning: () => financialAlertsWorker.isRunning() },
+  { name: LESSON_LOG_REMINDERS_QUEUE_NAME, isRunning: () => lessonLogRemindersWorker.isRunning() },
+  { name: PARENT_FEED_QUEUE_NAME, isRunning: () => parentFeedWorker.isRunning() },
 ];
 
 app.get('/ready', async (_request, reply) => {
@@ -530,6 +555,8 @@ app.addHook('onClose', async () => {
     () => geoAutoApproveWorker.close(),
     () => financialCacheWorker.close(),
     () => financialAlertsWorker.close(),
+    () => lessonLogRemindersWorker.close(),
+    () => parentFeedWorker.close(),
   ]);
   await closeAll('queues', [
     () => billingPdfQueue.close(),
@@ -540,6 +567,8 @@ app.addHook('onClose', async () => {
     () => geoAutoApproveQueue.close(),
     () => financialCacheQueue.close(),
     () => financialAlertsQueue.close(),
+    () => lessonLogRemindersQueue.close(),
+    () => parentFeedQueue.close(),
     () => deadLetterQueue.close(),
   ]);
   await closeAll('connections', [
@@ -647,6 +676,8 @@ const start = async (): Promise<void> => {
       { name: 'dispatch-financial-cache', data: TENANT_DISPATCH_DATA }
     );
     await removeLegacyTenantSchedulers(financialCacheQueue, ['financial-cache-all', 'financial-cache-daily-all']);
+    await scheduleLessonLogReminders(lessonLogRemindersQueue);
+    await scheduleParentFeed(parentFeedQueue);
     // Audit T9 : variables non vitales absentes → avertissement, jamais d'arrêt.
     for (const item of listDegradedFeatures()) {
       app.log.warn({ feature: item.feature, variables: item.variables }, `[startup] fonction dégradée : ${item.impact}`);

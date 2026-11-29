@@ -5,6 +5,8 @@ import { studentGradeRiskCtes } from '../../shared/database/student-grade-risk-q
 import { computeStudentPresenceRates, courseNotHeldSql } from '../../shared/attendance/student-presence.js';
 import { attendanceHoursFromSlotSql } from '../../shared/salary/salary-recompute.js';
 import type { StudentAttendanceStats } from './dashboard.types.js';
+import { heldSessionsSql, lessonLogLateCutoff, liveEntryJoinSql, sessionStatusSql } from '../../shared/lesson-log/lesson-log-status.js';
+import { readLessonLogSettings } from '../../shared/lesson-log/lesson-log-settings.js';
 
 const monthToBounds = (month: string): { monthStart: string; monthEnd: string } => {
   const [yearRaw, monthRaw] = month.split('-');
@@ -24,6 +26,156 @@ const minIsoDate = (a: string, b: string): string => (a <= b ? a : b);
 const maxIsoDate = (a: string, b: string): string => (a >= b ? a : b);
 
 export function buildDashboardRepository(db: TenantDb) {
+  /**
+   * Performance académique par niveau pour une période (période en cours par défaut) : partagée par
+   * le pilotage et la carte « Progression pédagogique ». `selected_period_id` = période retenue.
+   */
+  function academicLevelsQuery(schoolYearId?: string, gradingPeriodId?: string) {
+    return db.execute<{ level_id: string; level_name: string; order_index: number; class_count: number; expected_subjects: number; completed_subjects: number; students_with_average: number; average_score: number | null; performing_students: number; attention_students: number; critical_students: number; grade_count: number; grades_at_least_ten: number; average_sum: number | null; selected_period_id: string | null }>(sql`
+      WITH selected_year AS (
+        SELECT id FROM school_years
+        WHERE (${schoolYearId ?? null}::uuid IS NULL AND status = 'active') OR id = ${schoolYearId ?? null}::uuid
+        ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, start_date DESC
+        LIMIT 1
+      ), period_progress AS (
+        SELECT gp.id AS grading_period_id,
+               COALESCE(BOOL_AND(class_state.student_count > 0 AND class_state.card_count >= class_state.student_count), false) AS is_completed
+        FROM grading_periods gp
+        LEFT JOIN LATERAL (
+          SELECT c.id,
+                 COUNT(s.id)::int AS student_count,
+                 COUNT(rc.id) FILTER (WHERE rc.status IN ('generated', 'published'))::int AS card_count
+          FROM classes c
+          LEFT JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+          LEFT JOIN report_cards rc ON rc.student_id = s.id AND rc.class_id = c.id AND rc.grading_period_id = gp.id
+          WHERE c.school_year_id = gp.school_year_id AND c.is_active = true
+          GROUP BY c.id
+        ) class_state ON true
+        WHERE gp.school_year_id = (SELECT id FROM selected_year)
+        GROUP BY gp.id
+      ), selected_period AS (
+        SELECT gp.id FROM grading_periods gp
+        LEFT JOIN period_progress pp ON pp.grading_period_id = gp.id
+        WHERE gp.school_year_id = (SELECT id FROM selected_year)
+          AND (
+            ${gradingPeriodId ?? null}::uuid IS NULL
+            OR gp.id = ${gradingPeriodId ?? null}::uuid
+          )
+        -- Sans filtre explicite, la période en cours est prioritaire. Si
+        -- l'année est terminée, on affiche la dernière période ayant des
+        -- notes, puis la plus récente. La première période incomplète
+        -- pouvait être une période à venir et affichait donc des zéros.
+        ORDER BY
+          CASE
+            WHEN CURRENT_DATE BETWEEN gp.start_date AND gp.end_date THEN 0
+            WHEN EXISTS (
+              SELECT 1
+              FROM evaluations e
+              INNER JOIN evaluation_grades eg ON eg.evaluation_id = e.id
+              WHERE e.grading_period_id = gp.id
+            ) THEN 1
+            WHEN COALESCE(pp.is_completed, false) THEN 2
+            ELSE 3
+          END,
+          gp.order_index DESC
+        LIMIT 1
+      ), level_completions AS (
+        SELECT l.id AS level_id, l.name AS level_name, l.order_index,
+          COUNT(DISTINCT c.id)::int AS class_count,
+          COUNT(DISTINCT (c.id, s.id)) FILTER (WHERE class_population.has_students)::int AS expected_subjects,
+          COUNT(DISTINCT (csc.class_id, csc.subject_id)) FILTER (WHERE csc.status = 'completed' AND class_population.has_students)::int AS completed_subjects
+        FROM classes c
+        INNER JOIN levels l ON l.id = c.level_id
+        LEFT JOIN LATERAL (
+          SELECT EXISTS (
+            SELECT 1 FROM students member
+            WHERE ${confirmedSchoolStudent(sql`member.id`, sql`c.school_year_id`, sql`c.id`)}
+          ) AS has_students
+        ) class_population ON true
+        LEFT JOIN subjects s ON s.level_id = l.id
+        LEFT JOIN selected_period sp ON true
+        LEFT JOIN class_subject_completion csc ON csc.class_id = c.id AND csc.subject_id = s.id AND csc.grading_period_id = sp.id
+        WHERE c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
+        GROUP BY l.id, l.name, l.order_index
+      ), grade_rows AS (
+        SELECT
+          l.id AS level_id,
+          eg.student_id,
+          e.subject_id,
+          s.coefficient::numeric AS subject_coefficient,
+          e.grading_period_id,
+          e.type::text AS evaluation_type,
+          e.coefficient::numeric AS evaluation_coefficient,
+          -- Note retenue : note saisie + bonus / malus rattachés au devoir, bornée au barème
+          -- (même règle que le calcul des moyennes, shared/utils/grade-adjustment.ts).
+          (LEAST(eg.max_score::numeric, GREATEST(0::numeric, eg.score::numeric + COALESCE(bonus.points, 0)))
+            / NULLIF(eg.max_score::numeric, 0)) * 20 AS normalized_score
+        FROM evaluation_grades eg
+        INNER JOIN evaluations e ON e.id = eg.evaluation_id
+        INNER JOIN selected_period sp ON sp.id = e.grading_period_id
+        LEFT JOIN LATERAL (
+          SELECT SUM(ga.points)::numeric AS points
+          FROM grade_adjustments ga
+          WHERE ga.evaluation_id = e.id AND ga.student_id = eg.student_id AND ga.applies_to = 'evaluation'
+        ) bonus ON true
+        INNER JOIN subjects s ON s.id = e.subject_id
+        INNER JOIN classes c ON c.id = e.class_id
+        INNER JOIN levels l ON l.id = c.level_id
+        INNER JOIN students st ON st.id = eg.student_id
+        WHERE c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
+          AND e.class_id = c.id
+          AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
+      ), student_averages AS (
+        -- Moyenne générale = celle des bulletins (student_period_averages, ligne sans matière) : elle inclut
+        -- la note de conduite pondérée. Un élève n'est compté que s'il a au moins une moyenne de matière
+        -- (une conduite seule ne fait pas de lui un élève « noté »).
+        SELECT c.level_id, spa.student_id, spa.average::numeric AS general_average
+        FROM student_period_averages spa
+        INNER JOIN selected_period sp ON sp.id = spa.grading_period_id
+        INNER JOIN classes c ON c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
+        INNER JOIN students st ON st.id = spa.student_id
+          AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
+        WHERE spa.subject_id IS NULL
+          AND EXISTS (
+            SELECT 1 FROM student_period_averages subject_average
+            WHERE subject_average.student_id = spa.student_id
+              AND subject_average.grading_period_id = spa.grading_period_id
+              AND subject_average.subject_id IS NOT NULL
+          )
+      ), level_averages AS (
+        SELECT level_id,
+          COUNT(student_id)::int AS students_with_average,
+          ROUND(AVG(general_average)::numeric, 1)::float AS average_score,
+          SUM(general_average)::float AS average_sum,
+          COUNT(*) FILTER (WHERE general_average >= 10)::int AS performing_students,
+          COUNT(*) FILTER (WHERE general_average >= 8 AND general_average < 10)::int AS attention_students,
+          COUNT(*) FILTER (WHERE general_average < 8)::int AS critical_students
+        FROM student_averages
+        GROUP BY level_id
+      ), level_grade_counts AS (
+        SELECT level_id,
+          COUNT(*) FILTER (WHERE evaluation_type = 'scheduled')::int AS grade_count,
+          COUNT(*) FILTER (WHERE evaluation_type = 'scheduled' AND normalized_score >= 10)::int AS grades_at_least_ten
+        FROM grade_rows
+        GROUP BY level_id
+      )
+      SELECT lc.level_id::text, lc.level_name, lc.order_index, lc.class_count, lc.expected_subjects, lc.completed_subjects,
+        COALESCE(la.students_with_average, 0)::int AS students_with_average,
+        la.average_score,
+        COALESCE(la.performing_students, 0)::int AS performing_students,
+        COALESCE(la.attention_students, 0)::int AS attention_students,
+        COALESCE(la.critical_students, 0)::int AS critical_students,
+        COALESCE(lgc.grade_count, 0)::int AS grade_count,
+        COALESCE(lgc.grades_at_least_ten, 0)::int AS grades_at_least_ten,
+        la.average_sum,
+        (SELECT id::text FROM selected_period) AS selected_period_id
+      FROM level_completions lc
+      LEFT JOIN level_averages la ON la.level_id = lc.level_id
+      LEFT JOIN level_grade_counts lgc ON lgc.level_id = lc.level_id
+      ORDER BY lc.order_index, lc.level_name
+      `);
+  }
+
   async function getPilotageOverview(schoolYearId?: string, gradingPeriodId?: string) {
     const selectedYear = sql`COALESCE(${schoolYearId ?? null}::uuid, (SELECT id FROM school_years WHERE status = 'active' ORDER BY start_date DESC LIMIT 1))`;
     const gradeRiskCtes = studentGradeRiskCtes({
@@ -39,146 +191,7 @@ export function buildDashboardRepository(db: TenantDb) {
           (SELECT COUNT(*)::int FROM teachers t INNER JOIN users u ON u.id = t.user_id WHERE u.is_active = true) AS active_teachers,
           (SELECT COUNT(*)::int FROM classes c WHERE c.is_active = true AND c.school_year_id = ${selectedYear}) AS active_classes
       `),
-      db.execute<{ level_id: string; level_name: string; order_index: number; class_count: number; expected_subjects: number; completed_subjects: number; students_with_average: number; average_score: number | null; performing_students: number; attention_students: number; critical_students: number; grade_count: number; grades_at_least_ten: number }>(sql`
-        WITH selected_year AS (
-          SELECT id FROM school_years
-          WHERE (${schoolYearId ?? null}::uuid IS NULL AND status = 'active') OR id = ${schoolYearId ?? null}::uuid
-          ORDER BY CASE WHEN status = 'active' THEN 0 ELSE 1 END, start_date DESC
-          LIMIT 1
-        ), period_progress AS (
-          SELECT gp.id AS grading_period_id,
-                 COALESCE(BOOL_AND(class_state.student_count > 0 AND class_state.card_count >= class_state.student_count), false) AS is_completed
-          FROM grading_periods gp
-          LEFT JOIN LATERAL (
-            SELECT c.id,
-                   COUNT(s.id)::int AS student_count,
-                   COUNT(rc.id) FILTER (WHERE rc.status IN ('generated', 'published'))::int AS card_count
-            FROM classes c
-            LEFT JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
-            LEFT JOIN report_cards rc ON rc.student_id = s.id AND rc.class_id = c.id AND rc.grading_period_id = gp.id
-            WHERE c.school_year_id = gp.school_year_id AND c.is_active = true
-            GROUP BY c.id
-          ) class_state ON true
-          WHERE gp.school_year_id = (SELECT id FROM selected_year)
-          GROUP BY gp.id
-        ), selected_period AS (
-          SELECT gp.id FROM grading_periods gp
-          LEFT JOIN period_progress pp ON pp.grading_period_id = gp.id
-          WHERE gp.school_year_id = (SELECT id FROM selected_year)
-            AND (
-              ${gradingPeriodId ?? null}::uuid IS NULL
-              OR gp.id = ${gradingPeriodId ?? null}::uuid
-            )
-          -- Sans filtre explicite, la période en cours est prioritaire. Si
-          -- l'année est terminée, on affiche la dernière période ayant des
-          -- notes, puis la plus récente. La première période incomplète
-          -- pouvait être une période à venir et affichait donc des zéros.
-          ORDER BY
-            CASE
-              WHEN CURRENT_DATE BETWEEN gp.start_date AND gp.end_date THEN 0
-              WHEN EXISTS (
-                SELECT 1
-                FROM evaluations e
-                INNER JOIN evaluation_grades eg ON eg.evaluation_id = e.id
-                WHERE e.grading_period_id = gp.id
-              ) THEN 1
-              WHEN COALESCE(pp.is_completed, false) THEN 2
-              ELSE 3
-            END,
-            gp.order_index DESC
-          LIMIT 1
-        ), level_completions AS (
-          SELECT l.id AS level_id, l.name AS level_name, l.order_index,
-            COUNT(DISTINCT c.id)::int AS class_count,
-            COUNT(DISTINCT (c.id, s.id)) FILTER (WHERE class_population.has_students)::int AS expected_subjects,
-            COUNT(DISTINCT (csc.class_id, csc.subject_id)) FILTER (WHERE csc.status = 'completed' AND class_population.has_students)::int AS completed_subjects
-          FROM classes c
-          INNER JOIN levels l ON l.id = c.level_id
-          LEFT JOIN LATERAL (
-            SELECT EXISTS (
-              SELECT 1 FROM students member
-              WHERE ${confirmedSchoolStudent(sql`member.id`, sql`c.school_year_id`, sql`c.id`)}
-            ) AS has_students
-          ) class_population ON true
-          LEFT JOIN subjects s ON s.level_id = l.id
-          LEFT JOIN selected_period sp ON true
-          LEFT JOIN class_subject_completion csc ON csc.class_id = c.id AND csc.subject_id = s.id AND csc.grading_period_id = sp.id
-          WHERE c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
-          GROUP BY l.id, l.name, l.order_index
-        ), grade_rows AS (
-          SELECT
-            l.id AS level_id,
-            eg.student_id,
-            e.subject_id,
-            s.coefficient::numeric AS subject_coefficient,
-            e.grading_period_id,
-            e.type::text AS evaluation_type,
-            e.coefficient::numeric AS evaluation_coefficient,
-            -- Note retenue : note saisie + bonus / malus rattachés au devoir, bornée au barème
-            -- (même règle que le calcul des moyennes, shared/utils/grade-adjustment.ts).
-            (LEAST(eg.max_score::numeric, GREATEST(0::numeric, eg.score::numeric + COALESCE(bonus.points, 0)))
-              / NULLIF(eg.max_score::numeric, 0)) * 20 AS normalized_score
-          FROM evaluation_grades eg
-          INNER JOIN evaluations e ON e.id = eg.evaluation_id
-          INNER JOIN selected_period sp ON sp.id = e.grading_period_id
-          LEFT JOIN LATERAL (
-            SELECT SUM(ga.points)::numeric AS points
-            FROM grade_adjustments ga
-            WHERE ga.evaluation_id = e.id AND ga.student_id = eg.student_id AND ga.applies_to = 'evaluation'
-          ) bonus ON true
-          INNER JOIN subjects s ON s.id = e.subject_id
-          INNER JOIN classes c ON c.id = e.class_id
-          INNER JOIN levels l ON l.id = c.level_id
-          INNER JOIN students st ON st.id = eg.student_id
-          WHERE c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
-            AND e.class_id = c.id
-            AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
-        ), student_averages AS (
-          -- Moyenne générale = celle des bulletins (student_period_averages, ligne sans matière) : elle inclut
-          -- la note de conduite pondérée. Un élève n'est compté que s'il a au moins une moyenne de matière
-          -- (une conduite seule ne fait pas de lui un élève « noté »).
-          SELECT c.level_id, spa.student_id, spa.average::numeric AS general_average
-          FROM student_period_averages spa
-          INNER JOIN selected_period sp ON sp.id = spa.grading_period_id
-          INNER JOIN classes c ON c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
-          INNER JOIN students st ON st.id = spa.student_id
-            AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
-          WHERE spa.subject_id IS NULL
-            AND EXISTS (
-              SELECT 1 FROM student_period_averages subject_average
-              WHERE subject_average.student_id = spa.student_id
-                AND subject_average.grading_period_id = spa.grading_period_id
-                AND subject_average.subject_id IS NOT NULL
-            )
-        ), level_averages AS (
-          SELECT level_id,
-            COUNT(student_id)::int AS students_with_average,
-            ROUND(AVG(general_average)::numeric, 1)::float AS average_score,
-            COUNT(*) FILTER (WHERE general_average >= 10)::int AS performing_students,
-            COUNT(*) FILTER (WHERE general_average >= 8 AND general_average < 10)::int AS attention_students,
-            COUNT(*) FILTER (WHERE general_average < 8)::int AS critical_students
-          FROM student_averages
-          GROUP BY level_id
-        ), level_grade_counts AS (
-          SELECT level_id,
-            COUNT(*) FILTER (WHERE evaluation_type = 'scheduled')::int AS grade_count,
-            COUNT(*) FILTER (WHERE evaluation_type = 'scheduled' AND normalized_score >= 10)::int AS grades_at_least_ten
-          FROM grade_rows
-          GROUP BY level_id
-        )
-        SELECT lc.level_id::text, lc.level_name, lc.order_index, lc.class_count, lc.expected_subjects, lc.completed_subjects,
-          COALESCE(la.students_with_average, 0)::int AS students_with_average,
-          la.average_score,
-          COALESCE(la.performing_students, 0)::int AS performing_students,
-          COALESCE(la.attention_students, 0)::int AS attention_students,
-          COALESCE(la.critical_students, 0)::int AS critical_students,
-          COALESCE(lgc.grade_count, 0)::int AS grade_count,
-          COALESCE(lgc.grades_at_least_ten, 0)::int AS grades_at_least_ten
-        FROM level_completions lc
-        LEFT JOIN level_averages la ON la.level_id = lc.level_id
-        LEFT JOIN level_grade_counts lgc ON lgc.level_id = lc.level_id
-        ORDER BY lc.order_index, lc.level_name
-      `),
+      academicLevelsQuery(schoolYearId, gradingPeriodId),
       db.execute<{ student_absences: number; student_grades: number; student_payments: number; teacher_absences: number; teacher_lateness: number; teachers_at_risk: number }>(sql`
         WITH ${gradeRiskCtes},
         eligible_teacher_risks AS (
@@ -720,8 +733,47 @@ export function buildDashboardRepository(db: TenantDb) {
     return result.rows[0]?.is_enabled ?? false;
   }
 
+  /** Progression pédagogique : niveaux de la période retenue (même requête que le pilotage). */
+  async function getAcademicLevels(schoolYearId?: string, gradingPeriodId?: string) {
+    return (await academicLevelsQuery(schoolYearId, gradingPeriodId)).rows;
+  }
+
+  async function findPeriodContext(gradingPeriodId: string) {
+    const result = await db.execute<{ id: string; label: string; school_year_id: string; previous_id: string | null; previous_label: string | null }>(sql`
+      SELECT gp.id::text, gp.label, gp.school_year_id::text, prev.id::text AS previous_id, prev.label AS previous_label
+      FROM grading_periods gp
+      LEFT JOIN LATERAL (
+        SELECT p.id, p.label FROM grading_periods p
+        WHERE p.school_year_id = gp.school_year_id AND p.order_index < gp.order_index
+        ORDER BY p.order_index DESC LIMIT 1
+      ) prev ON true
+      WHERE gp.id = ${gradingPeriodId}::uuid
+    `);
+    return result.rows[0] ?? null;
+  }
+
+  /** Cahier de textes par niveau : séances tenues, rédigées (envoyées ou publiées), en retard. */
+  async function getLessonLogByLevel(schoolYearId: string, gradingPeriodId: string, now: Date) {
+    const settings = await readLessonLogSettings(db);
+    const lateCutoff = lessonLogLateCutoff(now, settings.lateThresholdHours);
+    const result = await db.execute<{ level_id: string; held: number; written: number; late: number }>(sql`
+      WITH h AS (${heldSessionsSql({ timeZone: settings.timezone, trackingStartDate: settings.trackingStartDate, now, schoolYearId, gradingPeriodId })}),
+      sessions AS (
+        SELECT h.level_id, ${sessionStatusSql(lateCutoff)} AS status FROM h ${liveEntryJoinSql}
+      )
+      SELECT level_id::text, COUNT(*)::int AS held,
+        COUNT(*) FILTER (WHERE status IN ('to_validate', 'published'))::int AS written,
+        COUNT(*) FILTER (WHERE status = 'late')::int AS late
+      FROM sessions WHERE level_id IS NOT NULL GROUP BY level_id
+    `);
+    return result.rows;
+  }
+
   return {
     getPilotageOverview,
+    getAcademicLevels,
+    findPeriodContext,
+    getLessonLogByLevel,
     getTeacherAttendanceForDay,
     getTeacherAttendanceForMonth,
     getStudentAttendanceForDay,

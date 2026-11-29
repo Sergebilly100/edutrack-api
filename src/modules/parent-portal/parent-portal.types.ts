@@ -52,10 +52,21 @@ export type ParentStudentSummary = {
 
 export type ParentSubscriptionStatus = 'active' | 'expired' | 'cancelled';
 
+export type ParentNotificationType =
+  | 'payment_reminder'
+  | 'evaluation.planifiee'
+  | 'notes.disponibles'
+  | 'cahier.publie'
+  | 'daily_summary';
+
 export type ParentNotification = {
   id: string;
-  type: 'payment_reminder';
+  type: ParentNotificationType;
   message: string;
+  /** Texte court (fil pédagogique), jamais de valeur de note. */
+  body: string | null;
+  /** Écran cible dans le portail parent. */
+  link: string | null;
   createdAt: string;
   readAt: string | null;
   studentId: string | null;

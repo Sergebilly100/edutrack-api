@@ -14,6 +14,7 @@ const DOMAINS = {
   report_cards: 'Bulletins', import: 'Imports', positions: 'Postes et utilisateurs',
   evaluations: 'Évaluations et notes',
   school: 'Paramètres école', sms_templates: 'Modèles SMS', subscriptions: 'Abonnements parents',
+  cahier_textes: 'Académique › Cahier de textes', dashboard: 'Tableau de bord',
 } as const;
 
 type Definition = { domain: keyof typeof DOMAINS; label: string };
@@ -87,6 +88,11 @@ const DEFINITIONS = {
   'subscriptions.cancel': { domain: 'subscriptions', label: 'Annuler un abonnement parent' },
   'subscriptions.password.reset': { domain: 'subscriptions', label: 'Réinitialiser le mot de passe d’un parent' },
   'subscriptions.revenue': { domain: 'subscriptions', label: 'Voir les revenus et commissions des abonnements' },
+  'cahier_textes.consulter': { domain: 'cahier_textes', label: 'Voir le suivi, les listes et le détail des séances' },
+  'cahier_textes.valider': { domain: 'cahier_textes', label: 'Valider et publier une séance, demander une correction' },
+  'cahier_textes.relancer': { domain: 'cahier_textes', label: 'Envoyer des rappels de rédaction et voir leur historique' },
+  'cahier_textes.parametrer': { domain: 'cahier_textes', label: 'Paramétrer le cahier de textes (seuils, validation, rappels, notifications, pièces jointes)' },
+  'dashboard.progression.consulter': { domain: 'dashboard', label: 'Voir la carte « Progression pédagogique » du tableau de bord' },
 } as const satisfies Record<CatalogueKey, Definition>;
 
 export type ActivationFeatures = {
@@ -131,6 +137,8 @@ export const buildPermissionCatalogue = (features: ActivationFeatures) => ({
     const viewKey = `${category}.view`;
     const requiredPermissions: CatalogueKey[] = key === 'report_cards.published_correction'
       ? ['report_cards.view', 'report_cards.publish']
+      : key.startsWith('cahier_textes.') && key !== 'cahier_textes.consulter'
+        ? ['cahier_textes.consulter']
       : VIEW_ACTIONS.has(action.join('.'))
         ? PERMISSION_KEYS.filter((candidate) => candidate === viewKey) : [];
     return {

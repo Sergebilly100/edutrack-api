@@ -21,6 +21,8 @@ import {
   reportCardClaimQuerySchema,
   claimIdParamsSchema,
   declareNoEvaluationBodySchema,
+  subjectClosureReminderBodySchema,
+  subjectClosureRemindersQuerySchema,
 } from './report-cards.types.js';
 
 const handleError = (
@@ -168,6 +170,23 @@ export default async function reportCardsController(
         ...body, userId: request.user!.userId,
       }));
       return reply.send({ completion: result });
+    } catch (error) { return handleError(request, reply, error); }
+  });
+
+  app.get('/api/v1/report-cards/subjects/closure-reminders', { preHandler: requirePermission('report_cards.view') }, async (request, reply) => {
+    try {
+      const query = subjectClosureRemindersQuerySchema.parse(request.query ?? {});
+      const reminders = await withTenantSchema(request.claims!.schemaName, db =>
+        buildReportCardsService(db).listSubjectClosureReminders(query.classId, query.gradingPeriodId));
+      return reply.send({ reminders });
+    } catch (error) { return handleError(request, reply, error); }
+  });
+
+  app.post('/api/v1/report-cards/subjects/closure-reminder', { preHandler: requirePermission('report_cards.view') }, async (request, reply) => {
+    try {
+      const body = subjectClosureReminderBodySchema.parse(request.body ?? {});
+      const result = await withTenantSchema(request.claims!.schemaName, db => buildReportCardsService(db).remindSubjectClosure(body));
+      return reply.send(result);
     } catch (error) { return handleError(request, reply, error); }
   });
 

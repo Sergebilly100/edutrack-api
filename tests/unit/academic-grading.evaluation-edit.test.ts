@@ -26,6 +26,10 @@ const repository = {
   findEvaluation: vi.fn(),
   updateEvaluation: vi.fn(),
   deleteEvaluation: vi.fn(),
+  // Notifications parents (outbox) : sans effet dans ces tests de règles de saisie.
+  enqueueEvaluationPlanned: vi.fn(async () => undefined),
+  cancelEvaluationFeed: vi.fn(async () => undefined),
+  enqueueGradesAvailableIfComplete: vi.fn(async () => undefined),
   listEvaluationGrades: vi.fn(),
   listEvaluationAdjustments: vi.fn(),
   lockClassPeriod: vi.fn(),

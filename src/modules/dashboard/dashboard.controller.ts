@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
 
 import { withTenantSchema } from '../../shared/database/db.js';
-import { requireDirectorOrSecretary } from '../../shared/middleware/auth.middleware.js';
+import { requireDirectorOrSecretary, requireStaffPermission } from '../../shared/middleware/auth.middleware.js';
 
 import { redactPilotageByPermissions, redactStatsByPermissions } from './dashboard.permissions.js';
 import { buildDashboardService } from './dashboard.service.js';
@@ -78,6 +78,23 @@ export default async function dashboardController(app: FastifyInstance): Promise
         return reply
           .code(200)
           .send(redactPilotageByPermissions(result, (permission) => permissions?.has(permission) ?? false));
+      } catch (error) {
+        return handleError(request, reply, error);
+      }
+    }
+  );
+
+  app.get(
+    '/api/v1/dashboard/progression',
+    { preHandler: requireStaffPermission('dashboard.progression.consulter') },
+    async (request, reply) => {
+      try {
+        const claims = request.claims!;
+        const query = dashboardPilotageQuerySchema.parse(request.query ?? {});
+        const result = await withTenantSchema(claims.schemaName, (tenantDb) =>
+          buildDashboardService(tenantDb).getProgression(claims.schemaName, query.schoolYearId, query.gradingPeriodId)
+        );
+        return reply.code(200).send(result);
       } catch (error) {
         return handleError(request, reply, error);
       }

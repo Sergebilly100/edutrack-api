@@ -69,12 +69,23 @@ export const PERMISSION_KEYS = [
   'subscriptions.cancel',
   'subscriptions.password.reset',
   'subscriptions.revenue',
+  'cahier_textes.consulter',
+  'cahier_textes.valider',
+  'cahier_textes.relancer',
+  'cahier_textes.parametrer',
+  'dashboard.progression.consulter',
 ] as const satisfies readonly PermissionKey[];
 
+/**
+ * Droits propres au rôle Professeur : ils ne s'attribuent pas à un poste du personnel (absents du
+ * catalogue des postes). Le professeur les reçoit par son rôle, limités à ses propres affectations.
+ */
+export const TEACHER_ROLE_PERMISSIONS = ['cahier_textes.saisir'] as const satisfies readonly PermissionKey[];
+
 // Les gardes API sont typés avec PermissionKey : toute extension de ce type
-// doit aussi être inscrite au catalogue, sinon le build échoue.
+// doit aussi être inscrite au catalogue (ou aux droits du rôle Professeur), sinon le build échoue.
 type CatalogueCoverage<T extends (typeof PERMISSION_KEYS)[number]> = T;
-export type CataloguedPermissionKey = CatalogueCoverage<PermissionKey>;
+export type CataloguedPermissionKey = CatalogueCoverage<Exclude<PermissionKey, (typeof TEACHER_ROLE_PERMISSIONS)[number]>>;
 
 const permissionKeySchema = z.enum(PERMISSION_KEYS);
 

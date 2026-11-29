@@ -24,7 +24,8 @@ describe('assemblage paginé des notes de direction', () => {
       ] });
     const repository = new EvaluationReviewRepository({ execute } as unknown as ConstructorParameters<typeof EvaluationReviewRepository>[0]);
     const result = await repository.list({ schoolYearId: id('10'), gradingPeriodId: id('06'), page: 1, pageSize: 20 });
-    expect(result.summary).toEqual({ evaluations: 2, grades: 1, missing: 3 });
+    // Point 4.5 : la synthèse porte aussi les notes chiffrées et celles ≥ 10/20 (absentes du jeu simulé : 0).
+    expect(result.summary).toEqual({ evaluations: 2, grades: 1, missing: 3, scored: 0, atLeastTen: 0 });
     expect(result.items).toHaveLength(2);
     expect(result.items[0]?.notes).toEqual(expect.arrayContaining([
       expect.objectContaining({ studentName: 'KOUASSI Awa', score: 14, maxScore: 20, comment: 'Bien' }),

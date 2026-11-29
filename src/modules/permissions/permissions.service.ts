@@ -9,7 +9,7 @@ type ClaimsCoreFields = {
   role: 'director' | 'super_admin' | 'staff' | 'teacher' | 'parent';
   schemaName: string;
 };
-import { PERMISSION_KEYS, STAFF_BASE_PERMISSIONS } from './permissions.types.js';
+import { PERMISSION_KEYS, STAFF_BASE_PERMISSIONS, TEACHER_ROLE_PERMISSIONS } from './permissions.types.js';
 import type { PermissionKey } from '../../shared/types/index.js';
 import { getPlanLimitsBySchemaName } from '../../shared/utils/users-limit.js';
 
@@ -37,9 +37,11 @@ const SUBSCRIPTION_PERMISSIONS = new Set<PermissionKey>([
   'subscriptions.revenue',
 ]);
 
+const ORDERED_PERMISSION_KEYS: readonly PermissionKey[] = [...PERMISSION_KEYS, ...TEACHER_ROLE_PERMISSIONS];
+
 const dedupePermissions = (permissions: readonly PermissionKey[]): PermissionKey[] => {
   const uniq = new Set<PermissionKey>(permissions);
-  return PERMISSION_KEYS.filter((key) => uniq.has(key));
+  return ORDERED_PERMISSION_KEYS.filter((key) => uniq.has(key));
 };
 
 const baseRolePermissions = (role: ClaimsCoreFields['role']): Set<PermissionKey> => {
@@ -49,6 +51,10 @@ const baseRolePermissions = (role: ClaimsCoreFields['role']): Set<PermissionKey>
 
   if (role === 'staff') {
     return new Set(STAFF_BASE_PERMISSIONS_SET);
+  }
+
+  if (role === 'teacher') {
+    return new Set<PermissionKey>(TEACHER_ROLE_PERMISSIONS);
   }
 
   return new Set();

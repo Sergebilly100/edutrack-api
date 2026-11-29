@@ -56,6 +56,16 @@ export const declareNoEvaluationBodySchema = z.object({
   gradingPeriodId: z.string().uuid(),
 });
 
+/** Relance du professeur : clôturer et valider les moyennes d'une matière avant la génération des bulletins. */
+export const subjectClosureReminderBodySchema = declareNoEvaluationBodySchema.extend({
+  force: z.boolean().optional().default(false),
+});
+
+export const subjectClosureRemindersQuerySchema = z.object({
+  classId: z.string().uuid(),
+  gradingPeriodId: z.string().uuid(),
+});
+
 export const claimIdParamsSchema = z.object({ id: z.string().uuid() });
 
 export type PublishBulkBody = z.infer<typeof publishBulkBodySchema>;

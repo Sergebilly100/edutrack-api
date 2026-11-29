@@ -15,9 +15,14 @@ import type {
   ParentGradeEvaluation,
   ParentGradeSubject,
   ParentNotification,
+  ParentNotificationType,
   ParentStudentSummary,
   ParentSubscriptionStatus,
 } from './parent-portal.types.js';
+
+const PARENT_FEED_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
+  'evaluation.planifiee', 'notes.disponibles', 'cahier.publie', 'daily_summary',
+]);
 
 /**
  * Bonus / malus d'un élève rangés sous leur matière. Un bonus rattaché à un devoir n'apparaît que si
@@ -201,14 +206,22 @@ export class ParentPortalService {
       const metadata = row.metadata && typeof row.metadata === 'object'
         ? row.metadata as Record<string, unknown>
         : {};
+      const isFeed = metadata.kind === 'parent_feed';
+      const feedType = isFeed && typeof metadata.feedType === 'string' && PARENT_FEED_NOTIFICATION_TYPES.has(metadata.feedType)
+        ? metadata.feedType as ParentNotificationType
+        : 'payment_reminder';
       return {
         id: row.id,
-        type: 'payment_reminder' as const,
+        type: feedType,
         message: row.message,
+        body: isFeed && typeof metadata.body === 'string' ? metadata.body : null,
+        link: isFeed && typeof metadata.link === 'string' ? metadata.link : null,
         createdAt: row.created_at,
         readAt: typeof metadata.read_at === 'string' ? metadata.read_at : null,
         studentId: typeof metadata.studentId === 'string' ? metadata.studentId : null,
-        studentName: typeof metadata.studentName === 'string' ? metadata.studentName : null,
+        studentName: typeof metadata.studentName === 'string'
+          ? metadata.studentName
+          : typeof metadata.studentFirstName === 'string' ? metadata.studentFirstName : null,
       };
     });
     return {

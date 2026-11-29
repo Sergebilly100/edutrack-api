@@ -1995,3 +1995,149 @@ export const reportCardVersions = tenant.table('report_card_versions', {
   revisionUnique: unique('report_card_versions_student_period_revision_unique').on(table.studentId, table.gradingPeriodId, table.revision),
   activeUnique: uniqueIndex('report_card_versions_one_active_unique').on(table.studentId, table.gradingPeriodId).where(sql`invalidated_at IS NULL`),
 }));
+
+// ── Cahier de textes (migration 0125) ──────────────────────────────────────
+// Statuts « à rédiger / en retard / à valider / publiée » calculés côté serveur :
+// src/shared/lesson-log/lesson-log-status.ts.
+
+export const lessonLogSettings = tenant.table('lesson_log_settings', {
+  id: integer('id').primaryKey().default(1),
+  lateThresholdHours: integer('late_threshold_hours').notNull().default(48),
+  validationRequired: boolean('validation_required').notNull().default(true),
+  autoReminderEnabled: boolean('auto_reminder_enabled').notNull().default(false),
+  autoReminderTime: varchar('auto_reminder_time', { length: 5 }).notNull().default('18:00'),
+  autoReminderLastRunOn: date('auto_reminder_last_run_on', { mode: 'string' }),
+  trackingStartDate: date('tracking_start_date', { mode: 'string' }).notNull().defaultNow(),
+  timezone: varchar('timezone', { length: 64 }).notNull().default('Africa/Abidjan'),
+  allowedMimeTypes: jsonb('allowed_mime_types').$type<string[]>().notNull(),
+  maxFileSizeMb: integer('max_file_size_mb').notNull().default(10),
+  maxFilesPerEntry: integer('max_files_per_entry').notNull().default(5),
+  contentSuggestions: jsonb('content_suggestions').$type<string[]>().notNull(),
+  quietHoursStart: varchar('quiet_hours_start', { length: 5 }).notNull().default('20:00'),
+  quietHoursEnd: varchar('quiet_hours_end', { length: 5 }).notNull().default('07:00'),
+  digestTimes: jsonb('digest_times').$type<string[]>().notNull(),
+  dailyCapPerChild: integer('daily_cap_per_child').notNull().default(6),
+  evaluationGroupMinutes: integer('evaluation_group_minutes').notNull().default(60),
+  updatedBy: uuid('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const lessonLogEntries = tenant.table(
+  'lesson_log_entries',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    schoolYearId: uuid('school_year_id').notNull().references(() => schoolYears.id, { onDelete: 'cascade' }),
+    gradingPeriodId: uuid('grading_period_id').references(() => gradingPeriods.id, { onDelete: 'set null' }),
+    classId: uuid('class_id').notNull().references(() => classes.id, { onDelete: 'cascade' }),
+    subjectId: uuid('subject_id').references(() => subjects.id, { onDelete: 'set null' }),
+    subjectName: varchar('subject_name', { length: 100 }).notNull(),
+    teacherId: uuid('teacher_id').notNull().references(() => teachers.id, { onDelete: 'cascade' }),
+    scheduleId: uuid('schedule_id').notNull().references(() => schedules.id, { onDelete: 'cascade' }),
+    sessionDate: date('session_date', { mode: 'string' }).notNull(),
+    startTime: time('start_time').notNull(),
+    endTime: time('end_time').notNull(),
+    content: text('content').notNull().default(''),
+    homeworkType: varchar('homework_type', { length: 20 }),
+    homeworkDescription: text('homework_description'),
+    homeworkDueDate: date('homework_due_date', { mode: 'string' }),
+    status: varchar('status', { length: 12 }).notNull().default('draft'),
+    groupId: uuid('group_id'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true, mode: 'date' }),
+    publishedAt: timestamp('published_at', { withTimezone: true, mode: 'date' }),
+    validatedBy: uuid('validated_by'),
+    validatedAt: timestamp('validated_at', { withTimezone: true, mode: 'date' }),
+    correctionRequestedBy: uuid('correction_requested_by'),
+    correctionRequestedAt: timestamp('correction_requested_at', { withTimezone: true, mode: 'date' }),
+    correctionComment: text('correction_comment'),
+    modifiedAfterPublication: boolean('modified_after_publication').notNull().default(false),
+    archivedAt: timestamp('archived_at', { withTimezone: true, mode: 'date' }),
+    archivedBy: uuid('archived_by'),
+    deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'date' }),
+    deletedBy: uuid('deleted_by'),
+    createdBy: uuid('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => ({
+    lessonLogEntriesSessionUnique: uniqueIndex('lesson_log_entries_session_unique')
+      .on(table.scheduleId, table.sessionDate)
+      .where(sql`${table.deletedAt} IS NULL AND ${table.archivedAt} IS NULL`),
+    lessonLogEntriesClassDateIdx: index('idx_lesson_log_entries_class_date').on(table.classId, table.sessionDate),
+    lessonLogEntriesTeacherDateIdx: index('idx_lesson_log_entries_teacher_date').on(table.teacherId, table.sessionDate),
+    lessonLogEntriesYearPeriodIdx: index('idx_lesson_log_entries_year_period').on(table.schoolYearId, table.gradingPeriodId),
+    lessonLogEntriesStatus: check('lesson_log_entries_status', sql`${table.status} IN ('draft', 'submitted', 'published')`),
+  })
+);
+
+export const lessonLogAttachments = tenant.table('lesson_log_attachments', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  entryId: uuid('entry_id').notNull().references(() => lessonLogEntries.id, { onDelete: 'cascade' }),
+  storageKey: text('storage_key').notNull(),
+  fileName: varchar('file_name', { length: 255 }).notNull(),
+  mimeType: varchar('mime_type', { length: 64 }).notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  uploadedBy: uuid('uploaded_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'date' }),
+});
+
+export const lessonLogReminders = tenant.table('lesson_log_reminders', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  scheduleId: uuid('schedule_id').notNull().references(() => schedules.id, { onDelete: 'cascade' }),
+  sessionDate: date('session_date', { mode: 'string' }).notNull(),
+  teacherId: uuid('teacher_id').notNull().references(() => teachers.id, { onDelete: 'cascade' }),
+  template: varchar('template', { length: 20 }).notNull().default('courteous'),
+  message: text('message').notNull(),
+  status: varchar('status', { length: 12 }).notNull().default('sent'),
+  isAutomatic: boolean('is_automatic').notNull().default(false),
+  scheduledFor: timestamp('scheduled_for', { withTimezone: true, mode: 'date' }),
+  sentAt: timestamp('sent_at', { withTimezone: true, mode: 'date' }),
+  sentBy: uuid('sent_by'),
+  batchId: uuid('batch_id'),
+  notificationId: uuid('notification_id'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const lessonLogAudit = tenant.table('lesson_log_audit', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  entryId: uuid('entry_id').notNull(),
+  action: varchar('action', { length: 40 }).notNull(),
+  actorId: uuid('actor_id').notNull(),
+  actorRole: varchar('actor_role', { length: 20 }).notNull(),
+  details: jsonb('details'),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});
+
+export const parentNotificationEvents = tenant.table(
+  'parent_notification_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    type: varchar('type', { length: 32 }).notNull(),
+    itemId: uuid('item_id').notNull(),
+    parentId: uuid('parent_id').notNull().references(() => parents.id, { onDelete: 'cascade' }),
+    studentId: uuid('student_id').notNull().references(() => students.id, { onDelete: 'cascade' }),
+    dedupKey: varchar('dedup_key', { length: 200 }).notNull(),
+    payload: jsonb('payload').notNull(),
+    sendAfter: timestamp('send_after', { withTimezone: true, mode: 'date' }).notNull(),
+    immediate: boolean('immediate').notNull().default(false),
+    status: varchar('status', { length: 12 }).notNull().default('pending'),
+    statusReason: varchar('status_reason', { length: 40 }),
+    notificationId: uuid('notification_id'),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true, mode: 'date' }),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (table) => ({
+    parentNotificationEventsDedupUnique: unique('parent_notification_events_dedup_unique').on(table.dedupKey),
+    parentNotificationEventsDueIdx: index('idx_parent_notification_events_due').on(table.status, table.sendAfter),
+    parentNotificationEventsItemIdx: index('idx_parent_notification_events_item').on(table.type, table.itemId),
+  })
+);
+
+export const parentNotificationPreferences = tenant.table('parent_notification_preferences', {
+  parentId: uuid('parent_id').primaryKey().references(() => parents.id, { onDelete: 'cascade' }),
+  evaluations: boolean('evaluations').notNull().default(true),
+  grades: boolean('grades').notNull().default(true),
+  lessonLog: boolean('lesson_log').notNull().default(true),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+});

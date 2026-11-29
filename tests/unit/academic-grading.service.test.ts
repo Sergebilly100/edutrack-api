@@ -50,6 +50,10 @@ const repository = {
   countMissingScheduledGrades: vi.fn(),
   upsertCompletion: vi.fn(),
   createEvaluation: vi.fn(),
+  // Notifications parents (outbox) : sans effet dans ces tests de règles de saisie.
+  enqueueEvaluationPlanned: vi.fn(async () => undefined),
+  cancelEvaluationFeed: vi.fn(async () => undefined),
+  enqueueGradesAvailableIfComplete: vi.fn(async () => undefined),
   findEvaluation: vi.fn(),
   activeCorrectionClaimId: vi.fn(),
   appendAudit: vi.fn(),

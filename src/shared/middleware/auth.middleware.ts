@@ -239,6 +239,31 @@ export const requireTeacher = async (
   request.claims = claims;
 };
 
+/** Professeur AVEC le droit demandé (droits du rôle Professeur, ex. `cahier_textes.saisir`). */
+export const requireTeacherPermission =
+  (permission: PermissionKey) =>
+  async (request: FastifyRequest, reply: FastifyReply): Promise<GuardResult> => {
+    await authenticateRequest(request, reply);
+    if (reply.sent) {
+      return;
+    }
+
+    const claims = request.auth;
+    if (!claims) {
+      return unauthorized(reply, 'Unauthorized');
+    }
+
+    if (claims.role !== 'teacher') {
+      return forbidden(reply, 'Forbidden');
+    }
+
+    if (!request.permissions?.has(permission)) {
+      return forbidden(reply, `Permission ${permission} required`);
+    }
+
+    request.claims = claims;
+  };
+
 export const requireTeacherOrDirector = async (
   request: FastifyRequest,
   reply: FastifyReply

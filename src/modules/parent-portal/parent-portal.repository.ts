@@ -123,6 +123,12 @@ type ParentNotificationRow = {
   metadata: unknown;
 };
 
+/**
+ * Cloche du parent : relances de paiement + fil pédagogique (évaluations, notes, cahier de textes),
+ * notifications `custom` / kind = 'parent_feed' créées par la tâche `parent-feed`.
+ */
+const PARENT_NOTIFICATION_FILTER = sql`(type = 'payment_reminder' OR (type = 'custom' AND metadata->>'kind' = 'parent_feed'))`;
+
 export class ParentPortalRepository {
   constructor(private readonly db: TenantDb) {}
 
@@ -422,7 +428,7 @@ export class ParentPortalRepository {
       FROM notifications_log
       WHERE recipient_id = ${parentId}::uuid
         AND channel = 'in_app'
-        AND type = 'payment_reminder'
+        AND ${PARENT_NOTIFICATION_FILTER}
       ORDER BY created_at DESC
       LIMIT ${limit}
     `);
@@ -435,7 +441,7 @@ export class ParentPortalRepository {
       FROM notifications_log
       WHERE recipient_id = ${parentId}::uuid
         AND channel = 'in_app'
-        AND type = 'payment_reminder'
+        AND ${PARENT_NOTIFICATION_FILTER}
         AND metadata->>'read_at' IS NULL
     `);
     return result.rows[0]?.count ?? 0;
@@ -448,7 +454,7 @@ export class ParentPortalRepository {
       WHERE id = ${notificationId}::uuid
         AND recipient_id = ${parentId}::uuid
         AND channel = 'in_app'
-        AND type = 'payment_reminder'
+        AND ${PARENT_NOTIFICATION_FILTER}
       LIMIT 1
     `);
     return result.rows.length > 0;
@@ -468,7 +474,7 @@ export class ParentPortalRepository {
       SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('read_at', NOW()::text)
       WHERE recipient_id = ${parentId}::uuid
         AND channel = 'in_app'
-        AND type = 'payment_reminder'
+        AND ${PARENT_NOTIFICATION_FILTER}
     `);
   }
 

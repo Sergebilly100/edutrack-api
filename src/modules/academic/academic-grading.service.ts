@@ -681,6 +681,7 @@ export class AcademicGradingService {
     const teacherId = await this.teacherIdForUser(userId);
     await this.assertEvaluationScope(input, teacherId);
     const evaluation = await this.repository.createEvaluation(input, teacherId);
+    await this.repository.enqueueEvaluationPlanned(evaluation, false);
     const claimId = await this.repository.activeCorrectionClaimId(input.classId, input.subjectId, input.gradingPeriodId);
     await this.repository.appendAudit({
       actorUserId: userId, classId: input.classId, subjectId: input.subjectId,
@@ -758,6 +759,7 @@ export class AcademicGradingService {
       await this.assertSubjectOpen(evaluation.classId, evaluation.subjectId, evaluation.gradingPeriodId);
     }
     const updated = await this.repository.updateEvaluation(evaluationId, { label, coefficient, evaluationDate, lessonSlotId });
+    if (evaluationDate !== evaluation.evaluationDate) await this.repository.enqueueEvaluationPlanned(updated, true);
     await this.repository.appendAudit({
       actorUserId: userId, classId: evaluation.classId, subjectId: evaluation.subjectId,
       gradingPeriodId: evaluation.gradingPeriodId, evaluationId,
@@ -791,6 +793,7 @@ export class AcademicGradingService {
       operation: 'evaluation_deleted', oldValue: { evaluation, grades, detachedAdjustments }, newValue: null,
     });
     await this.repository.deleteEvaluation(evaluationId);
+    await this.repository.cancelEvaluationFeed(evaluationId);
     await this.recalculateEvaluationStudents(grades.map((grade) => grade.studentId), evaluation.gradingPeriodId, evaluation.subjectId);
     return { deleted: true, deletedGrades: grades.length };
   }
@@ -843,6 +846,7 @@ export class AcademicGradingService {
       oldValue, newValue: grade ? { score: grade.score, maxScore: grade.maxScore, comment: grade.comment } : input.status ? { status: input.status } : null,
     });
     const averages = await this.recalculateStudentPeriod(input.studentId, evaluation.gradingPeriodId, evaluation.subjectId);
+    if (input.score !== null || input.status) await this.repository.enqueueGradesAvailableIfComplete(evaluation);
     if (claimId) await this.repository.appendAudit({
       actorUserId: userId, classId: evaluation.classId, subjectId: evaluation.subjectId,
       gradingPeriodId: evaluation.gradingPeriodId, evaluationId, studentId: input.studentId,

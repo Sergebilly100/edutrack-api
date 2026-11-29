@@ -170,3 +170,38 @@ describe('période pendant une réclamation sur des bulletins déjà générés'
     });
   });
 });
+
+describe('relance « clôturez vos moyennes » depuis la page Bulletins', () => {
+  it('notifie le professeur affecté, refuse un doublon sous 24 h sauf confirmation et une matière déjà validée', async () => {
+    await withTenant(async (tx, ids) => {
+      const service = new ReportCardsService(new ReportCardsRepository(tx));
+      const input = { classId: ids.klass, subjectId: ids.maths, gradingPeriodId: ids.t1, force: false };
+
+      const sent = await service.remindSubjectClosure(input);
+      expect(sent).toMatchObject({ subjectId: ids.maths, recipients: 1 });
+      const notifications = (await tx.execute<{ recipient_id: string; message: string; kind: string; url: string }>(sql`
+        SELECT recipient_id::text, message, metadata->>'kind' AS kind, metadata->>'url' AS url FROM notifications_log
+        WHERE metadata->>'kind' = 'subject_closure_reminder'`)).rows;
+      expect(notifications).toEqual([expect.objectContaining({ recipient_id: ids.teacherUser, kind: 'subject_closure_reminder', url: '/academic/calculation' })]);
+      expect(notifications[0]!.message).toContain('Mathématiques en 6e A (Trimestre 1)');
+      expect(await service.listSubjectClosureReminders(ids.klass, ids.t1)).toEqual([{ subjectId: ids.maths, lastReminderAt: sent.lastReminderAt }]);
+
+      // Doublon : refusé sous 24 h ; même confirmé, refusé dans la minute.
+      await expect(service.remindSubjectClosure(input)).rejects.toMatchObject({ code: 'REMINDER_TOO_SOON' });
+      await expect(service.remindSubjectClosure({ ...input, force: true })).rejects.toMatchObject({ code: 'REMINDER_TOO_SOON' });
+      await tx.execute(sql`UPDATE notifications_log SET created_at = NOW() - INTERVAL '2 hours' WHERE metadata->>'kind' = 'subject_closure_reminder'`);
+      await expect(service.remindSubjectClosure(input)).rejects.toMatchObject({ code: 'REMINDER_TOO_SOON' });
+      await expect(service.remindSubjectClosure({ ...input, force: true })).resolves.toMatchObject({ recipients: 1 });
+
+      // Matière validée : plus rien à relancer.
+      await tx.execute(sql`INSERT INTO class_subject_completion (class_id, subject_id, grading_period_id, status, completed_at)
+        VALUES (${ids.klass}::uuid, ${ids.english}::uuid, ${ids.t1}::uuid, 'completed', now())`);
+      await expect(service.remindSubjectClosure({ ...input, subjectId: ids.english })).rejects.toMatchObject({ code: 'SUBJECT_AVERAGES_VALIDATED' });
+
+      // Aucun professeur actif affecté : refus explicite.
+      await tx.execute(sql`UPDATE teachers SET is_blocked = true WHERE id = ${ids.teacher}::uuid`);
+      await tx.execute(sql`UPDATE notifications_log SET created_at = NOW() - INTERVAL '2 days' WHERE metadata->>'kind' = 'subject_closure_reminder'`);
+      await expect(service.remindSubjectClosure(input)).rejects.toMatchObject({ code: 'NO_ACTIVE_TEACHER' });
+    });
+  });
+});

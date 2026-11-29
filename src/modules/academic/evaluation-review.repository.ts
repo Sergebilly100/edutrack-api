@@ -122,7 +122,7 @@ export class EvaluationReviewRepository {
     const policy = rows(await this.db.execute<{ grace_days: number; late_days: number }>(sql`
       SELECT evaluation_grace_days AS grace_days, evaluation_late_days AS late_days
       FROM public.tenants WHERE schema_name = current_schema() LIMIT 1`))[0] ?? { grace_days: 7, late_days: 14 };
-    const summary = rows(await this.db.execute<{ evaluation_count: string; grade_count: string; missing_count: string }>(sql`
+    const summary = rows(await this.db.execute<{ evaluation_count: string; grade_count: string; missing_count: string; scored_count: string; at_least_ten_count: string }>(sql`
       WITH scoped AS (
         SELECT e.id, e.class_id, e.grading_period_id FROM evaluations e JOIN classes c ON c.id = e.class_id
         JOIN subjects s ON s.id = e.subject_id WHERE ${filter}
@@ -147,11 +147,30 @@ export class EvaluationReviewRepository {
         JOIN scoped e ON e.id = eg.evaluation_id
         JOIN eligible en ON en.student_id = eg.student_id AND en.class_id = e.class_id
         GROUP BY eg.evaluation_id
+      ), scores AS (
+        -- Notes ≥ 10/20 (hors Absent/Dispensé) : note retenue = note + bonus/malus du devoir, bornée au barème,
+        -- même règle que la carte « Progression pédagogique » du tableau de bord.
+        SELECT COUNT(*) AS scored_count,
+          COUNT(*) FILTER (WHERE (LEAST(g.max_score::numeric, GREATEST(0::numeric, g.score::numeric + COALESCE(bonus.points, 0)))
+            / NULLIF(g.max_score::numeric, 0)) * 20 >= 10) AS at_least_ten_count
+        FROM evaluation_grades g
+        JOIN scoped e ON e.id = g.evaluation_id
+        JOIN eligible en ON en.student_id = g.student_id AND en.class_id = e.class_id
+        LEFT JOIN LATERAL (
+          SELECT SUM(ga.points)::numeric AS points FROM grade_adjustments ga
+          WHERE ga.evaluation_id = g.evaluation_id AND ga.student_id = g.student_id AND ga.applies_to = 'evaluation'
+        ) bonus ON true
       )
       SELECT COUNT(*)::text AS evaluation_count, COALESCE(SUM(COALESCE(graded.grade_count, 0)), 0)::text AS grade_count,
-        COALESCE(SUM(GREATEST(COALESCE(enrolled.student_count, 0) - COALESCE(graded.grade_count, 0), 0)), 0)::text AS missing_count
+        COALESCE(SUM(GREATEST(COALESCE(enrolled.student_count, 0) - COALESCE(graded.grade_count, 0), 0)), 0)::text AS missing_count,
+        (SELECT scored_count FROM scores)::text AS scored_count,
+        (SELECT at_least_ten_count FROM scores)::text AS at_least_ten_count
       FROM scoped e LEFT JOIN enrolled ON enrolled.class_id = e.class_id AND enrolled.grading_period_id = e.grading_period_id
       LEFT JOIN graded ON graded.evaluation_id = e.id`))[0]!;
+    const summaryPayload = {
+      evaluations: Number(summary.evaluation_count), grades: Number(summary.grade_count), missing: Number(summary.missing_count),
+      scored: Number(summary.scored_count ?? 0), atLeastTen: Number(summary.at_least_ten_count ?? 0),
+    };
     const evaluations = rows(await this.db.execute<{
       id: string; label: string; evaluation_date: string | null; type: 'scheduled' | 'spontaneous'; coefficient: string;
       subject_id: string; subject_name: string; teacher_id: string; teacher_name: string; teacher_matricule: string | null;
@@ -197,7 +216,7 @@ export class EvaluationReviewRepository {
           ELSE 4 END ASC,
         e.evaluation_date ASC NULLS LAST`}, e.created_at DESC, e.id DESC
       LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`));
-    if (!evaluations.length) return { items: [], summary: { evaluations: Number(summary.evaluation_count), grades: Number(summary.grade_count), missing: Number(summary.missing_count) }, policy: { graceDays: policy.grace_days, lateDays: policy.late_days }, page, pageSize, total: Number(summary.evaluation_count) };
+    if (!evaluations.length) return { items: [], summary: summaryPayload, policy: { graceDays: policy.grace_days, lateDays: policy.late_days }, page, pageSize, total: Number(summary.evaluation_count) };
     const ids = evaluations.map((item) => item.id);
     const notes = rows(await this.db.execute<{
       evaluation_id: string; student_id: string; first_name: string; last_name: string; matricule: string | null;
@@ -230,7 +249,7 @@ export class EvaluationReviewRepository {
         teacher: { id: e.teacher_id, name: e.teacher_name, matricule: e.teacher_matricule }, class: { id: e.class_id, name: e.class_name },
         level: { id: e.level_id, name: e.level_name }, period: { id: e.period_id, name: e.period_name },
         notes: notesByEvaluation.get(e.id) ?? [] })),
-      summary: { evaluations: Number(summary.evaluation_count), grades: Number(summary.grade_count), missing: Number(summary.missing_count) },
+      summary: summaryPayload,
       policy: { graceDays: policy.grace_days, lateDays: policy.late_days },
       page, pageSize, total: Number(summary.evaluation_count),
     };

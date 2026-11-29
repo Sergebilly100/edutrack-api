@@ -249,6 +249,44 @@ export class ReportCardsRepository {
     }
   }
 
+  /** Relances « clôturez vos moyennes » de la classe sur la période : dernière date par matière. */
+  async listSubjectClosureReminders(classId: string, gradingPeriodId: string): Promise<Array<{ subjectId: string; lastReminderAt: string }>> {
+    const result = await this.db.execute<{ subject_id: string; last_reminder_at: Date }>(sql`
+      SELECT metadata->>'subjectId' AS subject_id, MAX(created_at) AS last_reminder_at
+      FROM notifications_log
+      WHERE channel = 'in_app' AND type = 'custom' AND metadata->>'kind' = 'subject_closure_reminder'
+        AND metadata->>'classId' = ${classId} AND metadata->>'gradingPeriodId' = ${gradingPeriodId}
+      GROUP BY metadata->>'subjectId'
+    `);
+    return getRows<{ subject_id: string; last_reminder_at: Date }>(result)
+      .map((row) => ({ subjectId: row.subject_id, lastReminderAt: new Date(row.last_reminder_at).toISOString() }));
+  }
+
+  async findSubjectName(subjectId: string): Promise<string | null> {
+    const result = await this.db.execute<{ name: string }>(sql`SELECT name FROM subjects WHERE id = ${subjectId}::uuid LIMIT 1`);
+    return getRows<{ name: string }>(result)[0]?.name ?? null;
+  }
+
+  /**
+   * Notification in-app « clôturez vos moyennes » (même canal que les relances de saisie), une ligne par
+   * professeur affecté ; la date de la relance sert d'anti-doublon et s'affiche côté direction.
+   */
+  async insertSubjectClosureReminders(input: {
+    classId: string; subjectId: string; gradingPeriodId: string; teacherUserIds: string[]; message: string;
+  }): Promise<string> {
+    let createdAt = new Date().toISOString();
+    for (const teacherUserId of input.teacherUserIds) {
+      const result = await this.db.execute<{ created_at: Date }>(sql`
+        INSERT INTO notifications_log (type, channel, recipient_id, recipient_phone, message, status, related_id, metadata, sent_at)
+        VALUES ('custom', 'in_app', ${teacherUserId}::uuid, '', ${input.message}, 'sent', ${input.subjectId}::uuid,
+          ${JSON.stringify({ kind: 'subject_closure_reminder', url: '/academic/calculation', classId: input.classId, subjectId: input.subjectId, gradingPeriodId: input.gradingPeriodId })}::jsonb, NOW())
+        RETURNING created_at
+      `);
+      createdAt = new Date(getRows<{ created_at: Date }>(result)[0]!.created_at).toISOString();
+    }
+    return createdAt;
+  }
+
   async cancelClaim(claimId: string, userId: string, oldStatus: string): Promise<void> {
     await this.db.execute(sql`
       UPDATE report_card_claims SET status = 'cancelled', cancelled_at = now()

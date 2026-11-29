@@ -286,6 +286,47 @@ export class ReportCardsService {
   }
 
   /**
+   * Relance du professeur : ses moyennes de la matière ne sont pas validées, la classe ne peut pas générer
+   * ses bulletins. Anti-doublon : 60 s minimum, 24 h sauf confirmation (force).
+   */
+  async remindSubjectClosure(input: { classId: string; subjectId: string; gradingPeriodId: string; force: boolean }) {
+    return this.repository.transaction(async (repository) => {
+      await repository.lockClassPeriod(input.classId, input.gradingPeriodId);
+      const klass = await repository.findClassContext(input.classId);
+      const period = await repository.findGradingPeriod(input.gradingPeriodId);
+      const subjectName = await repository.findSubjectName(input.subjectId);
+      if (!klass || !period || !subjectName || klass.schoolYearId !== period.schoolYearId
+        || !(await repository.subjectBelongsToClass(input.classId, input.subjectId))) {
+        throw new ReportCardsModuleError('Classe, matière ou période incohérente', 400, 'COMPLETION_SCOPE_MISMATCH');
+      }
+      await new ReportCardsService(repository).assertYearEditable(klass.schoolYearId);
+      if ((await repository.getCardsPhase(input.classId, input.gradingPeriodId)) !== 'before') {
+        throw new ReportCardsModuleError('Les bulletins de cette classe sont déjà générés : ouvrez une réclamation', 409, 'CARDS_ALREADY_GENERATED');
+      }
+      if (await repository.isSubjectCompleted(input.classId, input.subjectId, input.gradingPeriodId)) {
+        throw new ReportCardsModuleError('Les moyennes de cette matière sont déjà validées', 409, 'SUBJECT_AVERAGES_VALIDATED');
+      }
+      const teacherUserIds = await repository.listClaimTeacherUserIds(input.classId, input.subjectId);
+      if (teacherUserIds.length === 0) {
+        throw new ReportCardsModuleError('Aucun professeur actif n’est affecté à cette matière dans la classe', 409, 'NO_ACTIVE_TEACHER');
+      }
+      const previous = (await repository.listSubjectClosureReminders(input.classId, input.gradingPeriodId))
+        .find((reminder) => reminder.subjectId === input.subjectId);
+      const elapsedMs = previous ? Date.now() - new Date(previous.lastReminderAt).getTime() : Number.POSITIVE_INFINITY;
+      if (elapsedMs < 60_000 || (elapsedMs < 24 * 60 * 60_000 && !input.force)) {
+        throw new ReportCardsModuleError('Le professeur a déjà été relancé il y a moins de 24 h', 409, 'REMINDER_TOO_SOON');
+      }
+      const message = `Bonjour, la direction attend la validation de vos moyennes de ${subjectName} en ${klass.name} (${period.label}) pour générer les bulletins. Pourriez-vous les calculer puis les valider dans l’application dès que possible ? Merci !`;
+      const lastReminderAt = await repository.insertSubjectClosureReminders({ ...input, teacherUserIds, message });
+      return { subjectId: input.subjectId, lastReminderAt, recipients: teacherUserIds.length };
+    });
+  }
+
+  async listSubjectClosureReminders(classId: string, gradingPeriodId: string) {
+    return this.repository.listSubjectClosureReminders(classId, gradingPeriodId);
+  }
+
+  /**
    * Clôture une réclamation dont le professeur a répondu, avant génération des bulletins : la
    * direction prend acte. Après génération, la réclamation se termine à la republication.
    */

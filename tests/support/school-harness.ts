@@ -495,6 +495,8 @@ const initApp = async (): Promise<FastifyInstance> => {
     { default: documentsController },
     { default: schoolIdentityController },
     { default: pushController },
+    { default: lessonLogController },
+    { default: parentFeedController },
   ] = await Promise.all([
     import('../../src/modules/auth/auth.controller.js'),
     import('../../src/modules/academic/academic.controller.js'),
@@ -524,6 +526,8 @@ const initApp = async (): Promise<FastifyInstance> => {
     import('../../src/modules/documents/documents.controller.js'),
     import('../../src/modules/permissions/school-identity.controller.js'),
     import('../../src/modules/push/push.controller.js'),
+    import('../../src/modules/lesson-log/lesson-log.controller.js'),
+    import('../../src/modules/parent-feed/parent-feed.controller.js'),
   ]);
 
   const testApp = Fastify({ logger: false });
@@ -588,6 +592,8 @@ const initApp = async (): Promise<FastifyInstance> => {
   testApp.register(documentsController);
   testApp.register(schoolIdentityController);
   testApp.register(pushController);
+  testApp.register(lessonLogController);
+  testApp.register(parentFeedController);
 
   // Keep one port for this app's lifetime. Supertest's per-request listen/close
   // otherwise lets pooled HTTP sockets hit an app from a previous test file.

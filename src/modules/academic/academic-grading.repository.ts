@@ -2,6 +2,8 @@ import { sql } from 'drizzle-orm';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
 import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import { teacherClassRelation } from '../../shared/database/teacher-class-relation.js';
+import { cancelParentFeedItem, enqueueParentFeed, listClassStudentIdsForFeed } from '../../shared/parent-feed/parent-feed-outbox.js';
+import { todayInBusinessTimezone } from '../../shared/utils/business-time.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { getPeriodCapabilities } from './grading-period-capabilities.js';
@@ -897,6 +899,60 @@ export class AcademicGradingRepository {
     `);
     const row = rows(result)[0];
     return row ? mapEvaluation(row) : null;
+  }
+
+  // ── Notifications parents (outbox partagée, même transaction que l'action) ──
+
+  /** « Évaluation prévue / déplacée » : devoir programmé daté d'aujourd'hui ou plus tard. */
+  async enqueueEvaluationPlanned(evaluation: EvaluationItem, moved: boolean): Promise<void> {
+    if (evaluation.type !== 'scheduled' || !evaluation.evaluationDate) return;
+    if (evaluation.evaluationDate < todayInBusinessTimezone()) {
+      await cancelParentFeedItem(this.db, { type: 'evaluation.planifiee', itemId: evaluation.id });
+      return;
+    }
+    const subject = await this.findSubject(evaluation.subjectId);
+    await enqueueParentFeed(this.db, {
+      type: 'evaluation.planifiee',
+      itemId: evaluation.id,
+      studentIds: await listClassStudentIdsForFeed(this.db, evaluation.classId),
+      payload: { subjectName: subject?.name ?? 'Évaluation', date: evaluation.evaluationDate, moved },
+    });
+  }
+
+  async cancelEvaluationFeed(evaluationId: string): Promise<void> {
+    await cancelParentFeedItem(this.db, { type: 'evaluation.planifiee', itemId: evaluationId });
+    await cancelParentFeedItem(this.db, { type: 'notes.disponibles', itemId: evaluationId });
+  }
+
+  /**
+   * « Nouvelle note disponible » : la saisie du devoir est terminée, c'est-à-dire que chaque élève
+   * inscrit a une note ou un statut Absent/Dispensé. C'est la règle qui rend le devoir visible au
+   * portail parent (parent-portal.repository, F2-U3-02). Annoncé une seule fois par devoir.
+   */
+  async enqueueGradesAvailableIfComplete(evaluation: EvaluationItem): Promise<void> {
+    if (evaluation.type !== 'scheduled') return;
+    const result = await this.db.execute<{ expected: number; missing: number }>(sql`
+      SELECT COUNT(*)::int AS expected,
+        COUNT(*) FILTER (WHERE NOT EXISTS (
+          SELECT 1 FROM evaluation_grades g WHERE g.evaluation_id = ${evaluation.id}::uuid AND g.student_id = s.id
+        ) AND NOT EXISTS (
+          SELECT 1 FROM evaluation_grade_statuses gs WHERE gs.evaluation_id = ${evaluation.id}::uuid AND gs.student_id = s.id
+        ))::int AS missing
+      FROM students s
+      INNER JOIN classes c ON c.id = ${evaluation.classId}::uuid
+      WHERE s.is_active = true AND s.lifecycle_status = 'active'
+        AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+    `);
+    const counts = rows(result)[0];
+    if (!counts || counts.expected === 0 || counts.missing > 0) return;
+    const subject = await this.findSubject(evaluation.subjectId);
+    await enqueueParentFeed(this.db, {
+      type: 'notes.disponibles',
+      itemId: evaluation.id,
+      studentIds: await listClassStudentIdsForFeed(this.db, evaluation.classId),
+      payload: { subjectName: subject?.name ?? 'Évaluation', date: evaluation.evaluationDate },
+      onlyIfNew: true,
+    });
   }
 
   async studentBelongsToClass(studentId: string, classId: string): Promise<boolean> {
