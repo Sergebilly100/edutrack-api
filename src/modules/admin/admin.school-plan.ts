@@ -218,7 +218,7 @@ export const writeSchoolPlan = async (
       updated_at = NOW()
   `);
 
-  // Commission lue après l'écriture : hors plan 3, c'est la commission conservée.
+  // Commission lue après l'écriture : hors plan Medium, c'est la commission conservée.
   const fromSchoolCreation = effectiveFrom === 'school_creation';
   const fromNextMonth = effectiveFrom === 'next_month';
   const billedFrom = options.billedFrom ? options.billedFrom.toISOString().slice(0, 10) : null;

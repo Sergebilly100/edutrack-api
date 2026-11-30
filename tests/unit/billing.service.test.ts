@@ -583,7 +583,7 @@ describe('BillingService', () => {
       );
       repository.getSalaryPaymentsSummary.mockResolvedValue(makePaymentSummary({ paid_hours: '8' }));
       repository.createVacatairePartialPaymentAtomic.mockRejectedValue(
-        new Error('insufficient remaining hours')
+        new Error('Paiement impossible : heures restantes insuffisantes ou fiche de salaire introuvable.')
       );
 
       await expect(
@@ -649,7 +649,7 @@ describe('BillingService', () => {
       );
       repository.getSalaryPaymentsSummary.mockResolvedValue(makePaymentSummary({ paid_hours: '10' }));
       repository.createVacatairePartialPaymentAtomic.mockRejectedValue(
-        new Error('insufficient remaining hours')
+        new Error('Paiement impossible : heures restantes insuffisantes ou fiche de salaire introuvable.')
       );
 
       await expect(

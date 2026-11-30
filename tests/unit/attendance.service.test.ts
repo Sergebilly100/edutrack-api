@@ -1,3 +1,4 @@
+import { deriveRoomManualCode } from '../../src/shared/utils/room-manual-code.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const eventMocks = vi.hoisted(() => ({
@@ -93,6 +94,8 @@ const repository = {
   upsertCheckIn: vi.fn(),
   getSchoolFeatureFlags: vi.fn(),
   findRoomByToken: vi.fn(),
+  listRoomTokens: vi.fn(),
+  logQrInvalidAlert: vi.fn(),
   ensureAttendanceRecord: vi.fn(),
   recordQrScan: vi.fn(),
   incrementRoomQrScanCount: vi.fn(),
@@ -318,6 +321,50 @@ describe('attendance.service', () => {
         roomMismatch: true,
       })
     );
+  });
+
+  it('saisie manuelle : le code de secours (8 caractères) est converti en jeton et valide la salle prévue', async () => {
+    const roomToken = 'a'.repeat(64);
+    const printed = deriveRoomManualCode(roomToken);
+    vi.setSystemTime(new Date('2026-04-14T07:35:00.000Z'));
+    repository.findTeacherByUserId.mockResolvedValue({ id: 'teacher-1' });
+    repository.findScheduleContextForTeacher.mockResolvedValue({
+      scheduleId: 'schedule-1', teacherId: 'teacher-1', teacherName: 'Teacher 1', className: '3eme A', subject: 'Maths',
+      plannedRoomId: 'room-1', plannedRoomName: 'A1', plannedRoomToken: roomToken, timeSlotId: 'slot-1', slotLabel: '07h30-09h00',
+      slotStartTime: '07:30:00', slotEndTime: '09:00:00',
+    });
+    repository.listRoomTokens.mockResolvedValue([{ id: 'room-0', name: 'B2', qr_token: 'b'.repeat(64) }, { id: 'room-1', name: 'A1', qr_token: roomToken }]);
+    repository.ensureAttendanceRecord.mockResolvedValue(undefined);
+    repository.recordQrScan.mockResolvedValue(undefined);
+
+    const service = new AttendanceService(repository as never);
+    // Saisie en minuscules avec un tiret, comme un professeur la recopierait.
+    const typed = `${printed.slice(0, 4)}-${printed.slice(4)}`.toLowerCase();
+    const result = await service.qrScan(
+      { qrToken: typed, scanType: 'start', scheduleId: 'schedule-1', date: '2026-04-14' },
+      { schemaName: 'school_sainte_marie', userId: 'user-1' }
+    );
+
+    expect(result).toMatchObject({ valid: true, roomMismatch: false });
+    expect(repository.recordQrScan).toHaveBeenCalledWith(expect.objectContaining({ scannedRoomId: 'room-1', roomMismatch: false }));
+    expect(repository.findRoomByToken).not.toHaveBeenCalled();
+  });
+
+  it('saisie manuelle : un code qui ne correspond à aucune salle est refusé', async () => {
+    vi.setSystemTime(new Date('2026-04-14T07:35:00.000Z'));
+    repository.findTeacherByUserId.mockResolvedValue({ id: 'teacher-1' });
+    repository.findScheduleContextForTeacher.mockResolvedValue({
+      scheduleId: 'schedule-1', teacherId: 'teacher-1', teacherName: 'Teacher 1', className: '3eme A', subject: 'Maths',
+      plannedRoomId: 'room-1', plannedRoomName: 'A1', plannedRoomToken: 'a'.repeat(64), timeSlotId: 'slot-1', slotLabel: '07h30-09h00',
+      slotStartTime: '07:30:00', slotEndTime: '09:00:00',
+    });
+    repository.listRoomTokens.mockResolvedValue([{ id: 'room-1', name: 'A1', qr_token: 'a'.repeat(64) }]);
+    const service = new AttendanceService(repository as never);
+
+    await expect(service.qrScan(
+      { qrToken: deriveRoomManualCode('c'.repeat(64)), scanType: 'start', scheduleId: 'schedule-1', date: '2026-04-14' },
+      { schemaName: 'school_sainte_marie', userId: 'user-1' }
+    )).rejects.toMatchObject({ code: 'QR_NOT_IN_SCHOOL' });
   });
 
   it('qrScan() scanType=end dans une salle ≠ EDT mais cohérente avec le début → accepté (room_scan_end_at posé)', async () => {

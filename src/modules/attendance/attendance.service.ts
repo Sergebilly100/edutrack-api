@@ -19,6 +19,7 @@ import { logger } from '../../shared/observability/logger.js';
 import { calculateAttendanceStatus, validateRoomScan } from '../../shared/utils/attendance.js';
 import { ATTENDANCE_STATUS, CHECKED_IN_VIA } from '../../shared/constants/index.js';
 import { haversineDistance, type GeoStatus } from '../../shared/utils/geo.js';
+import { deriveRoomManualCode, normalizeRoomManualCode } from '../../shared/utils/room-manual-code.js';
 import { scheduleQrMissingScanCheck } from '../../shared/queue/attendance-queue.js';
 import {
   currentDateIso,
@@ -567,7 +568,18 @@ export class AttendanceService {
     // utilise scanTime pour vérifier la fenêtre de tolérance autour du créneau).
     const scannedAt = resolveActualOccurredAt(input.clientTimestamp);
 
-    const scannedRoom = await this.repository.findRoomByToken(input.qrToken);
+    // Saisie manuelle : le code de secours (8 caractères) est converti en jeton du QR de la salle, puis tout
+    // le reste du scan (salle prévue, cohérence début/fin, journal) travaille sur ce jeton, comme pour un scan caméra.
+    const manualCode = normalizeRoomManualCode(input.qrToken);
+    let scannedToken = input.qrToken;
+    let scannedRoom: Awaited<ReturnType<AttendanceRepository['findRoomByToken']>> = null;
+    if (manualCode) {
+      const rooms = await this.repository.listRoomTokens();
+      scannedRoom = rooms.find((room) => deriveRoomManualCode(room.qr_token) === manualCode) ?? null;
+      if (scannedRoom) scannedToken = scannedRoom.qr_token;
+    } else {
+      scannedRoom = await this.repository.findRoomByToken(input.qrToken);
+    }
     if (!scannedRoom) {
       await this.repository.logQrInvalidAlert({
         teacherId: teacher.id,
@@ -593,7 +605,7 @@ export class AttendanceService {
     // roomMismatch : la salle scannée correspond-elle à la salle prévue dans l'EDT ?
     // Cette valeur est indépendante du scan de début - elle reflète la conformité EDT.
     const plannedValidation = validateRoomScan({
-      scannedRoomToken: input.qrToken,
+      scannedRoomToken: scannedToken,
       expectedRoomToken: schedule.plannedRoomToken,
       scheduleDate: date,
       slotStartTime: schedule.slotStartTime,
@@ -620,7 +632,7 @@ export class AttendanceService {
         date,
       });
       if (startScanToken) {
-        endScanMismatch = input.qrToken !== startScanToken;
+        endScanMismatch = scannedToken !== startScanToken;
         validation = { valid: !endScanMismatch, alertType: validation.alertType };
       }
     }

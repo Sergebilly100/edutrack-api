@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+// Le service lit des modèles de SMS et le libellé « élève » dans la base de la plateforme : sans ce simulacre, le test
+// ouvrait de vraies connexions PostgreSQL et dépassait le délai d'attente quand toute la suite tourne en parallèle.
+vi.mock('../../src/shared/database/db.js', () => ({
+  db: { execute: vi.fn().mockResolvedValue({ rows: [] }) },
+  withTenantSchema: vi.fn(),
+}));
+
 import { NotificationsService } from '../../src/modules/notifications/notifications.service.js';
 import { SubscriptionsRepository } from '../../src/modules/subscriptions/subscriptions.repository.js';
 import { emit, off, on } from '../../src/shared/events/event-bus.js';

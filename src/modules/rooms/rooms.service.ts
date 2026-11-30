@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { deriveRoomManualCode } from '../../shared/utils/room-manual-code.js';
 
 import { ROOM_QR_SCAN_ALERT_THRESHOLD } from '../../shared/constants/index.js';
 import { emit } from '../../shared/events/event-bus.js';
@@ -219,10 +220,11 @@ export class RoomsService {
     return {
       room: updated,
       qr_url: buildQrUrl(updated.qrToken),
+      manual_code: deriveRoomManualCode(updated.qrToken),
     };
   }
 
-  async getRoomQr(roomId: string): Promise<{ room_name: string; qr_token: string; qr_url: string }> {
+  async getRoomQr(roomId: string): Promise<{ room_name: string; qr_token: string; qr_url: string; manual_code: string }> {
     const room = await this.repository.findRoomById(roomId);
     if (!room) {
       throw new RoomsModuleError('Salle introuvable.', 404, 'ROOM_NOT_FOUND');
@@ -232,6 +234,7 @@ export class RoomsService {
       room_name: room.name,
       qr_token: room.qrToken,
       qr_url: buildQrUrl(room.qrToken),
+      manual_code: deriveRoomManualCode(room.qrToken),
     };
   }
 }

@@ -64,7 +64,7 @@ describe('plan personnalisé : mode SMS ↔ colonnes school_sms_features', () =>
   });
 
   it('numéro de plan affiché', () => {
-    expect(SCHOOL_PLAN_NUMBER).toEqual({ disabled: 1, free: 2, subscription: 3 });
+    expect(SCHOOL_PLAN_NUMBER).toEqual({ disabled: 1, subscription: 2, free: 3 });
   });
 });
 

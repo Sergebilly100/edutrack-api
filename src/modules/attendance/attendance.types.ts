@@ -32,7 +32,8 @@ export const checkOutBodySchema = z.object({
 });
 
 export const qrScanBodySchema = z.object({
-  qr_token: z.string().trim().length(64),
+  // 64 caractères : jeton du QR ; 8 à 12 caractères avec espaces/tirets : code de secours imprimé sous le QR.
+  qr_token: z.string().trim().min(8).max(64),
   scan_type: z.enum(['start', 'end']),
   schedule_id: z.string().uuid(),
   date: civilDateSchema.optional(),

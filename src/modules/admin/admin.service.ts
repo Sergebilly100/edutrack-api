@@ -3451,7 +3451,7 @@ export const getSmsFeatureGlobalStats = async (
   const now = new Date();
   const syStartMonth = context?.year.fromMonth ?? `${now.getMonth() >= 8 ? now.getFullYear() : now.getFullYear() - 1}-09`;
 
-  // Plan 3 (SMS via abonnement), plus toute école qui doit encore une commission après un
+  // Plan Medium (SMS via abonnement), plus toute école qui doit encore une commission après un
   // changement de plan : la quitter ne doit pas masquer un reversement impayé. Année demandée :
   // aussi les écoles passées par le plan 3 pendant l'année (historique des plans).
   const yearStart = context ? context.year.startDate : null;

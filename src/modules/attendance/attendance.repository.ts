@@ -427,6 +427,16 @@ export class AttendanceRepository {
     return row ?? null;
   }
 
+  /** Salles actives : le code de secours est dérivé du jeton, la comparaison se fait donc côté service. */
+  async listRoomTokens(): Promise<RoomTokenRow[]> {
+    const result = await this.db.execute<RoomTokenRow>(sql`
+      SELECT id, name, qr_token
+      FROM rooms
+      WHERE is_active = true
+    `);
+    return getRows(result);
+  }
+
   async getTeacherAttendance(params: {
     teacherId: string;
     scheduleId: string;

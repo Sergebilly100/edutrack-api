@@ -2,7 +2,7 @@ import { HISTORICAL_YEAR_LABEL, STARTER_CLASSES, writeStarterPack } from './star
 
 writeStarterPack()
   .then((files) => {
-    console.info(`Fichiers d'import du scénario « démarrage » :\n  ${files.teachers}\n  ${files.students}`);
+    console.info(`Fichiers d'import (démarrage, recette, démonstration) :\n  ${Object.values(files).join('\n  ')}`);
     console.info(`Import des élèves : saisir l'année ${HISTORICAL_YEAR_LABEL} ; anciennes classes → nouvelles : `
       + STARTER_CLASSES.map((entry) => `${entry.previous} → ${entry.next}`).join(', '));
     process.exit(0);
