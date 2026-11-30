@@ -881,20 +881,32 @@ export class LessonLogService {
 
   // ── Parents ───────────────────────────────────────────────────────────────
 
-  async parentList(studentId: string, filter: 'all' | 'homework' | 'attachments') {
+  async parentList(studentId: string, filter: 'all' | 'homework' | 'attachments', range: { gradingPeriodId?: string; month?: string } = {}) {
     const settings = await this.settings();
     const now = this.clock();
+    const schoolYearId = await this.repository.activeSchoolYearId();
+    const periods = schoolYearId ? await this.repository.listGradingPeriods(schoolYearId) : [];
+    // Un mois choisi prime sur la période. Sans choix : toutes les séances publiées (comportement historique).
+    const period = !range.month && range.gradingPeriodId ? periods.find((item) => item.id === range.gradingPeriodId) : undefined;
+    if (!range.month && range.gradingPeriodId && !period) {
+      throw new LessonLogError('Période introuvable.', 404, 'PERIOD_NOT_FOUND');
+    }
+    const bounds = range.month ? monthBounds(range.month) : period ? { fromDate: period.start_date, toDate: period.end_date } : {};
     const classIds = await this.repository.listStudentActiveClassIds(studentId);
     const student = await this.repository.findStudentSummary(studentId);
     const today = localParts(now, settings.timezone).date;
     const [entries, allEntries, stats] = await Promise.all([
-      this.repository.listPublishedEntries({ classIds, filter, limit: 100 }),
-      filter === 'all' ? Promise.resolve(null) : this.repository.listPublishedEntries({ classIds, filter: 'all', limit: 100 }),
+      this.repository.listPublishedEntries({ classIds, filter, limit: 100, ...bounds }),
+      filter === 'all' ? Promise.resolve(null) : this.repository.listPublishedEntries({ classIds, filter: 'all', limit: 100, ...bounds }),
       this.repository.homeworkStats({ classIds, fromDate: today, toDate: addDaysToIsoDate(today, 7) }),
     ]);
     const reference = allEntries ?? entries;
     return {
       student: student ? { id: studentId, firstName: student.first_name, lastName: student.last_name, className: student.class_name } : null,
+      periods: periods.map((item) => ({ id: item.id, label: item.label, startDate: item.start_date, endDate: item.end_date })),
+      months: await this.schoolYearMonthOptions(schoolYearId, settings, now),
+      gradingPeriodId: period?.id ?? null,
+      month: range.month ?? null,
       weekHomeworkCount: stats.count,
       nextDueDate: stats.next_due_date,
       counts: {

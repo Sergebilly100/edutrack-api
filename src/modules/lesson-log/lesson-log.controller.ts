@@ -241,8 +241,8 @@ export default async function lessonLogController(app: FastifyInstance): Promise
     try {
       const { studentId } = parentStudentParamsSchema.parse(request.params ?? {});
       checkStudentAccess(request, studentId);
-      const { filter } = parentListQuerySchema.parse(request.query ?? {});
-      return reply.send(await run(request, (service) => service.parentList(studentId, filter)));
+      const { filter, gradingPeriodId, month } = parentListQuerySchema.parse(request.query ?? {});
+      return reply.send(await run(request, (service) => service.parentList(studentId, filter, { gradingPeriodId, month })));
     } catch (error) { return handleError(request, reply, error); }
   });
 

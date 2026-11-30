@@ -263,6 +263,22 @@ describe('cahier de textes — parcours complet', () => {
     expect(parentList.status).toBe(200);
     expect(parentList.body.entries).toHaveLength(1); // seulement la classe de l'enfant
     expect(parentList.body).toMatchObject({ weekHomeworkCount: 1, nextDueDate: isoDay(5), counts: { all: 1, homework: 1, attachments: 1 } });
+    expect(parentList.body.periods).toHaveLength(1);
+    expect(parentList.body.months).toContain(yesterday.slice(0, 7));
+    expect(parentList.body).toMatchObject({ gradingPeriodId: null, month: null });
+    // Filtres période / mois (le mois prime) : la séance d'hier est dans la période et dans son mois, pas dans un mois sans séance.
+    const periodId = parentList.body.periods[0].id as string;
+    const byPeriod = await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?gradingPeriodId=${periodId}`).set(parent);
+    expect(byPeriod.status).toBe(200);
+    expect(byPeriod.body.entries).toHaveLength(1);
+    expect(byPeriod.body.gradingPeriodId).toBe(periodId);
+    expect((await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?month=${yesterday.slice(0, 7)}`).set(parent)).body.entries).toHaveLength(1);
+    const emptyMonth = await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?month=2001-01&gradingPeriodId=${periodId}`).set(parent);
+    expect(emptyMonth.body.entries).toHaveLength(0);
+    expect(emptyMonth.body.counts).toEqual({ all: 0, homework: 0, attachments: 0 });
+    expect(emptyMonth.body.weekHomeworkCount).toBe(1); // les devoirs de la semaine ne dépendent pas du filtre
+    expect((await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?gradingPeriodId=00000000-0000-4000-8000-000000000000`).set(parent)).status).toBe(404);
+    expect((await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?month=2026-13`).set(parent)).status).toBe(400);
     expect((await request().get(`/api/v1/parent/students/${studentId}/cahier-textes/${entryB}`).set(parent)).status).toBe(404);
     const detail = await request().get(`/api/v1/parent/students/${studentId}/cahier-textes/${entryA}`).set(parent);
     expect(detail.body.attachments).toHaveLength(1);

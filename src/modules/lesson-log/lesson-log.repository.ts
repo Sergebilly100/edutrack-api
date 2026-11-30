@@ -638,19 +638,20 @@ export class LessonLogRepository {
     `))[0] ?? null;
   }
 
-  async listPublishedEntries(input: { classIds: readonly string[]; filter: 'all' | 'homework' | 'attachments'; limit: number }): Promise<Array<EntryRow & { attachment_count: number }>> {
+  async listPublishedEntries(input: { classIds: readonly string[]; filter: 'all' | 'homework' | 'attachments'; limit: number; fromDate?: string; toDate?: string }): Promise<Array<EntryRow & { attachment_count: number }>> {
     if (input.classIds.length === 0) return [];
     const filter = input.filter === 'homework'
       ? sql`AND e.homework_type IS NOT NULL`
       : input.filter === 'attachments'
         ? sql`AND EXISTS (SELECT 1 FROM lesson_log_attachments a WHERE a.entry_id = e.id AND a.deleted_at IS NULL)`
         : sql``;
+    const range = input.fromDate && input.toDate ? sql`AND e.session_date BETWEEN ${input.fromDate}::date AND ${input.toDate}::date` : sql``;
     return rows(await this.db.execute(sql`
       SELECT entry.*, (SELECT COUNT(*)::int FROM lesson_log_attachments a WHERE a.entry_id = entry.id::uuid AND a.deleted_at IS NULL) AS attachment_count
       FROM (
         ${ENTRY_SELECT}
         WHERE e.class_id IN (${sql.join(input.classIds.map((id) => sql`${id}::uuid`), sql`, `)})
-          AND e.status = 'published' AND e.deleted_at IS NULL AND e.archived_at IS NULL ${filter}
+          AND e.status = 'published' AND e.deleted_at IS NULL AND e.archived_at IS NULL ${filter} ${range}
         ORDER BY e.session_date DESC, e.start_time DESC
         LIMIT ${input.limit}
       ) entry

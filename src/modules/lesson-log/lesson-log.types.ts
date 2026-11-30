@@ -105,6 +105,9 @@ export type UpdateSettingsBody = z.infer<typeof updateSettingsBodySchema>;
 
 export const parentListQuerySchema = z.object({
   filter: z.enum(['all', 'homework', 'attachments']).default('all'),
+  /** Période ou mois choisi par le parent (le mois prime). Sans l'un ni l'autre : toutes les séances publiées. */
+  gradingPeriodId: uuid.optional(),
+  month: monthFilter.optional(),
 });
 export const parentStudentParamsSchema = z.object({ studentId: uuid });
 export const parentEntryParamsSchema = z.object({ studentId: uuid, entryId: uuid });
