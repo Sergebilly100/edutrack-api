@@ -39,6 +39,7 @@ import {
   parentAlertSettingsBodySchema,
   updateSmsPriceBodySchema,
 } from './subscriptions.types.js';
+import { SENSITIVE_ACTION_RATE_LIMIT } from '../../shared/utils/rate-limit.js';
 
 const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknown): FastifyReply => {
   if (error instanceof ZodError) {
@@ -323,7 +324,7 @@ export default async function subscriptionsController(
 
   app.post(
     '/api/v1/subscriptions/parents/access/send',
-    { preHandler: requireParentAccessDispatchPermission },
+    { preHandler: requireParentAccessDispatchPermission, config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } },
     async (request, reply) => {
       try {
         const claims = request.claims!;
@@ -441,7 +442,7 @@ export default async function subscriptionsController(
 
   app.post(
     '/api/v1/subscriptions/parents/:parentId/reset-password',
-    { preHandler: requirePermission('subscriptions.password.reset') },
+    { preHandler: requirePermission('subscriptions.password.reset'), config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } },
     async (request, reply) => {
       try {
         const { parentId } = resetPasswordParamsSchema.parse(request.params ?? {});

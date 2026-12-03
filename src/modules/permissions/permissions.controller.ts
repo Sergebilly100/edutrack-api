@@ -21,6 +21,7 @@ import {
   updatePositionBodySchema,
   updateSchoolConfigBodySchema,
 } from './permissions.types.js';
+import { SENSITIVE_ACTION_RATE_LIMIT } from '../../shared/utils/rate-limit.js';
 
 const handleError = (
   request: FastifyRequest,
@@ -218,7 +219,7 @@ export default async function permissionsController(app: FastifyInstance): Promi
 
   app.post(
     '/api/v1/permissions/users/:id/reset-password',
-    { preHandler: requirePermission('settings.positions') },
+    { preHandler: requirePermission('settings.positions'), config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } },
     async (request, reply) => {
       try {
         const claims = request.claims!;

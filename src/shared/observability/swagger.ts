@@ -6,7 +6,7 @@ import type { FastifyInstance } from 'fastify';
  * Register Swagger + Swagger UI. The schema is built from each route's `schema:`
  * option (when present); routes that still parse with `schema.parse(request.body)`
  * are listed but their request/response shapes are unknown. Migrate routes
- * to the Fastify `schema:` option (using `fastify-type-provider-zod`) to enrich
+ * to the Fastify `schema:` option (a Zod-to-JSON-schema type provider would have to be added) to enrich
  * the doc - the swagger plugin picks up the schema automatically.
  *
  * The UI is mounted at `/docs` and gated on NODE_ENV != 'production' to avoid

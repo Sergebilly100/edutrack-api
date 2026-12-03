@@ -1,22 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { z, ZodError } from 'zod';
+import { ZodError } from 'zod';
 
 import { withTenantSchema } from '../../shared/database/db.js';
 import { authenticateRequest, requireParent } from '../../shared/middleware/auth.middleware.js';
 
 import { PushRepository, type SubscriberType } from './push.repository.js';
-
-const subscribeBodySchema = z.object({
-  endpoint: z.string().url(),
-  keys: z.object({
-    p256dh: z.string().min(1),
-    auth: z.string().min(1),
-  }),
-});
-
-const unsubscribeBodySchema = z.object({
-  endpoint: z.string().url(),
-});
+import { subscribeBodySchema, unsubscribeBodySchema } from './push.types.js';
 
 const handleError = (request: FastifyRequest, reply: FastifyReply, error: unknown): FastifyReply => {
   if (error instanceof ZodError) {
@@ -54,11 +43,13 @@ const registerSubscription = async (
 const removeSubscription = async (
   request: FastifyRequest,
   reply: FastifyReply,
+  subscriberType: SubscriberType,
+  subscriberId: string,
   schemaName: string
 ): Promise<FastifyReply> => {
   const body = unsubscribeBodySchema.parse(request.body ?? {});
   await withTenantSchema(schemaName, async (tenantDb) => {
-    await new PushRepository(tenantDb).deleteByEndpoint(body.endpoint);
+    await new PushRepository(tenantDb).deleteForSubscriber({ subscriberType, subscriberId, endpoint: body.endpoint });
   });
   return reply.send({ success: true });
 };
@@ -83,7 +74,7 @@ export default async function pushController(app: FastifyInstance): Promise<void
       if (!claims) {
         return reply.code(401).send({ error: 'Authentification requise. Reconnectez-vous.', code: 'UNAUTHORIZED', statusCode: 401 });
       }
-      return await removeSubscription(request, reply, claims.schemaName);
+      return await removeSubscription(request, reply, 'user', claims.sub, claims.schemaName);
     } catch (error) {
       return handleError(request, reply, error);
     }
@@ -105,10 +96,10 @@ export default async function pushController(app: FastifyInstance): Promise<void
   app.post('/api/v1/parent/push/unsubscribe', { preHandler: requireParent }, async (request, reply) => {
     try {
       const claims = request.claims;
-      if (!claims) {
+      if (!claims || !request.parentId) {
         return reply.code(401).send({ error: 'Authentification requise. Reconnectez-vous.', code: 'UNAUTHORIZED', statusCode: 401 });
       }
-      return await removeSubscription(request, reply, claims.schemaName);
+      return await removeSubscription(request, reply, 'parent', request.parentId, claims.schemaName);
     } catch (error) {
       return handleError(request, reply, error);
     }

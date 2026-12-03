@@ -17,6 +17,9 @@ import {
   listAdministrativePositionNames,
   revokeRefreshSessionById,
   storeRefreshToken,
+  storeParentRefreshToken,
+  consumeParentRefreshToken,
+  revokeParentRefreshToken,
   updateUserProfile,
   updateUserPasswordHash,
   updateLastLoginAt,
@@ -647,6 +650,13 @@ export const refreshAccessToken = async (
     throw new Error('Identifiant ou mot de passe incorrect.');
   }
 
+  // Sécurité (03/12/2026) : le jeton parent est consommé (usage unique) ; déjà utilisé ou coupé par la déconnexion = refus.
+  // Jeton inconnu (émis avant la migration 0129) : refusé, sauf AUTH_ALLOW_LEGACY_REFRESH (transition, comme le personnel).
+  const parentTokenStatus = await consumeParentRefreshToken(db, { parentId: parent.id, token: refreshToken });
+  if (parentTokenStatus === 'inactive' || (parentTokenStatus === 'missing' && !isLegacyRefreshFallbackEnabled())) {
+    throw new Error('Session expirée. Reconnectez-vous.');
+  }
+
   const studentIds = await listEligibleParentStudentIds(db, parent.id);
   if (studentIds.length === 0) {
     throw new ParentPortalAccessDeniedError();
@@ -664,6 +674,7 @@ export const refreshAccessToken = async (
   };
   const parentAccessToken = await signAccessToken(parentClaims);
   const parentNextRefreshToken = await signRefreshToken(payload.sub, payload.schemaName);
+  await registerParentRefreshToken(db, parentNextRefreshToken, context ?? null);
   return {
     accessToken: parentAccessToken,
     refreshToken: parentNextRefreshToken,
@@ -680,6 +691,22 @@ export const registerRefreshToken = async (
   const payload = await verifyRefreshToken(refreshToken);
   await storeRefreshToken(db, {
     userId: payload.sub,
+    token: refreshToken,
+    expiresAt: getRefreshTokenExpiryIso(refreshToken),
+    userAgent: context?.userAgent ?? null,
+    ipAddress: context?.ipAddress ?? null,
+  });
+};
+
+/** Enregistre le jeton de rafraîchissement d'un parent (connexion, rotation). */
+export const registerParentRefreshToken = async (
+  db: TenantDb,
+  refreshToken: string,
+  context?: { userAgent?: string | null; ipAddress?: string | null } | null
+): Promise<void> => {
+  const payload = await verifyRefreshToken(refreshToken);
+  await storeParentRefreshToken(db, {
+    parentId: payload.sub,
     token: refreshToken,
     expiresAt: getRefreshTokenExpiryIso(refreshToken),
     userAgent: context?.userAgent ?? null,
@@ -739,6 +766,8 @@ export const logout = async (db: TenantDb, refreshToken?: string): Promise<void>
       refreshToken,
       userId: payload.sub,
     });
+    // Jeton d'un parent : coupé lui aussi (sans effet pour un jeton du personnel).
+    await revokeParentRefreshToken(db, refreshToken);
   } catch {
     // No-op by design: logout must stay idempotent and never fail on invalid refresh tokens.
   }

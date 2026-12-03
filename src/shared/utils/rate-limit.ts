@@ -1,14 +1,16 @@
 /**
  * Configs de rate-limit réutilisables pour les routes sensibles.
  *
- * Le rate-limit global est désactivé (`global: false` dans server.ts) : seules
- * les routes qui déclarent explicitement `config.rateLimit` sont protégées.
- * Ce module centralise les budgets pour éviter de dupliquer le parsing d'env
- * dans chaque controller.
+ * Sécurité (03/12/2026) : un plafond GLOBAL s'applique à toutes les routes (avant : seules 10 routes sur 463 étaient
+ * limitées). Il est large, compté par compte connecté (une école entière partage souvent une IP, les parents sur
+ * réseau mobile aussi) et par IP pour les appels anonymes. Les routes qui déclarent `config.rateLimit` gardent leur
+ * propre budget (connexion, envois de SMS/identifiants, imports). Ce module centralise les budgets.
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Redis } from 'ioredis';
+
+import { logSecurityEvent, requestSecurityContext } from '../observability/security-events.js';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -42,6 +44,31 @@ export const SENSITIVE_ACTION_RATE_LIMIT = {
   timeWindow: process.env.SENSITIVE_ACTION_RATE_LIMIT_WINDOW ?? '1 minute',
 } as const;
 
+/** Plafonds globaux par minute : compte connecté, appel anonyme (par IP). */
+export const GLOBAL_RATE_LIMIT = {
+  userMax: parsePositiveInt(process.env.GLOBAL_RATE_LIMIT_USER_MAX, isProduction ? 600 : 10_000),
+  anonymousMax: parsePositiveInt(process.env.GLOBAL_RATE_LIMIT_ANONYMOUS_MAX, isProduction ? 1_000 : 10_000),
+  timeWindow: process.env.GLOBAL_RATE_LIMIT_WINDOW ?? '1 minute',
+} as const;
+
+const USER_KEY_PREFIX = 'u:';
+/** Sondes d'exploitation : jamais limitées. */
+const UNLIMITED_PATHS = new Set(['/health', '/ready']);
+
+/**
+ * Clé de comptage : le compte VÉRIFIÉ si la garde d'authentification est déjà passée (`request.auth`, posé par les gardes
+ * qui s'exécutent avant le limiteur, voir `hook: 'preHandler'`), sinon l'IP. Une clé tirée d'un jeton non vérifié
+ * permettrait de multiplier les compteurs en forgeant des identifiants.
+ */
+export const rateLimitKey = (request: FastifyRequest): string => {
+  const auth = request.auth;
+  if (auth?.sub && auth.schemaName) return `${USER_KEY_PREFIX}${auth.schemaName}:${auth.sub}`;
+  return `ip:${request.ip}`;
+};
+
+export const globalRateLimitMax = (_request: FastifyRequest, key: string): number =>
+  key.startsWith(USER_KEY_PREFIX) ? GLOBAL_RATE_LIMIT.userMax : GLOBAL_RATE_LIMIT.anonymousMax;
+
 /**
  * Options du plugin `@fastify/rate-limit` (server.ts).
  *
@@ -49,12 +76,22 @@ export const SENSITIVE_ACTION_RATE_LIMIT = {
  * API (avant : mémoire par instance, limite multipliée par le nombre
  * d'instances). `skipOnError` : Redis injoignable → pas de limitation (fail-open,
  * comme le verrouillage de compte) plutôt qu'un login bloqué.
+ *
+ * `hook: 'preHandler'` : le limiteur s'ajoute APRÈS les gardes de la route, il compte donc par compte vérifié.
  */
 export const rateLimitPluginOptions = (
   options: { redis?: Redis; nameSpace?: string } = {}
-): { global: false; skipOnError: true; redis?: Redis; nameSpace?: string } => ({
-  global: false,
-  skipOnError: true,
+) => ({
+  global: true,
+  hook: 'preHandler' as const,
+  max: globalRateLimitMax,
+  timeWindow: GLOBAL_RATE_LIMIT.timeWindow,
+  keyGenerator: rateLimitKey,
+  allowList: (request: FastifyRequest): boolean => UNLIMITED_PATHS.has(request.url.split('?')[0] ?? ''),
+  skipOnError: true as const,
+  onExceeded: (request: FastifyRequest, key: string): void => {
+    logSecurityEvent(request.log, 'rate_limited', { ...requestSecurityContext(request), key_kind: key.startsWith(USER_KEY_PREFIX) ? 'user' : 'ip' });
+  },
   ...(options.redis ? { redis: options.redis, nameSpace: options.nameSpace } : {}),
 });
 

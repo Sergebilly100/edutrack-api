@@ -86,6 +86,7 @@ import {
   updateStudentBodySchema,
   updateStudentParamsSchema,
 } from './students.types.js';
+import { SENSITIVE_ACTION_RATE_LIMIT } from '../../shared/utils/rate-limit.js';
 
 const handleError = (reply: FastifyReply, error: unknown): FastifyReply => {
   if (error instanceof ZodError) {
@@ -179,7 +180,7 @@ export default async function studentsController(
 
   app.post(
     '/api/v1/students/parents/access/send',
-    { preHandler: requirePermission('students.edit') },
+    { preHandler: requirePermission('students.edit'), config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } },
     async (request, reply) => {
       try {
         const claims = request.claims!;
@@ -219,7 +220,7 @@ export default async function studentsController(
 
   app.post(
     '/api/v1/students/:studentId/parents/:parentId/access/reset',
-    { preHandler: requirePermission('students.edit') },
+    { preHandler: requirePermission('students.edit'), config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } },
     async (request, reply) => {
       try {
         const { studentId, parentId } =

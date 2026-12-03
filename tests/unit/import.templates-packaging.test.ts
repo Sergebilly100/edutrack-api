@@ -15,7 +15,8 @@ describe('import templates packaging', () => {
     expect(dockerignore.split(/\r?\n/).map((line) => line.trim())).not.toContain('templates/');
 
     const dockerfile = readFileSync(path.join(process.cwd(), 'Dockerfile'), 'utf8');
-    expect(dockerfile).toContain('COPY --from=build /app/templates ./templates');
+    // Image exécutée sous l'utilisateur node (sécurité, 03/12/2026) : la copie lui attribue les fichiers.
+    expect(dockerfile).toMatch(/COPY (--chown=node:node )?--from=build \/app\/templates \.\/templates/);
   });
 });
 

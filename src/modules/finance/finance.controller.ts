@@ -53,6 +53,7 @@ import {
   changeHistoryQuerySchema,
   CHANGE_HISTORY_PERMISSIONS,
 } from './finance.types.js';
+import { SENSITIVE_ACTION_RATE_LIMIT } from '../../shared/utils/rate-limit.js';
 
 const canSeeCancelledPayments = (request: FastifyRequest): boolean =>
   request.permissions?.has('payments.cancel') === true;
@@ -376,7 +377,7 @@ export default async function financeController(
     } catch (error) { return handleError(request, reply, error); }
   });
 
-  app.post('/api/v1/payment-import/analyze', { preHandler: requirePermission('payments.record') }, async (request, reply) => {
+  app.post('/api/v1/payment-import/analyze', { preHandler: requirePermission('payments.record'), config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } }, async (request, reply) => {
     try {
       const file = await readExcelFile(request);
       return reply.send(await withTenantSchema(request.claims!.schemaName, (db) =>
@@ -384,7 +385,7 @@ export default async function financeController(
     } catch (error) { return handleError(request, reply, error); }
   });
 
-  app.post('/api/v1/payment-import/preview', { preHandler: requirePermission('payments.record') }, async (request, reply) => {
+  app.post('/api/v1/payment-import/preview', { preHandler: requirePermission('payments.record'), config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } }, async (request, reply) => {
     try {
       const file = await readExcelFile(request);
       return reply.send(await withTenantSchema(request.claims!.schemaName, (db) =>
@@ -392,7 +393,7 @@ export default async function financeController(
     } catch (error) { return handleError(request, reply, error); }
   });
 
-  app.post('/api/v1/payment-import/confirm', { preHandler: requirePermission('payments.record') }, async (request, reply) => {
+  app.post('/api/v1/payment-import/confirm', { preHandler: requirePermission('payments.record'), config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } }, async (request, reply) => {
     try {
       const file = await readExcelFile(request);
       const result = await withTenantSchema(request.claims!.schemaName, (db) =>

@@ -17,6 +17,7 @@ import {
   listUserSessions,
   logout,
   registerRefreshToken,
+  registerParentRefreshToken,
   refreshAccessToken,
   revokeUserSession,
   signAccessToken,
@@ -34,6 +35,7 @@ import {
   recordFailedLogin,
 } from '../../shared/auth/login-lockout.js';
 import { logSwallowed } from '../../shared/observability/logger.js';
+import { fingerprintIdentifier, logSecurityEvent, requestSecurityContext } from '../../shared/observability/security-events.js';
 import { isTenantSchemaHeaderAllowed } from '../../shared/utils/tenant-header.js';
 import { normalizeIvorianPhone, PHONE_CI_REGEX } from '../../shared/utils/phone.js';
 import { adminSchemaName, isPlatformAdmin } from '../../shared/auth/platform-admin.js';
@@ -295,12 +297,9 @@ const getClientContext = (
     typeof rawUserAgent === 'string' && rawUserAgent.trim().length > 0
       ? rawUserAgent.trim().slice(0, 512)
       : null;
-  const forwardedFor = request.headers['x-forwarded-for'];
-  const ipFromForwarded =
-    typeof forwardedFor === 'string'
-      ? forwardedFor.split(',')[0]?.trim() ?? null
-      : null;
-  const ipAddress = ipFromForwarded || request.ip || null;
+  // Sécurité (03/12/2026) : `request.ip` (résolu par `trustProxy`, seuls les proxys de confiance peuvent fournir
+  // X-Forwarded-For). Lire l'en-tête directement laissait un client inscrire l'adresse de son choix dans ses sessions.
+  const ipAddress = request.ip || null;
   return { userAgent, ipAddress };
 };
 
@@ -471,6 +470,8 @@ export default async function authController(app: FastifyInstance): Promise<void
 
         const lockState = await isLoginLocked(schemaName, body.identifier);
         if (lockState.locked) {
+
+          logSecurityEvent(request.log, 'login_locked_attempt', { ...requestSecurityContext(request), schema: schemaName, identifier_hash: fingerprintIdentifier(body.identifier) });
           return reply.code(429).send({
             error: 'Trop de tentatives échouées. Réessayez plus tard.',
             code: 'ACCOUNT_LOCKED',
@@ -498,6 +499,9 @@ export default async function authController(app: FastifyInstance): Promise<void
             throw loginErr;
           }
           const { lockedSeconds } = await recordFailedLogin(schemaName, body.identifier);
+          logSecurityEvent(request.log, lockedSeconds > 0 ? 'account_locked' : 'login_failed', {
+            ...requestSecurityContext(request), schema: schemaName, identifier_hash: fingerprintIdentifier(body.identifier), locked_seconds: lockedSeconds,
+          });
           if (lockedSeconds > 0) {
             return reply.code(429).send({
               error: 'Trop de tentatives échouées. Réessayez plus tard.',
@@ -554,6 +558,8 @@ export default async function authController(app: FastifyInstance): Promise<void
 
         const lockState = await isLoginLocked(adminSchema(), body.identifier);
         if (lockState.locked) {
+
+          logSecurityEvent(request.log, 'login_locked_attempt', { ...requestSecurityContext(request), schema: adminSchema(), identifier_hash: fingerprintIdentifier(body.identifier) });
           return reply.code(429).send({
             error: 'Trop de tentatives échouées. Réessayez plus tard.',
             code: 'ACCOUNT_LOCKED',
@@ -578,6 +584,9 @@ export default async function authController(app: FastifyInstance): Promise<void
             throw loginErr;
           }
           const { lockedSeconds } = await recordFailedLogin(adminSchema(), body.identifier);
+          logSecurityEvent(request.log, lockedSeconds > 0 ? 'account_locked' : 'login_failed', {
+            ...requestSecurityContext(request), schema: adminSchema(), identifier_hash: fingerprintIdentifier(body.identifier), locked_seconds: lockedSeconds,
+          });
           if (lockedSeconds > 0) {
             return reply.code(429).send({
               error: 'Trop de tentatives échouées. Réessayez plus tard.',
@@ -638,6 +647,8 @@ export default async function authController(app: FastifyInstance): Promise<void
 
         const lockState = await isLoginLocked(schemaName, body.phone);
         if (lockState.locked) {
+
+          logSecurityEvent(request.log, 'login_locked_attempt', { ...requestSecurityContext(request), schema: schemaName, identifier_hash: fingerprintIdentifier(body.phone) });
           return reply.code(429).send({
             error: 'Trop de tentatives échouées. Réessayez plus tard.',
             code: 'ACCOUNT_LOCKED',
@@ -665,6 +676,9 @@ export default async function authController(app: FastifyInstance): Promise<void
             throw loginErr;
           }
           const { lockedSeconds } = await recordFailedLogin(schemaName, body.phone);
+          logSecurityEvent(request.log, lockedSeconds > 0 ? 'account_locked' : 'login_failed', {
+            ...requestSecurityContext(request), schema: schemaName, identifier_hash: fingerprintIdentifier(body.phone), locked_seconds: lockedSeconds,
+          });
           if (lockedSeconds > 0) {
             return reply.code(429).send({
               error: 'Trop de tentatives échouées. Réessayez plus tard.',
@@ -692,6 +706,17 @@ export default async function authController(app: FastifyInstance): Promise<void
         };
         const accessToken = await signAccessToken(claims);
         const refreshToken = await signRefreshToken(auth.parentId, schemaName);
+        // Sécurité (03/12/2026) : comme le personnel, la session parent est enregistrée (déconnexion et rotation effectives).
+        try {
+          const context = getClientContext(request);
+          await withTenantSchema(schemaName, (tenantDb) => registerParentRefreshToken(tenantDb, refreshToken, context));
+        } catch (error) {
+          request.log.error(
+            { err: error instanceof Error ? error.message : 'unknown error', schemaName },
+            '[auth] unable to persist parent refresh token at login'
+          );
+          throw new Error('Impossible d’ouvrir la session. Réessayez dans un instant.');
+        }
         setRefreshCookie(reply, refreshToken);
 
         return reply.send({
@@ -798,6 +823,10 @@ export default async function authController(app: FastifyInstance): Promise<void
           expiresIn: result.expiresIn,
         });
       } catch (error) {
+        if (error instanceof Error && error.message === 'Session expirée. Reconnectez-vous.') {
+          // Jeton déjà utilisé, coupé ou inconnu : possible rejeu d'un jeton volé.
+          logSecurityEvent(request.log, 'refresh_token_rejected', requestSecurityContext(request));
+        }
         return handleError(reply, error);
       }
     }

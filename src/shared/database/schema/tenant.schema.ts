@@ -2142,3 +2142,24 @@ export const parentNotificationPreferences = tenant.table('parent_notification_p
   lessonLog: boolean('lesson_log').notNull().default(true),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
 });
+
+// ── Sessions des parents (migration 0129) ──────────────────────────────────
+// Empreinte sha256 du jeton de rafraîchissement, rotation à chaque usage : voir shared/auth/parent-sessions.ts.
+export const parentRefreshTokens = tenant.table(
+  'parent_refresh_tokens',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    parentId: uuid('parent_id').notNull().references(() => parents.id, { onDelete: 'cascade' }),
+    token: text('token').notNull().unique('parent_refresh_tokens_token_unique'),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true, mode: 'date' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'date' }),
+    userAgent: text('user_agent'),
+    ipAddress: text('ip_address'),
+  },
+  (table) => ({
+    parentActiveIdx: index('idx_parent_refresh_tokens_parent_active').on(table.parentId, table.isActive),
+  })
+);

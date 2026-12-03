@@ -87,6 +87,7 @@ import {
   type DeadLetterPayload,
   type ReplayTargetQueue,
 } from '../../shared/queue/dead-letter-queue.js';
+import { SENSITIVE_ACTION_RATE_LIMIT } from '../../shared/utils/rate-limit.js';
 
 type AdminControllerOptions = {
   deadLetterQueue?: Queue<DeadLetterPayload>;
@@ -613,7 +614,7 @@ export default async function adminController(
 
   app.post(
     '/api/v1/admin/schools/:tenantId/payments/reminder',
-    { preHandler: preHandlers },
+    { preHandler: preHandlers, config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } },
     async (request, reply) => {
       try {
         const { tenantId } = schoolTenantIdParamsSchema.parse(request.params);

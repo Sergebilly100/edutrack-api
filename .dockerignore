@@ -27,6 +27,9 @@ config.env.*
 config.env
 .env*
 !.env.example
+# Clés et certificats : jamais dans l'image (les clés JWT viennent des variables d'environnement)
+*.pem
+*.key
 
 # OS (Mac, Windows)
 .DS_Store

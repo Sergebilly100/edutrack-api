@@ -225,6 +225,55 @@ describe('parent auth + parent routes integration', () => {
     expect(response.status).toBe(401);
   });
 
+  // Sécurité (03/12/2026) : la session parent est enregistrée, tourne à chaque rafraîchissement et tombe à la déconnexion.
+  const refreshCookieOf = (response: { headers: Record<string, unknown> }): string => {
+    const raw = response.headers['set-cookie'];
+    const cookies = Array.isArray(raw) ? raw as string[] : [String(raw ?? '')];
+    const cookie = cookies.find((value) => value.startsWith('refresh_token=')) ?? '';
+    return cookie.split(';')[0] ?? '';
+  };
+  const refreshWith = (cookie: string) => request().post('/api/v1/auth/refresh').set('cookie', cookie).send({});
+
+  it('session parent : le jeton de rafraîchissement est à usage unique (rotation)', async () => {
+    const login = await loginParent();
+    expect(login.status).toBe(200);
+    const firstCookie = refreshCookieOf(login);
+    expect(firstCookie).toMatch(/^refresh_token=.+/);
+
+    const rows = await queryTenant<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM ${tenantTable('parent_refresh_tokens')} WHERE is_active = true AND parent_id = (SELECT id FROM ${tenantTable('parents')} WHERE phone = $1)`,
+      [parentPhone]
+    );
+    expect(Number(rows[0]!.count)).toBeGreaterThan(0);
+
+    const refreshed = await refreshWith(firstCookie);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body.accessToken).toBeTruthy();
+    const secondCookie = refreshCookieOf(refreshed);
+    expect(secondCookie).not.toBe(firstCookie);
+
+    // Rejeu de l'ancien jeton (copie volée) : refusé.
+    expect((await refreshWith(firstCookie)).status).toBe(401);
+    // Le nouveau jeton reste valable.
+    expect((await refreshWith(secondCookie)).status).toBe(200);
+  });
+
+  it('session parent : la déconnexion coupe le jeton de rafraîchissement', async () => {
+    const login = await loginParent();
+    const cookie = refreshCookieOf(login);
+    const logout = await request().post('/api/v1/auth/logout').set('cookie', cookie).send({});
+    expect(logout.status).toBe(200);
+    expect((await refreshWith(cookie)).status).toBe(401);
+  });
+
+  it('session parent : un jeton jamais enregistré (forgé ou émis avant la migration 0129) est refusé', async () => {
+    const login = await loginParent();
+    const parentId = login.body.user.id as string;
+    const { signRefreshToken } = await import('../../src/modules/auth/auth.service.js');
+    const unknownToken = await signRefreshToken(parentId, TEST_SCHEMA_NAME);
+    expect((await refreshWith(`refresh_token=${encodeURIComponent(unknownToken)}`)).status).toBe(401);
+  });
+
   it('POST /auth/login/parent refuse un lien dont la souscription est expirée', async () => {
     const expiredPhone = '2250709992222';
     const expiredHash = await argon2.hash('2222');

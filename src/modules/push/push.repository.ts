@@ -51,6 +51,17 @@ export class PushRepository {
     `);
   }
 
+  /** Désabonnement demandé par un compte : ne supprime que SON abonnement (pas celui d'un autre compte de l'école). */
+  async deleteForSubscriber(input: { subscriberType: SubscriberType; subscriberId: string; endpoint: string }): Promise<void> {
+    await this.db.execute(sql`
+      DELETE FROM push_subscriptions
+      WHERE endpoint = ${input.endpoint}
+        AND subscriber_type = ${input.subscriberType}
+        AND subscriber_id = ${input.subscriberId}::uuid
+    `);
+  }
+
+  /** Nettoyage par le serveur d'un abonnement expiré (réponse 404/410 du service de push). */
   async deleteByEndpoint(endpoint: string): Promise<void> {
     await this.db.execute(sql`
       DELETE FROM push_subscriptions WHERE endpoint = ${endpoint}

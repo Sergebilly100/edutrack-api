@@ -21,6 +21,7 @@ import {
 } from './shared/queue/tenant-dispatch.js';
 
 import { assertRequiredSecrets } from './shared/utils/required-secrets.js';
+import { assertValidNodeEnv, listRelaxedProductionSafeguards } from './shared/config/runtime-environment.js';
 import { assertNoMockNotificationsInProduction } from './shared/config/mock-notifications.js';
 import { assertNoSharedImportPasswordInProduction } from './shared/config/shared-import-password.js';
 import { createRequestPathRedis } from './shared/cache/request-redis.js';
@@ -33,6 +34,8 @@ import { initSentry, captureException, isSentryEnabled } from './shared/observab
 import { registerSwagger } from './shared/observability/swagger.js';
 import { initWebPush } from './shared/push/web-push.js';
 
+// Sécurité (03/12/2026) : une valeur proche de « production » mal saisie désactiverait les protections en silence.
+assertValidNodeEnv();
 assertRequiredSecrets();
 // Audit F2-U6-12 : pas d'envoi factice (SMS_MOCK / EMAIL_MOCK) en production sans autorisation explicite.
 assertNoMockNotificationsInProduction();
@@ -143,6 +146,10 @@ const app = Fastify({
   },
 });
 registerRequestIdHeaderHook(app);
+const relaxedSafeguards = listRelaxedProductionSafeguards();
+if (relaxedSafeguards.length > 0) {
+  app.log.warn({ nodeEnv: process.env.NODE_ENV ?? null, relaxed: relaxedSafeguards }, '[security] protections de production désactivées (NODE_ENV différent de production)');
+}
 const port = Number(process.env.PORT || 3000);
 const sharedRedis = getSharedRedis();
 const deadLetterQueue = createDeadLetterQueue(sharedRedis);

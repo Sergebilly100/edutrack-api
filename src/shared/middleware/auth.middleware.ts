@@ -12,6 +12,7 @@ import { verifyAccessToken, type AccessTokenClaims } from '../../modules/auth/au
 import { getRevokeAt, TokenRevocationUnavailableError } from '../auth/token-version.js';
 import { getBlockingTenantStatus, tenantSuspendedPayload } from '../cache/tenant-status.js';
 import { isPlatformAdmin } from '../auth/platform-admin.js';
+import { logSecurityEvent, requestSecurityContext } from '../observability/security-events.js';
 
 const DIRECTOR_STAFF_ROLES = new Set(['director', 'staff']);
 const READ_ONLY_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -49,6 +50,8 @@ const unauthorized = (reply: FastifyReply, message: string): FastifyReply => {
 };
 
 const forbidden = (reply: FastifyReply, message: string): FastifyReply => {
+  // Refus d'un droit ou d'un rôle : tracé pour repérer les essais répétés sur des routes non autorisées.
+  logSecurityEvent(reply.request.log, 'access_denied', { ...requestSecurityContext(reply.request), reason: message });
   return reply.code(403).send({
     error: message,
     code: 'FORBIDDEN',

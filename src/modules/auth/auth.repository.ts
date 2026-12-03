@@ -497,3 +497,60 @@ export const invalidateRefreshTokenIfSupported = async (
     `);
   }
 };
+
+// ── Sessions des parents (migration 0129) ───────────────────────────────────
+// Même cycle que le personnel : jeton enregistré à la connexion (empreinte seule), contrôlé puis remplacé à chaque
+// rafraîchissement, coupé à la déconnexion. Table distincte : `refresh_tokens.user_id` référence `users`.
+
+export const storeParentRefreshToken = async (
+  db: QueryExecutor,
+  input: { parentId: string; token: string; expiresAt: string | null; userAgent?: string | null; ipAddress?: string | null }
+): Promise<void> => {
+  await db.execute(sql`
+    INSERT INTO parent_refresh_tokens (parent_id, token, expires_at, user_agent, ip_address)
+    VALUES (
+      ${input.parentId}::uuid,
+      ${hashRefreshToken(input.token)},
+      ${input.expiresAt ? sql`${input.expiresAt}::timestamptz` : sql`NULL`},
+      ${input.userAgent ?? null},
+      ${input.ipAddress ?? null}
+    )
+    ON CONFLICT (token) DO NOTHING
+  `);
+};
+
+/**
+ * Consomme le jeton d'un parent : le désactive s'il est actif et non expiré, en une seule instruction (deux
+ * rafraîchissements simultanés avec le même jeton : un seul passe). Renvoie l'état AVANT consommation.
+ */
+export const consumeParentRefreshToken = async (
+  db: QueryExecutor,
+  input: { parentId: string; token: string }
+): Promise<RefreshTokenStatus> => {
+  const tokenHash = hashRefreshToken(input.token);
+  const consumed = await db.execute(sql`
+    UPDATE parent_refresh_tokens
+    SET is_active = false, revoked_at = NOW(), last_used_at = NOW()
+    WHERE token = ${tokenHash}
+      AND parent_id = ${input.parentId}::uuid
+      AND is_active = true
+      AND (expires_at IS NULL OR expires_at > NOW())
+    RETURNING id
+  `);
+  if (getRowsUntypedLocal(consumed).length > 0) return 'active';
+  const existing = await db.execute(sql`SELECT 1 FROM parent_refresh_tokens WHERE token = ${tokenHash} LIMIT 1`);
+  return getRowsUntypedLocal(existing).length > 0 ? 'inactive' : 'missing';
+};
+
+export const revokeParentRefreshToken = async (db: QueryExecutor, token: string): Promise<void> => {
+  await db.execute(sql`
+    UPDATE parent_refresh_tokens
+    SET is_active = false, revoked_at = NOW()
+    WHERE token = ${hashRefreshToken(token)} AND is_active = true
+  `);
+};
+
+const getRowsUntypedLocal = (result: unknown): unknown[] => {
+  const rows = (result as { rows?: unknown[] } | null)?.rows;
+  return Array.isArray(rows) ? rows : [];
+};

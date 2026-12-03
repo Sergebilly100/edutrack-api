@@ -21,6 +21,7 @@ import {
   updateTeacherBodySchema,
   type CreateTeacherInput,
 } from './teachers.types.js';
+import { SENSITIVE_ACTION_RATE_LIMIT } from '../../shared/utils/rate-limit.js';
 
 const handleError = (request: { log: { error: (obj: Record<string, unknown>, msg?: string) => void } }, reply: FastifyReply, error: unknown): FastifyReply => {
   if (error instanceof ZodError) {
@@ -340,7 +341,7 @@ export default async function teachersController(
   // Réinitialise le mot de passe du prof et envoie les credentials par email si possible.
   app.post(
     '/api/v1/teachers/:id/reset-password',
-    { preHandler: requireTeacherPasswordReset },
+    { preHandler: requireTeacherPasswordReset, config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } },
     async (request, reply) => {
       try {
         const claims = request.claims!;
@@ -363,7 +364,7 @@ export default async function teachersController(
   // Body optionnel : { teacher_ids?: string[] } pour restreindre à un sous-ensemble.
   app.post(
     '/api/v1/teachers/send-credentials',
-    { preHandler: requireTeacherPasswordReset },
+    { preHandler: requireTeacherPasswordReset, config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } },
     async (request, reply) => {
       try {
         const claims = request.claims!;
