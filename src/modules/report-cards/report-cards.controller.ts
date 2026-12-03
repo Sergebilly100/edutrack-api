@@ -111,8 +111,8 @@ export default async function reportCardsController(
   });
   app.get('/api/v1/report-cards/claims/students', { preHandler: requireReportClaimAccess }, async (request, reply) => {
     try {
-      const { classId } = z.object({ classId: z.string().uuid() }).parse(request.query ?? {});
-      const students = await withTenantSchema(request.claims!.schemaName, db => buildReportCardsService(db).listClaimStudents(classId));
+      const { classId, gradingPeriodId } = z.object({ classId: z.string().uuid(), gradingPeriodId: z.string().uuid().optional() }).parse(request.query ?? {});
+      const students = await withTenantSchema(request.claims!.schemaName, db => buildReportCardsService(db).listClaimStudents(classId, gradingPeriodId));
       return reply.send({ students });
     } catch (error) { return handleError(request, reply, error); }
   });

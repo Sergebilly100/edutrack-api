@@ -9,6 +9,7 @@ import { WorkbookLimitError } from '../../shared/import-mapping/workbook-limits.
 import type { TenantDb } from '../../shared/database/db.js';
 import { isMatriculeUniqueViolation, matriculeKey } from '../../shared/utils/matricule.js';
 import { birthDateIssue } from '../../shared/utils/date-validation.js';
+import { todayInBusinessTimezone } from '../../shared/utils/business-time.js';
 import { parseBirthPlaceCell, parseNationalityCell, parseRepeatingCell, parseSexCell } from '../../shared/utils/identity-parsing.js';
 import {
   MidyearImportError, type RecoveryImpact, type RecoveryPreview, type RecoveryRow,
@@ -29,6 +30,8 @@ export const MIDYEAR_IMPORTS: Record<string, { targets: TargetDef[] }> = {
     // Identité (facultatif). `repeating` est porté par l'inscription que cet import crée.
     { key: 'birth_date', required: false }, { key: 'sex', required: false }, { key: 'nationality', required: false },
     { key: 'birth_place', required: false }, { key: 'repeating', required: false },
+    // Vide = inscrit depuis le début de l'année. La date décide de l'appartenance aux périodes.
+    { key: 'enrollment_date', required: false },
   ] },
   teacher_assignments: { targets: ['matricule', 'matiere', 'classes'].map((key) => ({ key, required: true })) },
   payments: { targets: ['matricule', 'montant', 'date', 'reference', 'method'].map((key) => ({ key, required: true })) },
@@ -119,6 +122,14 @@ export function validateRecoveryRows(importType: string, rows: RecoveryRow[], sn
     if (importType === 'students') {
       // Valeurs d'identité normalisées en place ('' = non renseigné, ne remplace rien à l'écriture).
       if (v.birth_date && birthDateIssue(v.birth_date)) reasons.push(birthDateIssue(v.birth_date)!);
+      if (v.enrollment_date) {
+        const date = parseRecoveryDate(v.enrollment_date);
+        const today = todayInBusinessTimezone();
+        const latest = today < snapshot.year.startDate ? snapshot.year.startDate : today;
+        if (!date) reasons.push('Date d’inscription invalide (JJ/MM/AAAA)');
+        else if (date > snapshot.year.endDate || date > latest) reasons.push('Date d’inscription dans le futur ou après la fin de l’année');
+        else v.enrollment_date = date;
+      }
       const sexCell = parseSexCell(v.sex ?? '');
       const nationalityCell = parseNationalityCell(v.nationality ?? '');
       const birthPlaceCell = parseBirthPlaceCell(v.birth_place ?? '');
@@ -276,7 +287,7 @@ export class MidyearImportService {
       // Preserve school references verbatim. Excel dates may be serial numbers.
       let value = target.key === 'reference' ? String(raw ?? '') : text(raw);
       if (importType === 'payments' && target.key === 'date') value = parseRecoveryDate(raw) ?? value;
-      if (importType === 'students' && target.key === 'birth_date' && value) value = parseRecoveryDate(raw as string | number) ?? value;
+      if (importType === 'students' && (target.key === 'birth_date' || target.key === 'enrollment_date') && value) value = parseRecoveryDate(raw as string | number) ?? value;
       if (field?.translations.length) value = translateMappedValue(field, value) ?? value;
       return [target.key, value];
     })) }));

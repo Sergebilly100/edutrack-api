@@ -108,8 +108,10 @@ describe('C30 tenant migration', () => {
             INSERT INTO students (first_name, last_name) VALUES (${name}, 'Test') RETURNING id::text
           `)).rows[0]!.id;
           students.push(student);
-          await tx.execute(sql`INSERT INTO enrollments (student_id, class_id, school_year_id, type, status)
-            VALUES (${student}::uuid, ${klass}::uuid, ${year}::uuid, 'new_registration', 'confirmed')`);
+          // Inscrit à la rentrée : avec la date du jour, l'élève sortirait de T1 une fois la période finie
+          // (period-membership) et sa note supprimée ne serait plus comptée comme manquante.
+          await tx.execute(sql`INSERT INTO enrollments (student_id, class_id, school_year_id, type, status, enrolled_at)
+            VALUES (${student}::uuid, ${klass}::uuid, ${year}::uuid, 'new_registration', 'confirmed', '2026-09-01T08:00:00Z')`);
           const card = (await tx.execute<{ id: string }>(sql`
             INSERT INTO report_cards (student_id, class_id, grading_period_id, general_average, rank,
               class_average, class_min_average, class_max_average, class_headcount, status,
@@ -276,8 +278,8 @@ describe('C30 tenant migration', () => {
             VALUES (${klass}::uuid, ${subject}::uuid, ${period}::uuid, 'completed', now())`);
         }
         const student = await one(sql`INSERT INTO students (first_name, last_name) VALUES ('Serge', 'Kouamé') RETURNING id::text`);
-        await tx.execute(sql`INSERT INTO enrollments (student_id, class_id, school_year_id, type, status)
-          VALUES (${student}::uuid, ${klass}::uuid, ${year}::uuid, 'new_registration', 'confirmed')`);
+        await tx.execute(sql`INSERT INTO enrollments (student_id, class_id, school_year_id, type, status, enrolled_at)
+          VALUES (${student}::uuid, ${klass}::uuid, ${year}::uuid, 'new_registration', 'confirmed', '2026-09-01T08:00:00Z')`);
         const evaluation = await one(sql`INSERT INTO evaluations (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label)
           VALUES (${english}::uuid, ${klass}::uuid, ${period}::uuid, ${teacher}::uuid, 'scheduled', 1, 'Devoir 1') RETURNING id::text`);
         await tx.execute(sql`INSERT INTO evaluation_grades (evaluation_id, student_id, score, max_score)

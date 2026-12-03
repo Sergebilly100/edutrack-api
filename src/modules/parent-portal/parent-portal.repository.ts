@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { effectiveAnnualAverage, liveYearEndDecision } from '../../shared/database/annual-average.js';
 import { visibleReportCardRank, visibleReportCardRankTied } from '../../shared/database/report-card-visible-rank.js';
+import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { todayInBusinessTimezone } from '../../shared/utils/business-time.js';
@@ -208,6 +209,7 @@ export class ParentPortalRepository {
         WHERE student.is_active = true
           AND student.lifecycle_status = 'active'
           AND ${confirmedSchoolStudent(sql`student.id`, sql`c.school_year_id`, sql`c.id`)}
+          AND ${studentInGradingPeriod(sql`student.id`, sql`c.id`, sql`${input.gradingPeriodId}::uuid`)}
       )
       SELECT subject.id::text AS id, subject.name,
         CASE WHEN completion.status = 'completed' THEN average.average::float8 ELSE NULL END AS average,
@@ -228,6 +230,7 @@ export class ParentPortalRepository {
         AND student.is_active = true
         AND student.lifecycle_status = 'active'
         AND ${confirmedSchoolStudent(sql`student.id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`student.id`, sql`c.id`, sql`${input.gradingPeriodId}::uuid`)}
       LEFT JOIN class_subject_completion completion
         ON completion.class_id = c.id
         AND completion.subject_id = subject.id

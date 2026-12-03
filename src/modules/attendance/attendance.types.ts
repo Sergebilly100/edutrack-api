@@ -1,4 +1,5 @@
 import { civilDateSchema } from '../../shared/utils/date-validation.js';
+import { normalizeRoomManualCode } from '../../shared/utils/room-manual-code.js';
 import { z } from 'zod';
 
 export const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
@@ -31,9 +32,16 @@ export const checkOutBodySchema = z.object({
   client_timestamp: clientTimestampSchema,
 });
 
+/**
+ * Trois formats seulement : jeton du QR (64 caractères), jeton UUID des salles créées par la reprise
+ * en cours d'année, ou code de secours imprimé sous le QR (8 caractères, espaces et tirets tolérés).
+ * Toute autre saisie est refusée ici, avant le journal des QR invalides et l'alerte au directeur.
+ */
+const isRoomQrInput = (value: string): boolean =>
+  value.length === 64 || z.string().uuid().safeParse(value).success || normalizeRoomManualCode(value) !== null;
+
 export const qrScanBodySchema = z.object({
-  // 64 caractères : jeton du QR ; 8 à 12 caractères avec espaces/tirets : code de secours imprimé sous le QR.
-  qr_token: z.string().trim().min(8).max(64),
+  qr_token: z.string().trim().max(64).refine(isRoomQrInput, 'QR code ou code de secours au format non reconnu.'),
   scan_type: z.enum(['start', 'end']),
   schedule_id: z.string().uuid(),
   date: civilDateSchema.optional(),

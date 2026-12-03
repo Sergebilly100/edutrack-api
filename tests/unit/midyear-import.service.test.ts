@@ -63,6 +63,13 @@ describe('C8 recovery validation', () => {
     expect(data.students).toEqual([]);
     expect(data.classes).toEqual([]);
   });
+  it('keeps the enrollment date optional, normalizes it and refuses an unreadable or future one', () => {
+    const rows = (value: string) => validateRecoveryRows('students', [student({ enrollment_date: value })], snapshot());
+    expect(rows('').validRows[0]!.values.enrollment_date).toBe('');
+    expect(rows('15/09/2026').validRows[0]!.values.enrollment_date).toBe('2026-09-15');
+    expect(rows('septembre').errors[0]!.reason).toContain('Date d’inscription invalide');
+    expect(rows('2027-07-15').errors[0]!.reason).toContain('Date d’inscription dans le futur');
+  });
   it('reuses a C7 profile and creates its enrollment', () => {
     const data = enrolled(); data.enrollments = [];
     expect(validateRecoveryRows('students', [student()], data).impact).toMatchObject({ profilesReused: 1, classesReused: 1, enrollmentsCreated: 1 });

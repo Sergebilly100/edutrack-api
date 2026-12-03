@@ -1,4 +1,5 @@
 import type { AssignmentSnapshot } from '../../shared/import-mapping/teacher-assignments.js';
+import { randomBytes } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { confirmedSchoolClassCount } from '../../shared/database/confirmed-school-membership.js';
 import { invalidateSchoolDerivedStudent } from '../../shared/database/invalidate-school-derived-student.js';
@@ -147,14 +148,23 @@ export class MidyearImportRepository extends MappingRepository {
           `);
         }
         const isRepeating = v.repeating === 'true' ? true : v.repeating === 'false' ? false : null;
+        // Date d'inscription (midi à Abidjan) : elle décide des périodes dont l'élève fait partie.
+        const enrolledOn = v.enrollment_date || null;
         if (!row.enrollmentId) {
+          // Sans date, une reprise concerne un élève présent depuis le début de l'année, pas depuis le jour de l'import.
           await this.db.execute(sql`
-            INSERT INTO enrollments (student_id, class_id, school_year_id, type, status, confirmed_by_user_id, is_repeating)
-            VALUES (${studentId}::uuid, ${classId}::uuid, ${yearId}::uuid, 'new_registration', 'confirmed', ${localActorId}::uuid, ${isRepeating}::boolean)
+            INSERT INTO enrollments (student_id, class_id, school_year_id, type, status, confirmed_by_user_id, is_repeating, enrolled_at)
+            SELECT ${studentId}::uuid, ${classId}::uuid, sy.id, 'new_registration', 'confirmed', ${localActorId}::uuid, ${isRepeating}::boolean,
+              (COALESCE(${enrolledOn}::date, sy.start_date) + time '12:00') AT TIME ZONE 'Africa/Abidjan'
+            FROM school_years sy WHERE sy.id = ${yearId}::uuid
           `);
-        } else if (isRepeating !== null) {
+        } else if (isRepeating !== null || enrolledOn) {
+          // Inscription reprise : une cellule vide ne change rien ; une valeur fournie remplace.
           await this.db.execute(sql`
-            UPDATE enrollments SET is_repeating = ${isRepeating}::boolean, updated_at = NOW() WHERE id = ${row.enrollmentId}::uuid
+            UPDATE enrollments SET is_repeating = COALESCE(${isRepeating}::boolean, is_repeating),
+              enrolled_at = COALESCE((${enrolledOn}::date + time '12:00') AT TIME ZONE 'Africa/Abidjan', enrolled_at),
+              updated_at = NOW()
+            WHERE id = ${row.enrollmentId}::uuid
           `);
         }
         if (v.parent_phone) {
@@ -185,7 +195,7 @@ export class MidyearImportRepository extends MappingRepository {
       } else if (!row.reused) {
         switch (importType) {
           case 'levels': await this.db.execute(sql`INSERT INTO levels (name, order_index, is_exam_class) VALUES (${v.nom}, ${Number(v.ordre || 9999)}, false)`); break;
-          case 'rooms': await this.db.execute(sql`INSERT INTO rooms (name, capacity, qr_token) VALUES (${v.nom}, ${v.capacite ? Number(v.capacite) : null}, gen_random_uuid()::text)`); break;
+          case 'rooms': await this.db.execute(sql`INSERT INTO rooms (name, capacity, qr_token) VALUES (${v.nom}, ${v.capacite ? Number(v.capacite) : null}, ${randomBytes(32).toString('hex')})`); break;
           case 'subjects': await this.db.execute(sql`INSERT INTO subjects (level_id, name, coefficient) VALUES (${row.levelId}::uuid, ${v.matiere}, ${Number(v.coefficient)})`); break;
           case 'classes': await this.db.execute(sql`INSERT INTO classes (name, level_id, school_year_id, is_active) VALUES (${v.nom}, ${row.levelId}::uuid, ${yearId}::uuid, true)`); break;
         }

@@ -47,6 +47,7 @@ const studentContext = {
 beforeEach(() => {
   vi.clearAllMocks();
   repository.isGradingPeriodCompleted.mockResolvedValue(false);
+  repository.studentsBelongToClass.mockResolvedValue(true);
   repository.getConductReviewState.mockResolvedValue('open');
   repository.teacherDecidesClassConduct.mockResolvedValue(false);
   repository.educatorTargetExists.mockResolvedValue(true);

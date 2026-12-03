@@ -267,13 +267,14 @@ describe('cahier de textes — parcours complet', () => {
     expect(parentList.body.months).toContain(yesterday.slice(0, 7));
     expect(parentList.body).toMatchObject({ gradingPeriodId: null, month: null });
     // Filtres période / mois (le mois prime) : la séance d'hier est dans la période et dans son mois, pas dans un mois sans séance.
-    const periodId = parentList.body.periods[0].id as string;
-    const byPeriod = await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?gradingPeriodId=${periodId}`).set(parent);
+    const parentPeriodId = parentList.body.periods[0].id as string;
+    expect(parentPeriodId).toBe(periodId);
+    const byPeriod = await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?gradingPeriodId=${parentPeriodId}`).set(parent);
     expect(byPeriod.status).toBe(200);
     expect(byPeriod.body.entries).toHaveLength(1);
-    expect(byPeriod.body.gradingPeriodId).toBe(periodId);
+    expect(byPeriod.body.gradingPeriodId).toBe(parentPeriodId);
     expect((await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?month=${yesterday.slice(0, 7)}`).set(parent)).body.entries).toHaveLength(1);
-    const emptyMonth = await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?month=2001-01&gradingPeriodId=${periodId}`).set(parent);
+    const emptyMonth = await request().get(`/api/v1/parent/students/${studentId}/cahier-textes?month=2001-01&gradingPeriodId=${parentPeriodId}`).set(parent);
     expect(emptyMonth.body.entries).toHaveLength(0);
     expect(emptyMonth.body.counts).toEqual({ all: 0, homework: 0, attachments: 0 });
     expect(emptyMonth.body.weekHomeworkCount).toBe(1); // les devoirs de la semaine ne dépendent pas du filtre

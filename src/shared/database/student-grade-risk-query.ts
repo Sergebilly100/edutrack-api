@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { confirmedSchoolStudent } from './confirmed-school-membership.js';
+import { studentInGradingPeriod } from './period-membership.js';
 
 type StudentGradeRiskQueryOptions = {
   schoolYearId: SQL;
@@ -32,6 +33,7 @@ export const studentGradeRiskCtes = ({
         OR EXISTS (SELECT 1 FROM report_cards existing WHERE existing.class_id = c.id AND existing.grading_period_id = gp.id)
         OR EXISTS (SELECT 1 FROM grading_period_class_closures closure WHERE closure.class_id = c.id AND closure.grading_period_id = gp.id))
     LEFT JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+      AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`gp.id`)}
     LEFT JOIN report_cards rc ON rc.student_id = s.id AND rc.class_id = c.id AND rc.grading_period_id = gp.id
     WHERE gp.school_year_id = ${schoolYearId}
     GROUP BY gp.id, c.id
@@ -89,5 +91,11 @@ export const studentGradeRiskCtes = ({
       ON previous_average.grading_period_id = previous.id
      AND previous_average.student_id = current_average.student_id
      AND previous_average.subject_id IS NULL
+    -- Inscrit après la fin de la période de comparaison : une moyenne d'alors n'est pas une référence.
+    WHERE NOT EXISTS (
+      SELECT 1 FROM enrollments e
+      WHERE e.student_id = current_average.student_id AND e.school_year_id = ${schoolYearId} AND e.status = 'confirmed'
+        AND NOT ${studentInGradingPeriod(sql`e.student_id`, sql`e.class_id`, sql`previous.id`)}
+    )
   )
 `;

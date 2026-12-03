@@ -104,8 +104,8 @@ describe('academic structure integration', () => {
     );
     const studentId = studentRows[0]!.id;
     await queryTenant(`INSERT INTO ${tenantTable('enrollments')}
-      (student_id,class_id,school_year_id,type,status)
-      VALUES ($1::uuid,$2::uuid,$3::uuid,'new_registration','confirmed')`, [studentId, classId, schoolYearId]);
+      (student_id,class_id,school_year_id,type,status,enrolled_at)
+      VALUES ($1::uuid,$2::uuid,$3::uuid,'new_registration','confirmed','2026-09-01')`, [studentId, classId, schoolYearId]);
 
     const reviewStatusResponse = await request()
       .get('/api/v1/class-decisions/review-status')

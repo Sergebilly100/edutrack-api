@@ -1,6 +1,7 @@
 import type { TenantDb } from '../../shared/database/db.js';
 import { sql } from 'drizzle-orm';
 import { confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
+import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import { studentGradeRiskCtes } from '../../shared/database/student-grade-risk-query.js';
 import { computeStudentPresenceRates, courseNotHeldSql } from '../../shared/attendance/student-presence.js';
 import { attendanceHoursFromSlotSql } from '../../shared/salary/salary-recompute.js';
@@ -47,6 +48,7 @@ export function buildDashboardRepository(db: TenantDb) {
                  COUNT(rc.id) FILTER (WHERE rc.status IN ('generated', 'published'))::int AS card_count
           FROM classes c
           LEFT JOIN students s ON ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+            AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`gp.id`)}
           LEFT JOIN report_cards rc ON rc.student_id = s.id AND rc.class_id = c.id AND rc.grading_period_id = gp.id
           WHERE c.school_year_id = gp.school_year_id AND c.is_active = true
           GROUP BY c.id
@@ -125,6 +127,7 @@ export function buildDashboardRepository(db: TenantDb) {
         WHERE c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
           AND e.class_id = c.id
           AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
+          AND ${studentInGradingPeriod(sql`st.id`, sql`c.id`, sql`e.grading_period_id`)}
       ), student_averages AS (
         -- Moyenne générale = celle des bulletins (student_period_averages, ligne sans matière) : elle inclut
         -- la note de conduite pondérée. Un élève n'est compté que s'il a au moins une moyenne de matière
@@ -135,6 +138,7 @@ export function buildDashboardRepository(db: TenantDb) {
         INNER JOIN classes c ON c.is_active = true AND c.school_year_id = (SELECT id FROM selected_year)
         INNER JOIN students st ON st.id = spa.student_id
           AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
+          AND ${studentInGradingPeriod(sql`st.id`, sql`c.id`, sql`sp.id`)}
         WHERE spa.subject_id IS NULL
           AND EXISTS (
             SELECT 1 FROM student_period_averages subject_average

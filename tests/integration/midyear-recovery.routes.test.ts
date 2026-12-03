@@ -106,6 +106,31 @@ describe('C8 super administrator school recovery', () => {
     expect(again.body.impact).toMatchObject({ classesCreated: 0, profilesCreated: 0, enrollmentsCreated: 0, enrollmentsReused: 2 });
     expect((await confirm('students', file, again.body.previewToken)).body.reusedCount).toBe(2);
   });
+  it('dates the enrollment from the start of the year, or from the optional column, and lets a second import correct it', async () => {
+    const early = `DATE-A-${suffix}`; const late = `DATE-B-${suffix}`; const className = `Dates C8 ${suffix}`;
+    const headers = [...studentHeaders, 'Arrivée'];
+    const mapping = (extra: string[]) => request().put(`${base('students')}/profile`).set(admin).send({
+      fields: [...studentHeaders, 'Arrivée'].slice(0, 5 + extra.length)
+        .map((sourceColumnLabel, index) => ({ sourceColumnLabel, targetField: [...targets.students, ...extra][index], translations: [] })),
+    });
+    expect((await mapping(['enrollment_date'])).status).toBe(200);
+    const load = async (rows: string[][]) => {
+      const file = await workbook(headers, rows);
+      const checked = await preview('students', file);
+      expect(checked.body.errors, JSON.stringify(checked.body)).toEqual([]);
+      const result = await confirm('students', file, checked.body.previewToken);
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+    };
+    const dates = () => queryTenant<{ matricule: string; day: string }>(`SELECT s.matricule, (e.enrolled_at AT TIME ZONE 'Africa/Abidjan')::date::text AS day
+      FROM enrollments e JOIN students s ON s.id = e.student_id WHERE s.matricule IN ($1, $2) ORDER BY s.matricule`, [early, late]);
+    await load([[early, 'Koné', 'Aya', levelName, className, ''], [late, 'Bamba', 'Ali', levelName, className, '15/09/2026']]);
+    expect(await dates()).toEqual([{ matricule: early, day: '2026-09-01' }, { matricule: late, day: '2026-09-15' }]);
+    // Réimport : une cellule vide ne change rien, une date fournie corrige.
+    await load([[early, 'Koné', 'Aya', levelName, className, '08/09/2026'], [late, 'Bamba', 'Ali', levelName, className, '']]);
+    expect(await dates()).toEqual([{ matricule: early, day: '2026-09-08' }, { matricule: late, day: '2026-09-15' }]);
+    await save('students');
+  });
+
   it('preserves all four payment fields, updates caches, excludes migration from cash journal and audits only counts/UUIDs', async () => {
     const code = `PAY-${suffix}`; const studentId = await enroll(code);
     const reference = `  ECOLE/Orange/001-${suffix}  `;

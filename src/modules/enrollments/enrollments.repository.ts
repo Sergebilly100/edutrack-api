@@ -1,4 +1,5 @@
 import { sql } from 'drizzle-orm';
+import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { annualGeneralAverage } from '../../shared/database/annual-average.js';
@@ -405,6 +406,7 @@ export class EnrollmentsRepository {
         LEFT JOIN teachers t ON t.id = e.teacher_id
         LEFT JOIN users u ON u.id = t.user_id
         WHERE eg.student_id = ${studentId}::uuid AND gp.school_year_id = ${schoolYearId}::uuid
+          AND ${studentInGradingPeriod(sql`eg.student_id`, sql`e.class_id`, sql`gp.id`)}
         ORDER BY gp.order_index, e.created_at, e.id
       `),
       this.db.execute<StudentYearAverageRow>(sql`
@@ -438,6 +440,7 @@ export class EnrollmentsRepository {
           LIMIT 1
         ) student_enrollment ON true
         WHERE spa.student_id = ${studentId}::uuid AND gp.school_year_id = ${schoolYearId}::uuid
+          AND ${studentInGradingPeriod(sql`spa.student_id`, sql`student_enrollment.class_id`, sql`gp.id`)}
         ORDER BY gp.order_index, sub.name NULLS FIRST
       `),
       this.db.execute<StudentYearConductRow>(sql`
@@ -445,6 +448,11 @@ export class EnrollmentsRepository {
         FROM conduct_grades cg
         INNER JOIN grading_periods gp ON gp.id = cg.grading_period_id
         WHERE cg.student_id = ${studentId}::uuid AND gp.school_year_id = ${schoolYearId}::uuid
+          AND NOT EXISTS (
+            SELECT 1 FROM enrollments member
+            WHERE member.student_id = cg.student_id AND member.school_year_id = gp.school_year_id AND member.status = 'confirmed'
+              AND NOT ${studentInGradingPeriod(sql`member.student_id`, sql`member.class_id`, sql`gp.id`)}
+          )
         ORDER BY gp.order_index
       `),
     ]);

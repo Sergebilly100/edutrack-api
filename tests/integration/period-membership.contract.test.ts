@@ -92,12 +92,52 @@ describe('élève absent d’une période passée', () => {
     });
   });
 
-  it('n’est jamais retiré d’une période où il a déjà des données (élève importé tardivement)', async () => {
+  it('est exclu même s’il a déjà des données : elles ne servent à aucun calcul et ne bloquent rien', async () => {
     await withTenant(async (tx, ids) => {
+      const evaluation = (await tx.execute<{ id: string }>(sql`INSERT INTO evaluations (subject_id, class_id, grading_period_id, teacher_id, type, coefficient, label)
+        VALUES (${ids.english}::uuid, ${ids.klass}::uuid, ${ids.t1}::uuid, ${ids.teacher}::uuid, 'scheduled', 1, 'Devoir 1') RETURNING id::text`)).rows[0]!.id;
+      for (const [student, score] of [[ids.studentA, 12], [ids.studentB, 19]] as const) {
+        await tx.execute(sql`INSERT INTO evaluation_grades (evaluation_id, student_id, score, max_score)
+          VALUES (${evaluation}::uuid, ${student}::uuid, ${score}, 20)`);
+        await tx.execute(sql`INSERT INTO student_period_averages (student_id, subject_id, grading_period_id, average)
+          VALUES (${student}::uuid, ${ids.english}::uuid, ${ids.t1}::uuid, ${score}), (${student}::uuid, NULL, ${ids.t1}::uuid, ${score})`);
+      }
       await tx.execute(sql`INSERT INTO conduct_grades (student_id, grading_period_id, note, decided_by_user_id)
         VALUES (${ids.studentB}::uuid, ${ids.t1}::uuid, 15, ${ids.director}::uuid)`);
+      await tx.execute(sql`INSERT INTO report_cards (student_id, class_id, grading_period_id, general_average, rank, class_average,
+        class_min_average, class_max_average, class_headcount, status)
+        VALUES (${ids.studentB}::uuid, ${ids.klass}::uuid, ${ids.t1}::uuid, 19, 1, 19, 19, 19, 1, 'generated')`);
+
       const cards = new ReportCardsRepository(tx);
-      expect((await cards.listClassStudents(ids.klass, ids.t1)).map((student) => student.id).sort()).toEqual([ids.studentA, ids.studentB].sort());
+      expect((await cards.listClassStudents(ids.klass, ids.t1)).map((student) => student.id)).toEqual([ids.studentA]);
+      expect((await cards.listSubjectAverages(ids.klass, ids.t1)).map((row) => row.studentId)).toEqual([ids.studentA]);
+      expect((await cards.listGeneralAverages(ids.klass, ids.t1)).map((row) => row.studentId)).toEqual([ids.studentA]);
+      expect(await cards.listPublishableCardsOfClass(ids.klass, ids.t1)).toEqual([]);
+      expect(await cards.listCardsOfClass(ids.klass, ids.t1)).toEqual([]);
+      expect((await cards.listClassReadiness(ids.t1, ids.year)).find((row) => row.class_id === ids.klass))
+        .toMatchObject({ headcount: 1, with_general: 1, with_conduct: 0 });
+      expect(await new ReportCardsService(cards).listClaimStudents(ids.klass, ids.t1)).toEqual([expect.objectContaining({ id: ids.studentA })]);
+
+      const grading = new AcademicGradingRepository(tx);
+      expect((await grading.listClassSubjectAverages(ids.klass, ids.t1)).map((row) => row.studentId)).toEqual([ids.studentA]);
+      expect(await grading.listSubjectPeriodStudentIds(ids.klass, ids.english, ids.t1)).toEqual([ids.studentA]);
+      expect((await grading.getScheduledGradeProgress(ids.teacher, ids.klass, ids.t1)).find((row) => row.subjectId === ids.english))
+        .toMatchObject({ expectedGrades: 1, enteredGrades: 1 });
+      // La matière se valide sans que les données de B soient supprimées ; et plus aucune note n'est acceptée pour B.
+      const service = new AcademicGradingService(grading);
+      await expect(service.upsertGrade(evaluation, { studentId: ids.studentB, score: 10, maxScore: 20, comment: null }, ids.teacherUser))
+        .rejects.toMatchObject({ code: 'STUDENT_NOT_IN_PERIOD' });
+      const completion = { classId: ids.klass, subjectId: ids.english, gradingPeriodId: ids.t1 };
+      await service.updateCompletion({ ...completion, status: 'in_progress' }, ids.teacherUser);
+      await expect(service.updateCompletion({ ...completion, status: 'completed' }, ids.teacherUser)).resolves.toBeDefined();
+    });
+  });
+
+  it('reste dans la période quand son inscription date du dernier jour', async () => {
+    await withTenant(async (tx, ids) => {
+      await tx.execute(sql`UPDATE enrollments SET enrolled_at = '2026-05-31T22:00:00Z' WHERE student_id = ${ids.studentB}::uuid`);
+      const roster = await new ReportCardsRepository(tx).listClassStudents(ids.klass, ids.t1);
+      expect(roster.map((student) => student.id).sort()).toEqual([ids.studentA, ids.studentB].sort());
     });
   });
 });

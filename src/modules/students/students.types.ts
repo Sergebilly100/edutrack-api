@@ -30,6 +30,8 @@ export const studentsListQuerySchema = z.object({
   /** Profils financiers : ajoute les élèves dont l'inscription attend la caisse (remise / échéancier avant paiement). */
   include_pending_enrollments: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
   class_id: z.uuid().optional(),
+  /** Avec `class_id` : seuls les élèves qui font partie de la période (saisie et calcul des notes). */
+  grading_period_id: z.uuid().optional(),
   level_id: z.uuid().optional(),
   is_active: z
     .enum(['true', 'false'])

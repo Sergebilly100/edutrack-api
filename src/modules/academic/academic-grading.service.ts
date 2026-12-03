@@ -823,6 +823,10 @@ export class AcademicGradingService {
     if (!(await this.repository.studentBelongsToClass(input.studentId, evaluation.classId))) {
       throw new AcademicGradingError('Cet élève n’est pas inscrit dans la classe de l’évaluation', 400, 'STUDENT_CLASS_MISMATCH');
     }
+    // L'effacement reste permis : il ne fait que retirer une donnée saisie avant la correction d'une date.
+    if (input.score !== null || input.status) {
+      await this.assertStudentInPeriod(input.studentId, evaluation.classId, evaluation.gradingPeriodId);
+    }
 
     if (input.score !== null) {
       // Audit F-T7-32 : toutes les notes d'une évaluation sur le même barème.
@@ -899,6 +903,7 @@ export class AcademicGradingService {
     if (!(await this.repository.studentBelongsToClass(input.studentId, input.classId))) {
       throw new AcademicGradingError('Cet élève n’est pas inscrit dans la classe du cours', 400, 'STUDENT_CLASS_MISMATCH');
     }
+    await this.assertStudentInPeriod(input.studentId, input.classId, input.gradingPeriodId);
     return input.kind === 'grade'
       ? this.createSpontaneousScore(input, teacherId, userId)
       : this.createSpontaneousBonus(input, teacherId, userId);
@@ -1061,6 +1066,15 @@ export class AcademicGradingService {
       claimId: context.claimId, operation: 'averages_recalculated', oldValue: null, newValue: averages,
     });
     return averages;
+  }
+
+  private async assertStudentInPeriod(studentId: string, classId: string, gradingPeriodId: string): Promise<void> {
+    if (await this.repository.studentIsInPeriod(studentId, classId, gradingPeriodId)) return;
+    throw new AcademicGradingError(
+      'Cet élève a été inscrit après la fin de la période : il n’en fait pas partie.',
+      409,
+      'STUDENT_NOT_IN_PERIOD'
+    );
   }
 
   /**

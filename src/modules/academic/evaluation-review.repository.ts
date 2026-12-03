@@ -146,6 +146,7 @@ export class EvaluationReviewRepository {
         ) eg
         JOIN scoped e ON e.id = eg.evaluation_id
         JOIN eligible en ON en.student_id = eg.student_id AND en.class_id = e.class_id
+        WHERE ${studentInGradingPeriod(sql`en.student_id`, sql`en.class_id`, sql`e.grading_period_id`)}
         GROUP BY eg.evaluation_id
       ), scores AS (
         -- Notes ≥ 10/20 (hors Absent/Dispensé) : note retenue = note + bonus/malus du devoir, bornée au barème,
@@ -160,6 +161,7 @@ export class EvaluationReviewRepository {
           SELECT SUM(ga.points)::numeric AS points FROM grade_adjustments ga
           WHERE ga.evaluation_id = g.evaluation_id AND ga.student_id = g.student_id AND ga.applies_to = 'evaluation'
         ) bonus ON true
+        WHERE ${studentInGradingPeriod(sql`en.student_id`, sql`en.class_id`, sql`e.grading_period_id`)}
       )
       SELECT COUNT(*)::text AS evaluation_count, COALESCE(SUM(COALESCE(graded.grade_count, 0)), 0)::text AS grade_count,
         COALESCE(SUM(GREATEST(COALESCE(enrolled.student_count, 0) - COALESCE(graded.grade_count, 0), 0)), 0)::text AS missing_count,
@@ -222,7 +224,7 @@ export class EvaluationReviewRepository {
       evaluation_id: string; student_id: string; first_name: string; last_name: string; matricule: string | null;
       score: string | null; max_score: string | null; comment: string | null;
     }>(sql`
-      WITH selected AS (SELECT id, class_id FROM evaluations WHERE id = ANY(ARRAY[${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}]::uuid[])),
+      WITH selected AS (SELECT id, class_id, grading_period_id FROM evaluations WHERE id = ANY(ARRAY[${sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)}]::uuid[])),
       eligible AS (
         SELECT DISTINCT en.class_id, en.student_id FROM enrollments en
         JOIN students st ON st.id = en.student_id AND st.is_active = true
@@ -235,6 +237,7 @@ export class EvaluationReviewRepository {
       FROM selected e JOIN eligible en ON en.class_id = e.class_id
       JOIN students st ON st.id = en.student_id
       LEFT JOIN evaluation_grades eg ON eg.evaluation_id = e.id AND eg.student_id = st.id
+      WHERE ${studentInGradingPeriod(sql`st.id`, sql`e.class_id`, sql`e.grading_period_id`)}
       ORDER BY st.last_name, st.first_name, st.id`));
     const notesByEvaluation = new Map<string, Array<{ studentId: string; studentName: string; studentMatricule: string | null; score: number | null; maxScore: number | null; comment: string | null }>>();
     for (const note of notes) {
@@ -286,7 +289,8 @@ export class EvaluationReviewRepository {
            JOIN enrollments en ON en.student_id = eg.student_id AND en.class_id = c.id
              AND en.school_year_id = c.school_year_id AND en.status = 'confirmed'
            JOIN students st ON st.id = en.student_id AND st.is_active = true
-           WHERE eg.evaluation_id = e.id AND c.is_active = true) AS entered_count,
+           WHERE eg.evaluation_id = e.id AND c.is_active = true
+             AND ${studentInGradingPeriod(sql`st.id`, sql`c.id`, sql`e.grading_period_id`)}) AS entered_count,
           CASE WHEN e.evaluation_date IS NULL THEN NULL ELSE CURRENT_DATE - e.evaluation_date END AS days_since,
           tenant.evaluation_grace_days AS grace_days,
           EXISTS (SELECT 1 FROM notifications_log nl WHERE ${reminderLogOf(sql`e.id`)}

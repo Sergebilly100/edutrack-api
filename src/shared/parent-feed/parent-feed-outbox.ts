@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 
 import { confirmedSchoolStudent } from '../database/confirmed-school-membership.js';
+import { studentInGradingPeriod } from '../database/period-membership.js';
 import { getParentPortalMode, isParentStudentEligible } from '../auth/parent-eligibility.js';
 import { readLessonLogSettings } from '../lesson-log/lesson-log-settings.js';
 import { getRowsUntyped } from '../utils/db-helpers.js';
@@ -203,13 +204,14 @@ export const cancelParentFeedItem = async (db: QueryExecutor, input: { type: Par
 };
 
 /** Élèves inscrits (confirmés) d'une classe, pour cibler les parents d'une évaluation ou d'une séance. */
-export const listClassStudentIdsForFeed = async (db: QueryExecutor, classId: string): Promise<string[]> => {
+export const listClassStudentIdsForFeed = async (db: QueryExecutor, classId: string, gradingPeriodId?: string): Promise<string[]> => {
   const rows = getRowsUntyped<{ id: string }>(await db.execute(sql`
     SELECT s.id::text AS id
     FROM students s
     INNER JOIN classes c ON c.id = ${classId}::uuid
     WHERE s.is_active = true AND s.lifecycle_status = 'active'
       AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+      ${gradingPeriodId ? sql`AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`${gradingPeriodId}::uuid`)}` : sql``}
   `));
   return rows.map((row) => row.id);
 };

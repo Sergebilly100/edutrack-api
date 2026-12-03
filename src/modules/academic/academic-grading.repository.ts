@@ -819,6 +819,7 @@ export class AcademicGradingRepository {
         AND ga.grading_period_id = ${gradingPeriodId}::uuid
         AND ga.applies_to = 'evaluation' AND ga.evaluation_id IS NULL
         AND ${confirmedSchoolStudent(sql`st.id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`st.id`, sql`c.id`, sql`ga.grading_period_id`)}
       ORDER BY student_name
     `);
     return rows(result).map((row) => row.student_name);
@@ -832,11 +833,13 @@ export class AcademicGradingRepository {
       INNER JOIN evaluations e ON e.id = eg.evaluation_id
       WHERE e.class_id = ${classId}::uuid AND e.subject_id = ${subjectId}::uuid
         AND e.grading_period_id = ${gradingPeriodId}::uuid
+        AND ${studentInGradingPeriod(sql`eg.student_id`, sql`e.class_id`, sql`e.grading_period_id`)}
       UNION
       SELECT ga.student_id::text
       FROM grade_adjustments ga
       WHERE ga.class_id = ${classId}::uuid AND ga.subject_id = ${subjectId}::uuid
         AND ga.grading_period_id = ${gradingPeriodId}::uuid
+        AND ${studentInGradingPeriod(sql`ga.student_id`, sql`ga.class_id`, sql`ga.grading_period_id`)}
     `);
     return rows(result).map((row) => row.student_id);
   }
@@ -874,6 +877,7 @@ export class AcademicGradingRepository {
       INNER JOIN classes c ON c.id = ${classId}::uuid
       WHERE spa.grading_period_id = ${gradingPeriodId}::uuid AND spa.subject_id IS NOT NULL
         AND ${confirmedSchoolStudent(sql`spa.student_id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`spa.student_id`, sql`c.id`, sql`spa.grading_period_id`)}
     `);
     return rows(result).map((row) => ({ studentId: row.student_id, subjectId: row.subject_id, average: decimal(row.average) }));
   }
@@ -914,7 +918,7 @@ export class AcademicGradingRepository {
     await enqueueParentFeed(this.db, {
       type: 'evaluation.planifiee',
       itemId: evaluation.id,
-      studentIds: await listClassStudentIdsForFeed(this.db, evaluation.classId),
+      studentIds: await listClassStudentIdsForFeed(this.db, evaluation.classId, evaluation.gradingPeriodId),
       payload: { subjectName: subject?.name ?? 'Évaluation', date: evaluation.evaluationDate, moved },
     });
   }
@@ -942,6 +946,7 @@ export class AcademicGradingRepository {
       INNER JOIN classes c ON c.id = ${evaluation.classId}::uuid
       WHERE s.is_active = true AND s.lifecycle_status = 'active'
         AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`${evaluation.gradingPeriodId}::uuid`)}
     `);
     const counts = rows(result)[0];
     if (!counts || counts.expected === 0 || counts.missing > 0) return;
@@ -949,7 +954,7 @@ export class AcademicGradingRepository {
     await enqueueParentFeed(this.db, {
       type: 'notes.disponibles',
       itemId: evaluation.id,
-      studentIds: await listClassStudentIdsForFeed(this.db, evaluation.classId),
+      studentIds: await listClassStudentIdsForFeed(this.db, evaluation.classId, evaluation.gradingPeriodId),
       payload: { subjectName: subject?.name ?? 'Évaluation', date: evaluation.evaluationDate },
       onlyIfNew: true,
     });
@@ -959,6 +964,13 @@ export class AcademicGradingRepository {
     const result = await this.db.execute<{ exists: boolean }>(sql`
       SELECT ${confirmedSchoolStudent(sql`${studentId}::uuid`, sql`c.school_year_id`, sql`c.id`)} AS exists
       FROM classes c WHERE c.id = ${classId}::uuid
+    `);
+    return rows(result)[0]?.exists ?? false;
+  }
+
+  async studentIsInPeriod(studentId: string, classId: string, gradingPeriodId: string): Promise<boolean> {
+    const result = await this.db.execute<{ exists: boolean }>(sql`
+      SELECT ${studentInGradingPeriod(sql`${studentId}::uuid`, sql`${classId}::uuid`, sql`${gradingPeriodId}::uuid`)} AS exists
     `);
     return rows(result)[0]?.exists ?? false;
   }

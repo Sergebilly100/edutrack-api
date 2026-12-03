@@ -35,11 +35,11 @@ describe('admin sms-feature integration', () => {
     .set('authorization', `Bearer ${adminToken}`)
     .send({ amount_fcfa: 90000, billing_cycle: 'quarterly', max_teachers: 50, max_staff: 5, ...body });
 
-  it('PUT plan 3 → service parents ouvert, monétisé, SMS autorisés, commission enregistrée', async () => {
+  it('PUT plan Medium → service parents ouvert, monétisé, SMS autorisés, commission enregistrée', async () => {
     const response = await putPlan({ sms_mode: 'subscription', commission_pct: 15 });
 
     expect(response.status, JSON.stringify(response.body)).toBe(200);
-    expect(response.body.plan).toMatchObject({ planNumber: 3, smsMode: 'subscription', commissionPct: 15 });
+    expect(response.body.plan).toMatchObject({ planNumber: 2, smsMode: 'subscription', commissionPct: 15 });
 
     const rows = await queryPublic<{ is_enabled: boolean; monetize_parent_alerts: boolean; sms_enabled: boolean; commission_pct: string }>(
       `SELECT is_enabled, monetize_parent_alerts, sms_enabled, commission_pct FROM public.school_sms_features WHERE tenant_id = $1::uuid LIMIT 1`,
@@ -72,7 +72,7 @@ describe('admin sms-feature integration', () => {
     const [feature] = await queryPublic<{ is_enabled: boolean; sms_enabled: boolean; commission_pct: string }>(
       `SELECT is_enabled, sms_enabled, commission_pct FROM public.school_sms_features WHERE tenant_id = $1::uuid`, [tenantId]
     );
-    // Portail parent ouvert, SMS coupés ; la commission négociée n'est pas réécrite hors plan 3.
+    // Portail parent ouvert, SMS coupés ; la commission négociée n'est pas réécrite hors plan Medium.
     expect(feature).toMatchObject({ is_enabled: true, sms_enabled: false });
     expect(Number(feature?.commission_pct)).toBe(15);
 
@@ -131,7 +131,7 @@ describe('admin sms-feature integration', () => {
     expect(auditRows[0]?.count).toBeGreaterThanOrEqual(2);
   });
 
-  it('GET global-stats liste les écoles en plan 3', async () => {
+  it('GET global-stats liste les écoles en plan Medium', async () => {
     expect((await putPlan({ sms_mode: 'subscription', commission_pct: 12 })).status).toBe(200);
 
     const response = await request()

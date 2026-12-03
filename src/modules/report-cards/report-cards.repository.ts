@@ -435,7 +435,8 @@ export class ReportCardsRepository {
         WHERE class_id = ${classId}::uuid AND grading_period_id = ${gradingPeriodId}::uuid
           AND status = 'regenerated'
           AND NOT EXISTS (SELECT 1 FROM report_cards rc WHERE rc.class_id = ${classId}::uuid
-            AND rc.grading_period_id = ${gradingPeriodId}::uuid AND rc.status <> 'published')
+            AND rc.grading_period_id = ${gradingPeriodId}::uuid AND rc.status <> 'published'
+            AND ${studentInGradingPeriod(sql`rc.student_id`, sql`rc.class_id`, sql`rc.grading_period_id`)})
         RETURNING id, class_id, subject_id, grading_period_id
       )
       INSERT INTO academic_change_audit (actor_user_id, class_id, subject_id, grading_period_id,
@@ -637,6 +638,7 @@ export class ReportCardsRepository {
         AND spa.grading_period_id = ${gradingPeriodId}::uuid
         AND spa.subject_id IS NOT NULL
         AND s.is_active = true
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`spa.grading_period_id`)}
     `);
     return getRows<{ student_id: string; subject_id: string; average: string }>(result).map((row) => ({
       studentId: row.student_id,
@@ -659,6 +661,7 @@ export class ReportCardsRepository {
         AND spa.grading_period_id = ${gradingPeriodId}::uuid
         AND spa.subject_id IS NULL
         AND s.is_active = true
+        AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`spa.grading_period_id`)}
     `);
     return getRows<{ student_id: string; average: string }>(result).map((row) => ({
       studentId: row.student_id,
@@ -822,6 +825,7 @@ export class ReportCardsRepository {
         FROM classes c JOIN grading_periods gp ON gp.id = ${input.gradingPeriodId}::uuid
         WHERE c.id = ${input.classId}::uuid AND c.school_year_id = gp.school_year_id
           AND ${confirmedSchoolStudent(sql`${input.studentId}::uuid`, sql`c.school_year_id`, sql`c.id`)}
+          AND ${studentInGradingPeriod(sql`${input.studentId}::uuid`, sql`c.id`, sql`gp.id`)}
         RETURNING id
       `);
       if (getRows(inserted).length !== 1) {
@@ -858,7 +862,8 @@ export class ReportCardsRepository {
       WHERE id = ${cardId}::uuid AND status = 'generated'
         AND EXISTS (SELECT 1 FROM classes c JOIN grading_periods gp ON gp.id = report_cards.grading_period_id
           WHERE c.id = report_cards.class_id AND c.school_year_id = gp.school_year_id
-            AND ${confirmedSchoolStudent(sql`report_cards.student_id`, sql`c.school_year_id`, sql`c.id`)})
+            AND ${confirmedSchoolStudent(sql`report_cards.student_id`, sql`c.school_year_id`, sql`c.id`)}
+            AND ${studentInGradingPeriod(sql`report_cards.student_id`, sql`c.id`, sql`gp.id`)})
       RETURNING id::text
     `);
     if (getRows(result).length === 0) {
@@ -891,6 +896,7 @@ export class ReportCardsRepository {
       INNER JOIN grading_periods gp ON gp.id = rc.grading_period_id AND gp.school_year_id = c.school_year_id
       WHERE rc.class_id = ${classId}::uuid AND rc.grading_period_id = ${gradingPeriodId}::uuid AND rc.status = 'generated'
         AND ${confirmedSchoolStudent(sql`rc.student_id`, sql`c.school_year_id`, sql`c.id`)}
+        AND ${studentInGradingPeriod(sql`rc.student_id`, sql`c.id`, sql`gp.id`)}
     `);
     return getRows<{ id: string }>(result).map((row) => row.id);
   }
@@ -920,6 +926,7 @@ export class ReportCardsRepository {
         AND EXISTS (SELECT 1 FROM enrollments e
           WHERE e.student_id = rc.student_id AND e.class_id = rc.class_id
             AND e.school_year_id = c.school_year_id AND e.status = 'confirmed')
+        AND (rc.status = 'published' OR ${studentInGradingPeriod(sql`rc.student_id`, sql`c.id`, sql`gp.id`)})
       ORDER BY rank ASC, rc.general_average DESC, rc.id
     `);
     return getRows<{

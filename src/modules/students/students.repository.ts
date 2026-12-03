@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm';
 import { confirmedSchoolClassCount, confirmedSchoolStudent } from '../../shared/database/confirmed-school-membership.js';
+import { studentInGradingPeriod } from '../../shared/database/period-membership.js';
 import { resolveExportSchoolYear } from '../../shared/export/school-year.js';
 import { teacherClassRelation } from '../../shared/database/teacher-class-relation.js';
 
@@ -343,6 +344,9 @@ const buildStudentsWhere = (query: StudentsListQuery, scope: StudentListScope): 
   );
   const where: SQL[] = [membership];
   if (query.class_id) where.push(sql`s.class_id = ${query.class_id}`);
+  if (query.class_id && query.grading_period_id) {
+    where.push(studentInGradingPeriod(sql`s.id`, sql`s.class_id`, sql`${query.grading_period_id}::uuid`));
+  }
   if (query.level_id) where.push(sql`c.level_id = ${query.level_id}::uuid`);
   if (typeof query.is_active === 'boolean') where.push(sql`s.is_active = ${query.is_active}`);
   if (query.search) {

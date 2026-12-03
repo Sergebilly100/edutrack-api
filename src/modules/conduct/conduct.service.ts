@@ -222,7 +222,7 @@ export class ConductService {
     if (locked.some(Boolean)) {
       throw new ConductModuleError('Une note finale verrouille les avis sélectionnés', 409, 'CONDUCT_INPUT_LOCKED');
     }
-    if (!(await this.repository.studentsBelongToClass(input.student_ids, input.class_id))) {
+    if (!(await this.repository.studentsBelongToClass(input.student_ids, input.class_id, input.grading_period_id))) {
       throw new ConductModuleError('Un élève sélectionné ne fait pas partie de la classe', 400, 'STUDENT_CLASS_MISMATCH');
     }
     for (const studentId of input.student_ids) {
@@ -314,6 +314,13 @@ export class ConductService {
     }
 
     await this.assertCanManageFinalConduct(student.classId, input.grading_period_id, context);
+    if (!(await this.repository.studentsBelongToClass([input.student_id], student.classId, input.grading_period_id))) {
+      throw new ConductModuleError(
+        'Cet élève a été inscrit après la fin de la période : il n’en fait pas partie.',
+        409,
+        'STUDENT_NOT_IN_PERIOD'
+      );
+    }
 
     const policy = await this.repository.findPolicyForPeriod(input.grading_period_id);
     if (!policy) throw new ConductModuleError('Période introuvable', 404, 'GRADING_PERIOD_NOT_FOUND');

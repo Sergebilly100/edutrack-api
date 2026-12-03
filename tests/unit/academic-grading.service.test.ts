@@ -58,6 +58,7 @@ const repository = {
   activeCorrectionClaimId: vi.fn(),
   appendAudit: vi.fn(),
   studentBelongsToClass: vi.fn(),
+  studentIsInPeriod: vi.fn(),
   findGrade: vi.fn(),
   lockEvaluationScale: vi.fn(),
   upsertGrade: vi.fn(),
@@ -155,6 +156,7 @@ beforeEach(() => {
   repository.upsertCompletion.mockResolvedValue({ status: 'in_progress' });
   repository.activeCorrectionClaimId.mockResolvedValue(null);
   repository.studentBelongsToClass.mockResolvedValue(true);
+  repository.studentIsInPeriod.mockResolvedValue(true);
   repository.findGrade.mockResolvedValue(null);
   // Fix-Lot 10 (F-T7-32) : barème de l'évaluation accepté par défaut.
   repository.lockEvaluationScale.mockResolvedValue({ ok: true, maxScore: 20 });

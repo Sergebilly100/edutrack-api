@@ -46,9 +46,10 @@ const createReviewYearStudent = async (suffix: string) => {
     [klass!.id, `T7G-${suffix}`]
   );
   await queryTenant(
-    `INSERT INTO ${tenantTable('enrollments')} (student_id, class_id, school_year_id, type, status)
-     VALUES ($1, $2, $3, 'new_registration', 'confirmed')`,
-    [student!.id, klass!.id, year!.id]
+    // Inscrit depuis le début de l'année : il fait partie de toutes ses périodes.
+    `INSERT INTO ${tenantTable('enrollments')} (student_id, class_id, school_year_id, type, status, enrolled_at)
+     VALUES ($1, $2, $3, 'new_registration', 'confirmed', $4::date)`,
+    [student!.id, klass!.id, year!.id, isoDate(-250)]
   );
   return { yearId: year!.id, levelId: level!.id, nextLevelId: nextLevel!.id, studentId: student!.id, classId: klass!.id };
 };

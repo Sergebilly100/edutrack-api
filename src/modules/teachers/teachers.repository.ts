@@ -9,6 +9,7 @@ import { toNumber } from '../../shared/utils/numbers.js';
 import { generateUsername } from '../../shared/utils/username.js';
 import { generateInitialPassword } from '../../shared/utils/password-generator.js';
 import { normalizeSubjectKey } from '../../shared/utils/subject-normalization.js';
+import { getDbErrorInfo } from '../../shared/utils/db-errors.js';
 
 import type {
   CreateTeacherInput,
@@ -236,8 +237,26 @@ export type TeacherExportRow = {
   is_blocked: boolean;
 };
 
+/** Essais d'une transaction sérialisable avant de laisser remonter le conflit. */
+const SERIALIZABLE_ATTEMPTS = 3;
+
 export class TeachersRepository {
   constructor(private readonly db: QueryExecutor) {}
+
+  /**
+   * Transaction sérialisable rejouée sur conflit (40001) : deux écritures simultanées font échouer l'une
+   * d'elles, qui doit repasser les contrôles (quota du plan…) au lieu de finir en erreur 500.
+   * La callback ne doit toucher que la base.
+   */
+  private async serializable<T>(work: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await this.db.transaction(work, { isolationLevel: 'serializable' });
+      } catch (error) {
+        if (attempt >= SERIALIZABLE_ATTEMPTS || getDbErrorInfo(error).code !== '40001') throw error;
+      }
+    }
+  }
 
   /** Exécuteur courant (transaction comprise), pour les contrôles partagés (quota du plan). */
   get executor(): SqlExecutor {
@@ -455,7 +474,7 @@ export class TeachersRepository {
     // transaction, un échec sur l'INSERT teachers (ou matricule en doublon)
     // laissait un user orphelin dont le téléphone/email bloquait toute
     // recréation ultérieure via users_phone_unique / users_email_unique.
-    const teacher = await this.db.transaction(async (tx) => {
+    const teacher = await this.serializable(async (tx) => {
       const repository = new TeachersRepository(tx as QueryExecutor);
       await validate?.(repository);
       const userResult = await tx.execute(sql`
@@ -513,7 +532,7 @@ export class TeachersRepository {
         `);
       }
       return created;
-    }, { isolationLevel: 'serializable' });
+    });
 
     const created = await this.getTeacherById(teacher.id);
     if (!created) throw new Error('Failed to load created teacher');
@@ -527,7 +546,7 @@ export class TeachersRepository {
     actorId?: string | null,
     validate?: (repository: TeachersRepository, current: TeacherRow) => Promise<void>
   ): Promise<TeacherRow | null> {
-    return this.db.transaction(async (tx) => {
+    return this.serializable(async (tx) => {
       const repository = new TeachersRepository(tx as QueryExecutor);
       await tx.execute(sql`SELECT id FROM teachers WHERE id = ${teacherId}::uuid FOR UPDATE`);
       const current = await repository.getTeacherById(teacherId);
@@ -669,7 +688,7 @@ export class TeachersRepository {
       }
 
       return repository.getTeacherById(teacherId);
-    }, { isolationLevel: 'serializable' });
+    });
   }
 
 

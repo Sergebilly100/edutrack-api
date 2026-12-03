@@ -50,7 +50,7 @@ describe('plan personnalisé : création en deux étapes puis modification par l
     const admin = await superAdminHeaders(await ensureTenantRow());
     const subdomain = `plan-perso-${Date.now()}`;
 
-    // Étapes 1 + 2 : informations de l'école, puis plan 3 trimestriel avec 30 jours d'essai.
+    // Étapes 1 + 2 : informations de l'école, puis plan Medium trimestriel avec 30 jours d'essai.
     const created = await request().post('/api/v1/admin/schools').set(admin).send({
       name: 'Collège Plan Perso', subdomain, city: 'Abidjan', address: 'Cocody, rue du plan',
       teaching_type: 'secondaire', director_name: 'Directrice Plan', director_phone: `225${String(Date.now()).slice(-10)}`,
@@ -94,7 +94,7 @@ describe('plan personnalisé : création en deux étapes puis modification par l
     expect(details.status, JSON.stringify(details.body)).toBe(200);
     expect(details.body.plan).toEqual({
       amountFcfa: 150_000, billingCycle: 'quarterly', maxTeachers: 25, maxStaff: 3, smsMode: 'subscription',
-      commissionPct: 20, planNumber: 3, periodMonths: 3, monthlyEquivalentFcfa: 50_000,
+      commissionPct: 20, planNumber: 2, periodMonths: 3, monthlyEquivalentFcfa: 50_000,
     });
     expect(details.body.usageStats).toMatchObject({ amountPerPeriodFcfa: 150_000, mrrFcfa: 50_000, billingCycle: 'quarterly' });
     expect(details.body.metadata).not.toHaveProperty('plan');
@@ -117,7 +117,7 @@ describe('plan personnalisé : création en deux étapes puis modification par l
        WHERE t.id = $1`, [tenantId]
     );
     expect(afterUpdate).toMatchObject({ mrr_fcfa: 50_000, billing_cycle: 'annual', months: 12, max_users: 40, sms_enabled: false, is_enabled: true });
-    // La commission négociée reste en mémoire (pas de réécriture rétroactive hors plan 3).
+    // La commission négociée reste en mémoire (pas de réécriture rétroactive hors plan Medium).
     expect(Number(afterUpdate!.commission_pct)).toBe(20);
 
     const [audit] = await queryPublic<{ before_mode: string; after_mode: string }>(
@@ -126,7 +126,7 @@ describe('plan personnalisé : création en deux étapes puis modification par l
     );
     expect(audit).toEqual({ before_mode: 'subscription', after_mode: 'disabled' });
 
-    // SMS : bloqués en plan 1, autorisés en plan 2.
+    // SMS : bloqués en plan 1, autorisés en plan Premium.
     expect(await isSchoolSmsSendingEnabled(db, schoolSchemaName)).toBe(false);
 
     // Listes, tableau de bord et revenus : plan exprimé par le mode SMS.
@@ -154,7 +154,7 @@ describe('plan personnalisé : création en deux étapes puis modification par l
     expect(await isSchoolSmsSendingEnabled(db, schoolSchemaName)).toBe(true);
   }, 180_000);
 
-  it('refuse un plan 3 sans commission et une école inconnue', async () => {
+  it('refuse un plan Medium sans commission et une école inconnue', async () => {
     const admin = await superAdminHeaders(await ensureTenantRow());
     const tenantId = await ensureTenantRow();
     const missing = await request().put(`/api/v1/admin/schools/${tenantId}/plan`).set(admin).send({

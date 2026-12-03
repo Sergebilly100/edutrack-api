@@ -1,4 +1,5 @@
 import { sql, type SQL } from 'drizzle-orm';
+import { studentInGradingPeriod } from './period-membership.js';
 
 /**
  * Rang dense sur les moyennes actuelles d'une période, arrondies comme celles du bulletin.
@@ -23,6 +24,7 @@ const currentPeriodRank = (studentId: SQL, classId: SQL, gradingPeriodId: SQL, s
         WHERE peer_enrollment.student_id = peer_average.student_id
           AND peer_enrollment.class_id = ${classId}
           AND peer_enrollment.status = 'confirmed'
+          AND ${studentInGradingPeriod(sql`peer_average.student_id`, sql`peer_enrollment.class_id`, sql`peer_average.grading_period_id`)}
       )
   )
   FROM student_period_averages current_average
@@ -45,7 +47,7 @@ const confirmedPeer = sql`EXISTS (
   INNER JOIN classes peer_class ON peer_class.id = peer.class_id
   WHERE e.student_id = peer.student_id AND e.class_id = peer.class_id
     AND e.school_year_id = peer_class.school_year_id AND e.status = 'confirmed'
-)`;
+) AND ${studentInGradingPeriod(sql`peer.student_id`, sql`peer.class_id`, sql`peer.grading_period_id`)}`;
 
 /**
  * Q-T12-5 (appliqué par défaut) : le rang d'un bulletin PUBLIÉ est figé à la publication. Il est
@@ -88,6 +90,7 @@ export const visibleReportCardSubjectRank = sql<number | null>`CASE
         WHERE e.student_id = peer.student_id AND e.class_id = peer.class_id
           AND e.school_year_id = peer_class.school_year_id AND e.status = 'confirmed'
       )
+      AND ${studentInGradingPeriod(sql`peer.student_id`, sql`peer.class_id`, sql`peer.grading_period_id`)}
   )
   ELSE NULL
 END`;
@@ -120,6 +123,7 @@ export const periodAverageTied = (studentId: SQL, classId: SQL, gradingPeriodId:
       WHERE peer_enrollment.student_id = peer_average.student_id
         AND peer_enrollment.class_id = ${classId}
         AND peer_enrollment.status = 'confirmed'
+        AND ${studentInGradingPeriod(sql`peer_average.student_id`, sql`peer_enrollment.class_id`, sql`peer_average.grading_period_id`)}
     )
 )`;
 
@@ -158,5 +162,6 @@ export const visibleReportCardSubjectRankTied = sql<boolean>`(
         WHERE e.student_id = peer.student_id AND e.class_id = peer.class_id
           AND e.school_year_id = peer_class.school_year_id AND e.status = 'confirmed'
       )
+      AND ${studentInGradingPeriod(sql`peer.student_id`, sql`peer.class_id`, sql`peer.grading_period_id`)}
   )
 )`;

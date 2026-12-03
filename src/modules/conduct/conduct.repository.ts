@@ -120,6 +120,7 @@ export class ConductRepository {
             INNER JOIN enrollments e ON e.student_id = spa.student_id
               AND e.school_year_id = gp.school_year_id AND e.status = 'confirmed'
             WHERE spa.subject_id IS NULL
+              AND ${studentInGradingPeriod(sql`e.student_id`, sql`e.class_id`, sql`gp.id`)}
           )
           UPDATE student_period_averages spa SET rank = ranked.position
           FROM ranked WHERE spa.id = ranked.id
@@ -523,7 +524,7 @@ export class ConductRepository {
     return getRows(result).length > 0;
   }
 
-  async studentsBelongToClass(studentIds: string[], classId: string): Promise<boolean> {
+  async studentsBelongToClass(studentIds: string[], classId: string, gradingPeriodId?: string): Promise<boolean> {
     if (studentIds.length === 0) return false;
     const ids = sql.join(studentIds.map((studentId) => sql`${studentId}::uuid`), sql`, `);
     const result = await this.db.execute<{ count: string }>(sql`
@@ -531,6 +532,7 @@ export class ConductRepository {
       FROM students s
       INNER JOIN classes c ON c.id = ${classId}::uuid
       WHERE s.id IN (${ids}) AND ${confirmedSchoolStudent(sql`s.id`, sql`c.school_year_id`, sql`c.id`)}
+        ${gradingPeriodId ? sql`AND ${studentInGradingPeriod(sql`s.id`, sql`c.id`, sql`${gradingPeriodId}::uuid`)}` : sql``}
     `);
     return Number(getRows<{ count: string }>(result)[0]?.count ?? 0) === studentIds.length;
   }
@@ -869,6 +871,7 @@ export class ConductRepository {
             SELECT e2.class_id FROM enrollments e2 WHERE e2.student_id = ${input.student_id}::uuid
               AND e2.school_year_id = gp.school_year_id AND e2.status = 'confirmed' LIMIT 1
           ) AND e.status = 'confirmed'
+            AND ${studentInGradingPeriod(sql`e.student_id`, sql`e.class_id`, sql`gp.id`)}
         ), ranked AS (
           SELECT spa.id, DENSE_RANK() OVER (ORDER BY ROUND(spa.average, 2) DESC)::int AS position
           FROM student_period_averages spa INNER JOIN class_students cs ON cs.student_id = spa.student_id

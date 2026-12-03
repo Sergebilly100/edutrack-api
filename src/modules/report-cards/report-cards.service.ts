@@ -178,7 +178,7 @@ export class ReportCardsService {
       if (!(await repository.isAssignedSubject(input.classId, input.subjectId))) {
         throw new ReportCardsModuleError('Aucun professeur affecté à cette matière', 409, 'CLAIM_TEACHER_MISSING');
       }
-      if (input.studentId && !(await repository.listClassStudents(input.classId)).some((student) => student.id === input.studentId)) {
+      if (input.studentId && !(await repository.listClassStudents(input.classId, input.gradingPeriodId)).some((student) => student.id === input.studentId)) {
         throw new ReportCardsModuleError('Cet élève ne fait pas partie de la classe', 400, 'CLAIM_STUDENT_CLASS_MISMATCH');
       }
       // Le conflit d'abord : une matière déjà rouverte par une réclamation n'est plus « validée ».
@@ -357,11 +357,11 @@ export class ReportCardsService {
     return { claim, timeline: await this.repository.listClaimTimeline(claimId) };
   }
 
-  async listClaimStudents(classId: string) {
+  async listClaimStudents(classId: string, gradingPeriodId?: string) {
     if (!(await this.repository.findClassContext(classId))) {
       throw new ReportCardsModuleError('Classe introuvable', 404, 'CLASS_NOT_FOUND');
     }
-    return this.repository.listClassStudents(classId);
+    return this.repository.listClassStudents(classId, gradingPeriodId);
   }
 
   async listVersions(classId: string, gradingPeriodId: string) {

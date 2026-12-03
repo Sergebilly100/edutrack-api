@@ -62,8 +62,8 @@ describe('consultation direction des évaluations', () => {
         INSERT INTO students (matricule, first_name, last_name, is_active)
         VALUES ($1, $2, 'Élève', true) RETURNING id`, [`C21-${suffix}-${number}`, `Test ${number}`]))[0]!.id;
       studentIds.push(studentId);
-      await queryTenant(`INSERT INTO enrollments (student_id, class_id, school_year_id, type, status)
-        VALUES ($1, $2, $3, 'new_registration', 'confirmed')`, [studentId, classId, year]);
+      await queryTenant(`INSERT INTO enrollments (student_id, class_id, school_year_id, type, status, enrolled_at)
+        VALUES ($1, $2, $3, 'new_registration', 'confirmed', '2020-09-01')`, [studentId, classId, year]);
     }
     const legacyStudent = (await queryTenant<{ id: string }>(`
       INSERT INTO students (class_id, matricule, first_name, last_name, is_active)
