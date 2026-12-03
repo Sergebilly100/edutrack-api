@@ -48,9 +48,9 @@ const schoolInfoPatchSchema = z.object({
 });
 
 const onboardingProgressSchema = z.object({
-  introSeen: z.literal(true).optional(),
+  schoolInfoConfirmed: z.literal(true).optional(),
   currentStep: z.number().int().min(1).max(5).optional(),
-}).strict().refine((body) => body.introSeen !== undefined || body.currentStep !== undefined);
+}).strict().refine((body) => body.schoolInfoConfirmed !== undefined || body.currentStep !== undefined);
 
 const SCHEMA_NAME_REGEX = /^[a-z][a-z0-9_]{2,63}$/;
 const SUBDOMAIN_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

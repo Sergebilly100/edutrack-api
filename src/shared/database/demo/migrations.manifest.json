@@ -131,5 +131,6 @@
   "0126_lesson_log_general_reminder.sql": "8a61cb5b670321a65500677e007b6c42e9ad952b00a97036948eff9dcd264a3a",
   "0127_school_year_calendar_confirmation.sql": "a108ec44019988f19401cd07904f7d7e2c858e5c020759dc4cc9955dd62521e3",
   "0128_onboarding_progress.sql": "eeddb292feee3e9bc4ca930c32c57fa2a46b5a1e8c478b8090dc2f5c21fc4bc6",
-  "0129_parent_refresh_tokens.sql": "83c9cd641d6bf433f6d92c0fbe82d0db0add172d5565743d71c820bd461f777d"
+  "0129_parent_refresh_tokens.sql": "83c9cd641d6bf433f6d92c0fbe82d0db0add172d5565743d71c820bd461f777d",
+  "0130_onboarding_school_info_confirmed.sql": "b71ea7b5f0f9ace1bf5ef344e4db96460e6a6b634e7cb44da67cdcb29d3c1c29"
 }

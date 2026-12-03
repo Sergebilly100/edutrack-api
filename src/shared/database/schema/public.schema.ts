@@ -76,6 +76,8 @@ export const tenants = pgTable('tenants', {
   // Reprise de la configuration initiale, migration 0128.
   onboardingIntroSeenAt: timestamp('onboarding_intro_seen_at', { withTimezone: true, mode: 'date' }),
   onboardingStep: smallint('onboarding_step'),
+  // Étape 1 validée par le directeur, migration 0130 (remplace onboardingIntroSeenAt, qui n’est plus lu).
+  onboardingSchoolInfoConfirmedAt: timestamp('onboarding_school_info_confirmed_at', { withTimezone: true, mode: 'date' }),
   trialEndsAt: timestamp('trial_ends_at', { withTimezone: true, mode: 'date' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
     .notNull()

@@ -3,7 +3,8 @@
 FROM node:24-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm install --legacy-peer-deps
+# npm ci : installe exactement les versions du package-lock (build reproductible, échoue si le lock est désynchronisé).
+RUN npm ci --legacy-peer-deps
 COPY . .
 RUN npm run build
 # Les dépendances de développement (tsx, drizzle-kit, vitest…) ne partent pas en production.

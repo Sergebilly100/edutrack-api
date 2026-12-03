@@ -3,7 +3,7 @@ import { OnboardingRepository, type OnboardingState } from '../../src/modules/sc
 import { evaluateOnboarding, OnboardingPrerequisitesError, OnboardingService } from '../../src/modules/school/onboarding.service.js';
 
 const ready: OnboardingState = { schoolId: 'school-a', schoolInfoComplete: true, activeYear: true,
-  levels: true, subjects: true, rooms: true, fees: true, teachers: false, introSeen: false, currentStep: null };
+  levels: true, subjects: true, rooms: true, fees: true, teachers: false, schoolInfoConfirmed: false, currentStep: null };
 describe('onboarding prerequisites', () => {
   it.each(['schoolInfoComplete', 'activeYear', 'levels', 'subjects', 'rooms', 'fees'] as const)(
     'requires %s', (key) => {
