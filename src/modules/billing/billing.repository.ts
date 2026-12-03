@@ -292,6 +292,20 @@ export class BillingRepository {
     return getRows(result);
   }
 
+  /** Professeurs actifs de l’école par type de contrat, qu’ils aient ou non une activité ce mois. */
+  async countActiveTeachersByType(): Promise<{ vacataire: number; permanent: number }> {
+    const result = await this.db.execute<{ vacataire: number; permanent: number }>(sql`
+      SELECT
+        COUNT(*) FILTER (WHERE t.type::text = 'vacataire')::int AS vacataire,
+        COUNT(*) FILTER (WHERE t.type::text = 'permanent')::int AS permanent
+      FROM teachers t
+      INNER JOIN users u ON u.id = t.user_id
+      WHERE u.is_active = true
+    `);
+    const row = getRows(result)[0] as { vacataire?: number; permanent?: number } | undefined;
+    return { vacataire: Number(row?.vacataire ?? 0), permanent: Number(row?.permanent ?? 0) };
+  }
+
   async findTeacherById(teacherId: string): Promise<TeacherDetailsRow | null> {
     const result = await this.db.execute<TeacherDetailsRow>(sql`
       SELECT

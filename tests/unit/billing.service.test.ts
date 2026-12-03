@@ -110,6 +110,7 @@ const makeTeacherEntity = (overrides: Record<string, unknown> = {}) => ({
 
 const repository = {
   listTeacherMonthlyMetrics: vi.fn(),
+  countActiveTeachersByType: vi.fn(),
   getLastComputedDate: vi.fn(),
   findTeacherById: vi.fn(),
   listTeacherDailyBreakdown: vi.fn(),

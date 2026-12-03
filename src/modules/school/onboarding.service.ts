@@ -1,4 +1,4 @@
-import { OnboardingRepository, type OnboardingState } from './onboarding.repository.js';
+import { OnboardingRepository, type OnboardingProgress, type OnboardingState } from './onboarding.repository.js';
 
 const REQUIRED = ['schoolInfoComplete', 'activeYear', 'levels', 'subjects', 'rooms', 'fees'] as const;
 
@@ -22,6 +22,10 @@ export class OnboardingService {
 
   async status(schemaName: string) {
     return evaluateOnboarding(await this.repository.readState(schemaName));
+  }
+
+  async saveProgress(schemaName: string, progress: OnboardingProgress): Promise<void> {
+    await this.repository.saveProgress(schemaName, progress);
   }
 
   async complete(schemaName: string): Promise<void> {

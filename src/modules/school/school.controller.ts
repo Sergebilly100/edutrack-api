@@ -47,6 +47,11 @@ const schoolInfoPatchSchema = z.object({
   phone: z.string().trim().min(6).max(20).optional(),
 });
 
+const onboardingProgressSchema = z.object({
+  introSeen: z.literal(true).optional(),
+  currentStep: z.number().int().min(1).max(5).optional(),
+}).strict().refine((body) => body.introSeen !== undefined || body.currentStep !== undefined);
+
 const SCHEMA_NAME_REGEX = /^[a-z][a-z0-9_]{2,63}$/;
 const SUBDOMAIN_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const DEFAULT_LOCAL_SCHEMA =
@@ -253,6 +258,16 @@ export default async function schoolController(app: FastifyInstance): Promise<vo
     try {
       const service = new OnboardingService(new OnboardingRepository(request.db!));
       return reply.send(await service.status(request.user!.schemaName));
+    } catch (error) { return handleError(reply, error); }
+  });
+  app.patch('/api/v1/school/onboarding-progress', {
+    preHandler: [requireDirector, attachTenantDb],
+  }, async (request, reply) => {
+    try {
+      const progress = onboardingProgressSchema.parse(request.body ?? {});
+      const service = new OnboardingService(new OnboardingRepository(request.db!));
+      await service.saveProgress(request.user!.schemaName, progress);
+      return reply.code(204).send();
     } catch (error) { return handleError(reply, error); }
   });
   app.get('/api/v1/school/public-info', async (request, reply) => {

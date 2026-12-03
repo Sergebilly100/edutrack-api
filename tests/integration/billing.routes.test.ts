@@ -58,6 +58,15 @@ describe('billing integration (real db)', () => {
     expect(response.status).toBe(200);
     expect(response.body).toHaveProperty('month', currentMonth);
     expect(Array.isArray(response.body.items)).toBe(true);
+    // Effectif actif par contrat : le web s’en sert pour adapter l’écran, avec ou sans activité ce mois.
+    const [expected] = await queryTenant<{ vacataire: number; permanent: number }>(`
+      SELECT COUNT(*) FILTER (WHERE t.type::text = 'vacataire')::int AS vacataire,
+        COUNT(*) FILTER (WHERE t.type::text = 'permanent')::int AS permanent
+      FROM ${tenantTable('teachers')} t JOIN ${tenantTable('users')} u ON u.id = t.user_id
+      WHERE u.is_active = true
+    `);
+    expect(response.body.roster).toEqual(expected);
+    expect(expected!.vacataire + expected!.permanent).toBeGreaterThan(0);
   });
 
   it('POST /api/v1/billing/salary/compute est idempotent', async () => {

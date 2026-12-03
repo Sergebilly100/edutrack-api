@@ -10,7 +10,11 @@ export type OnboardingState = {
   rooms: boolean;
   fees: boolean;
   teachers: boolean;
+  introSeen: boolean;
+  currentStep: number | null;
 };
+
+export type OnboardingProgress = { introSeen?: true; currentStep?: number };
 
 export class OnboardingRepository {
   constructor(private readonly db: TenantDb) {}
@@ -28,12 +32,25 @@ export class OnboardingRepository {
         EXISTS (SELECT 1 FROM tuition_plans tp JOIN school_years sy ON sy.id = tp.school_year_id
           WHERE sy.status = 'active' AND tp.total_amount > 0 AND tp.registration_amount > 0) AS fees,
         EXISTS (SELECT 1 FROM teachers teacher JOIN users u ON u.id = teacher.user_id
-          WHERE u.is_active = true) AS teachers
+          WHERE u.is_active = true) AS teachers,
+        t.onboarding_intro_seen_at IS NOT NULL AS "introSeen",
+        t.onboarding_step AS "currentStep"
       FROM public.tenants t WHERE t.schema_name = ${schemaName} LIMIT 1
     `);
     const state = result.rows[0];
     if (!state) throw new Error('École introuvable.');
     return state;
+  }
+
+  /** Sans effet une fois la configuration terminée. Un champ absent garde sa valeur. */
+  async saveProgress(schemaName: string, progress: OnboardingProgress): Promise<void> {
+    await this.db.execute(sql`
+      UPDATE public.tenants SET
+        onboarding_intro_seen_at = COALESCE(onboarding_intro_seen_at,
+          CASE WHEN ${progress.introSeen === true} THEN NOW() END),
+        onboarding_step = COALESCE(${progress.currentStep ?? null}::smallint, onboarding_step)
+      WHERE schema_name = ${schemaName} AND onboarding_completed = false
+    `);
   }
 
   async markCompleted(schoolId: string): Promise<void> {

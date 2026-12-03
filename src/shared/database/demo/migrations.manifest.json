@@ -129,5 +129,6 @@
   "0124_school_plan_history.sql": "3daf7812708ed88e23fad25552cac03ff21a81cc89114041d7627dd8ac3b109b",
   "0125_lesson_log.sql": "e3e7e2629a6160c2b5ba782d1211c5c0071358f9f94cd0fad40f2d0b74a5a341",
   "0126_lesson_log_general_reminder.sql": "8a61cb5b670321a65500677e007b6c42e9ad952b00a97036948eff9dcd264a3a",
-  "0127_school_year_calendar_confirmation.sql": "a108ec44019988f19401cd07904f7d7e2c858e5c020759dc4cc9955dd62521e3"
+  "0127_school_year_calendar_confirmation.sql": "a108ec44019988f19401cd07904f7d7e2c858e5c020759dc4cc9955dd62521e3",
+  "0128_onboarding_progress.sql": "eeddb292feee3e9bc4ca930c32c57fa2a46b5a1e8c478b8090dc2f5c21fc4bc6"
 }

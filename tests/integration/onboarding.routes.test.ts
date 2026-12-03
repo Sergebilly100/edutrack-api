@@ -19,6 +19,24 @@ describe('C6 configuration initiale', () => {
       expect((await request().patch('/api/v1/school/info').set(headers).send({ address: 'Accès refusé.' })).status).toBe(403);
     }
   });
+  it('garde la reprise de la configuration côté serveur, pour le directeur seulement', async () => {
+    const director = await getAuthHeaders('director');
+    const read = async () => (await request().get('/api/v1/school/onboarding-status').set(director)).body;
+    const save = (body: Record<string, unknown>) =>
+      request().patch('/api/v1/school/onboarding-progress').set(director).send(body);
+    expect(await read()).toMatchObject({ introSeen: false, currentStep: null });
+    expect((await save({ introSeen: true })).status).toBe(204);
+    expect((await save({ currentStep: 3 })).status).toBe(204);
+    expect(await read()).toMatchObject({ introSeen: true, currentStep: 3 });
+    for (const body of [{}, { currentStep: 6 }, { currentStep: 0 }, { introSeen: false }]) {
+      expect((await save(body)).status, JSON.stringify(body)).toBe(400);
+    }
+    for (const role of ['teacher', 'staff'] as const) {
+      const headers = await getAuthHeaders(role);
+      expect((await request().patch('/api/v1/school/onboarding-progress').set(headers).send({ currentStep: 1 })).status).toBe(403);
+    }
+    expect(await read()).toMatchObject({ currentStep: 3 });
+  });
   it('suit le parcours directeur après ouverture par le super administrateur', async () => {
     const director = await getAuthHeaders('director');
     const initial = await request().get('/api/v1/school/onboarding-status').set(director);

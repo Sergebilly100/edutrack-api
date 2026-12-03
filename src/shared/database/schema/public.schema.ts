@@ -9,6 +9,7 @@ import {
   numeric,
   pgEnum,
   pgTable,
+  smallint,
   text,
   unique,
   timestamp,
@@ -72,6 +73,9 @@ export const tenants = pgTable('tenants', {
   maxAdminPositions: integer('max_admin_positions').notNull().default(5),
   maxUsers: integer('max_users').notNull().default(10),
   onboardingCompleted: boolean('onboarding_completed').notNull().default(false),
+  // Reprise de la configuration initiale, migration 0128.
+  onboardingIntroSeenAt: timestamp('onboarding_intro_seen_at', { withTimezone: true, mode: 'date' }),
+  onboardingStep: smallint('onboarding_step'),
   trialEndsAt: timestamp('trial_ends_at', { withTimezone: true, mode: 'date' }),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
     .notNull()

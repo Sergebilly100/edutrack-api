@@ -285,9 +285,10 @@ export class BillingService {
 
   async getSalarySummary(month: string) {
     const { monthStart, monthEnd } = monthToBounds(month);
-    const [allRows, lastComputedAt] = await Promise.all([
+    const [allRows, lastComputedAt, roster] = await Promise.all([
       this.repository.listTeacherMonthlyMetrics(monthStart, monthEnd),
       this.repository.getLastComputedDate(monthStart),
+      this.repository.countActiveTeachersByType(),
     ]);
 
     // Un enseignant n'apparaît dans le résumé du mois que s'il était réellement
@@ -393,6 +394,7 @@ export class BillingService {
       month,
       items,
       lastComputedAt,
+      roster,
     };
   }
 
