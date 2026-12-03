@@ -278,6 +278,7 @@ export const schoolYears = tenant.table(
     conductDecisionMode: varchar('conduct_decision_mode', { length: 24 }).notNull().default('homeroom'),
     conductCoefficient: numeric('conduct_coefficient', { precision: 8, scale: 3 }).notNull().default(sql`'1'`),
     status: schoolYearStatusEnum('status').notNull().default('draft'),
+    calendarConfirmedAt: timestamp('calendar_confirmed_at', { withTimezone: true, mode: 'date' }),
     createdAt: timestamp('created_at', { withTimezone: true, mode: 'date' })
       .notNull()
       .defaultNow(),

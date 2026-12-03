@@ -30,7 +30,7 @@ export type SourceInputs = {
 export type ConfigSources = {
   activeYear: boolean; schoolInfoComplete: boolean; levels: boolean; subjects: boolean; rooms: boolean;
   fees: boolean; teachers: boolean; requiredDocuments: boolean; scheduleConfigured: boolean;
-  gradingPeriods: boolean; reminderRules: boolean; riskRules: boolean; hasLogo: boolean; hasSeal: boolean;
+  gradingPeriods: boolean; calendarConfirmed: boolean; reminderRules: boolean; riskRules: boolean; hasLogo: boolean; hasSeal: boolean;
 };
 
 /**
@@ -56,7 +56,7 @@ export const ACTION_TYPE_PERMISSIONS: Readonly<Record<string, readonly Permissio
 export const DIRECTOR_ONLY_ACTION_TYPES: readonly string[] = [
   'conduct_decision_pending', 'spontaneous_grade_high', 'room_qr_regenerate', 'config_active_year', 'config_school_info', 'config_levels', 'config_subjects',
   'config_rooms', 'config_fees', 'config_required_documents', 'config_schedule', 'config_grading_periods',
-  'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
+  'config_calendar_dates', 'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
 ];
 
 type ConfigRule = { type: string; missing: (config: ConfigSources) => boolean; priority: ActionItemPriority; message: (config: ConfigSources) => string };
@@ -72,6 +72,7 @@ const CONFIG_RULES: ConfigRule[] = [
   { type: 'config_required_documents', missing: (c) => !c.requiredDocuments, priority: 'medium', message: () => 'Aucun document requis n’est défini pour les inscriptions.' },
   { type: 'config_schedule', missing: (c) => c.activeYear && !c.scheduleConfigured, priority: 'high', message: () => 'Aucun cours n’est planifié dans l’emploi du temps.' },
   { type: 'config_grading_periods', missing: (c) => c.activeYear && !c.gradingPeriods, priority: 'medium', message: () => 'Aucune période de notation n’est configurée pour l’année en cours.' },
+  { type: 'config_calendar_dates', missing: (c) => c.activeYear && c.gradingPeriods && !c.calendarConfirmed, priority: 'medium', message: () => 'Les dates des périodes et l’ouverture des décisions de fin d’année ont été proposées automatiquement : vérifiez-les puis confirmez le calendrier.' },
   { type: 'config_teachers', missing: (c) => !c.teachers, priority: 'medium', message: () => 'Aucun professeur n’est enregistré.' },
   { type: 'config_reminder_rules', missing: (c) => !c.reminderRules, priority: 'medium', message: () => 'Aucune règle de relance de paiement n’est active.' },
   { type: 'config_risk_rules', missing: (c) => !c.riskRules, priority: 'medium', message: () => 'Aucune règle de suivi des élèves et des professeurs n’est active.' },

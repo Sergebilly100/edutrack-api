@@ -41,6 +41,7 @@ export type ActionItemType =
   | 'config_required_documents'
   | 'config_schedule'
   | 'config_grading_periods'
+  | 'config_calendar_dates'
   | 'config_teachers'
   | 'config_reminder_rules'
   | 'config_risk_rules'
@@ -231,11 +232,11 @@ export class DashboardActionsRepository {
 
   /** État de configuration non couvert par l'assistant de démarrage (une seule requête, lecture seule). */
   async readConfigState(): Promise<{
-    requiredDocuments: boolean; scheduleConfigured: boolean; gradingPeriods: boolean;
+    requiredDocuments: boolean; scheduleConfigured: boolean; gradingPeriods: boolean; calendarConfirmed: boolean;
     reminderRules: boolean; riskRules: boolean; hasLogo: boolean; hasSeal: boolean;
   }> {
     const result = await this.db.execute<{
-      required_documents: boolean; schedule_configured: boolean; grading_periods: boolean;
+      required_documents: boolean; schedule_configured: boolean; grading_periods: boolean; calendar_confirmed: boolean;
       reminder_rules: boolean; risk_rules: boolean; has_logo: boolean; has_seal: boolean;
     }>(sql`
       SELECT
@@ -244,6 +245,7 @@ export class DashboardActionsRepository {
                 WHERE s.is_active = true AND sp.is_active = true) AS schedule_configured,
         EXISTS (SELECT 1 FROM grading_periods gp JOIN school_years sy ON sy.id = gp.school_year_id
                 WHERE sy.status = 'active') AS grading_periods,
+        NOT EXISTS (SELECT 1 FROM school_years WHERE status = 'active' AND calendar_confirmed_at IS NULL) AS calendar_confirmed,
         EXISTS (SELECT 1 FROM financial_alert_rules WHERE is_active = true) AS reminder_rules,
         EXISTS (SELECT 1 FROM risk_alert_rules WHERE is_active = true) AS risk_rules,
         COALESCE((SELECT logo_url IS NOT NULL AND logo_url <> '' FROM public.tenants WHERE schema_name = current_schema()), false) AS has_logo,
@@ -251,12 +253,12 @@ export class DashboardActionsRepository {
                   FROM public.tenants WHERE schema_name = current_schema()), false) AS has_seal
     `);
     const row = getRows<{
-      required_documents: boolean; schedule_configured: boolean; grading_periods: boolean;
+      required_documents: boolean; schedule_configured: boolean; grading_periods: boolean; calendar_confirmed: boolean;
       reminder_rules: boolean; risk_rules: boolean; has_logo: boolean; has_seal: boolean;
     }>(result)[0];
     return {
       requiredDocuments: row?.required_documents ?? false, scheduleConfigured: row?.schedule_configured ?? false,
-      gradingPeriods: row?.grading_periods ?? false, reminderRules: row?.reminder_rules ?? false,
+      gradingPeriods: row?.grading_periods ?? false, calendarConfirmed: row?.calendar_confirmed ?? true, reminderRules: row?.reminder_rules ?? false,
       riskRules: row?.risk_rules ?? false, hasLogo: row?.has_logo ?? false, hasSeal: row?.has_seal ?? false,
     };
   }

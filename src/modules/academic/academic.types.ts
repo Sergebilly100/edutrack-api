@@ -145,6 +145,7 @@ export type SchoolYearRow = {
   end_of_year_review_start_date: string;
   grading_period_type: 'trimester' | 'semester';
   status: SchoolYearStatus;
+  calendar_confirmed_at: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
 };
@@ -157,6 +158,8 @@ export type SchoolYearItem = {
   endOfYearReviewStartDate: string;
   gradingPeriodType: 'trimester' | 'semester';
   status: SchoolYearStatus;
+  /** null tant que la direction n’a pas confirmé les dates proposées. */
+  calendarConfirmedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };

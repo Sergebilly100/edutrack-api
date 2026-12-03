@@ -129,6 +129,34 @@ describe('admin school-year routes (super admin)', () => {
     }
   });
 
+  it('le directeur confirme les dates proposées de l\u2019année active, et elle seule', async () => {
+    await resetActiveYears();
+    const opened = await request()
+      .post(`/api/v1/admin/schools/${tenantId}/school-year/open`)
+      .set(adminHeaders)
+      .send({ label: `confirm-${suffix}`, start_date: '2093-09-01', end_date: '2094-06-30', period_type: 'trimester' });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const director = await signAccessToken({
+      sub: getSeedContext().directorUserId, role: 'director', schemaName: TEST_SCHEMA_NAME, tenantId,
+    });
+    const confirm = (id: string) => request()
+      .post(`/api/v1/school-years/${id}/confirm-calendar`)
+      .set('authorization', `Bearer ${director}`);
+
+    const response = await confirm(opened.body.id);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.schoolYear.calendarConfirmedAt).toEqual(expect.any(String));
+    // Confirmer à nouveau ne déplace pas la date de première confirmation.
+    expect((await confirm(opened.body.id)).body.schoolYear.calendarConfirmedAt)
+      .toBe(response.body.schoolYear.calendarConfirmedAt);
+
+    const closed = await queryTenant<{ id: string }>(
+      `SELECT id::text FROM ${tenantTable('school_years')} WHERE status = 'closed' LIMIT 1`);
+    const refused = await confirm(closed[0]!.id);
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe('SCHOOL_YEAR_CALENDAR_NOT_CONFIRMABLE');
+  });
+
   it('renvoie le statut de l\u2019année active et de la fenêtre de fin d\u2019année', async () => {
     await resetActiveYears();
 

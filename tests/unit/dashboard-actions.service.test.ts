@@ -49,7 +49,7 @@ describe('messages des actions prioritaires', () => {
 
 const fullConfig = {
   activeYear: true, schoolInfoComplete: true, levels: true, subjects: true, rooms: true, fees: true, teachers: true,
-  requiredDocuments: true, scheduleConfigured: true, gradingPeriods: true, reminderRules: true, riskRules: true,
+  requiredDocuments: true, scheduleConfigured: true, gradingPeriods: true, calendarConfirmed: true, reminderRules: true, riskRules: true,
   hasLogo: true, hasSeal: true,
 };
 const itemsByType = (replaceType: ReturnType<typeof vi.fn>) =>
@@ -73,6 +73,16 @@ describe('actions de configuration', () => {
     expect(byType.get('config_risk_rules')).toHaveLength(1);
     expect(byType.get('config_schedule')?.[0].priority).toBe('high');
     expect(byType.get('config_levels')).toEqual([]);
+  });
+
+  it('calendrier non confirmé : demande de vérifier les dates tant que les périodes existent', async () => {
+    const run = async (gradingPeriods: boolean) => {
+      const { service, replaceType } = build({});
+      await service.generateAll({ config: { ...fullConfig, gradingPeriods, calendarConfirmed: false } });
+      return itemsByType(replaceType).get('config_calendar_dates');
+    };
+    expect(await run(true)).toEqual([expect.objectContaining({ priority: 'medium', message: expect.stringMatching(/confirmez le calendrier/) })]);
+    expect(await run(false)).toEqual([]);
   });
 
   it("identité visuelle : message selon l'élément manquant", async () => {
@@ -285,7 +295,7 @@ describe('classement des alertes : action (non masquable) ou consultation (masqu
       'validations_pending', 'salary_pending', 'commission_overdue', 'report_cards_blocked', 'report_card_claim_action',
       'conduct_decision_pending', 'room_qr_regenerate', 'config_active_year', 'config_school_info', 'config_levels',
       'config_subjects', 'config_rooms', 'config_fees', 'config_required_documents', 'config_schedule',
-      'config_grading_periods', 'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
+      'config_grading_periods', 'config_calendar_dates', 'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
     ];
     const consultationTypes = ['teacher_absences_high', 'student_at_risk', 'teacher_at_risk', 'spontaneous_grade_high'];
     repository.listOpen.mockResolvedValue([...actionTypes, ...consultationTypes].map((type) => (

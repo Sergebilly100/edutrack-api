@@ -181,6 +181,18 @@ export class AcademicService {
     }
   }
 
+  async confirmSchoolYearCalendar(id: string) {
+    const schoolYear = await this.repository.confirmSchoolYearCalendar(id);
+    if (!schoolYear) {
+      throw new AcademicModuleError(
+        'Seul le calendrier de l’année active, avec toutes ses périodes, peut être confirmé.',
+        409,
+        'SCHOOL_YEAR_CALENDAR_NOT_CONFIRMABLE'
+      );
+    }
+    return schoolYear;
+  }
+
   async listLevels() {
     const activeSchoolYear = await this.repository.getActiveSchoolYear();
     if (activeSchoolYear) {

@@ -184,6 +184,23 @@ export default async function academicController(app: FastifyInstance): Promise<
       }
     }
   );
+  // confirmation des dates du calendrier (périodes et décisions de fin d'année)
+  app.post(
+    '/api/v1/school-years/:id/confirm-calendar',
+    { preHandler: requirePermission('school_years.edit') },
+    async (request, reply) => {
+      try {
+        const claims = request.claims!;
+        const params = schoolYearIdParamsSchema.parse(request.params ?? {});
+        const schoolYear = await withTenantSchema(claims.schemaName, (tenantDb) =>
+          buildAcademicService(tenantDb).confirmSchoolYearCalendar(params.id)
+        );
+        return reply.send({ schoolYear });
+      } catch (error) {
+        return handleError(request, reply, error);
+      }
+    }
+  );
   // recuperation de la liste des niveaux
   app.get(
     '/api/v1/levels',

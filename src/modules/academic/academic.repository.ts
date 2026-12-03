@@ -38,6 +38,7 @@ export const mapSchoolYear = (row: SchoolYearRow): SchoolYearItem => ({
   endOfYearReviewStartDate: row.end_of_year_review_start_date,
   gradingPeriodType: row.grading_period_type,
   status: row.status,
+  calendarConfirmedAt: row.calendar_confirmed_at ? toIsoDateTime(row.calendar_confirmed_at) : null,
   createdAt: toIsoDateTime(row.created_at),
   updatedAt: toIsoDateTime(row.updated_at),
 });
@@ -78,7 +79,7 @@ export class AcademicRepository {
 
   async listSchoolYears(): Promise<SchoolYearItem[]> {
     const result = await this.db.execute<SchoolYearRow>(sql`
-      SELECT id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, created_at, updated_at
+      SELECT id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, calendar_confirmed_at, created_at, updated_at
       FROM school_years
       ORDER BY start_date DESC, created_at DESC
     `);
@@ -87,7 +88,7 @@ export class AcademicRepository {
 
   async findSchoolYearById(id: string): Promise<SchoolYearItem | null> {
     const result = await this.db.execute<SchoolYearRow>(sql`
-      SELECT id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, created_at, updated_at
+      SELECT id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, calendar_confirmed_at, created_at, updated_at
       FROM school_years
       WHERE id = ${id}::uuid
       LIMIT 1
@@ -98,7 +99,7 @@ export class AcademicRepository {
 
   async getActiveSchoolYear(): Promise<SchoolYearItem | null> {
     const result = await this.db.execute<SchoolYearRow>(sql`
-      SELECT id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, created_at, updated_at
+      SELECT id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, calendar_confirmed_at, created_at, updated_at
       FROM school_years
       WHERE status = 'active'
       LIMIT 1
@@ -111,7 +112,7 @@ export class AcademicRepository {
     const result = await this.db.execute<SchoolYearRow>(sql`
       INSERT INTO school_years (label, start_date, end_date, end_of_year_review_start_date, status)
       VALUES (${input.label}, ${input.startDate}::date, ${input.endDate}::date, ${input.endOfYearReviewStartDate ?? null}::date, ${input.status}::school_year_status)
-      RETURNING id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, created_at, updated_at
+      RETURNING id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, calendar_confirmed_at, created_at, updated_at
     `);
     const row = getRows(result)[0];
     if (!row) {
@@ -130,7 +131,22 @@ export class AcademicRepository {
         end_of_year_review_start_date = ${input.endOfYearReviewStartDate}::date,
         updated_at = now()
       WHERE id = ${id}::uuid
-      RETURNING id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, created_at, updated_at
+      RETURNING id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, calendar_confirmed_at, created_at, updated_at
+    `);
+    const row = getRows(result)[0];
+    return row ? mapSchoolYear(row) : null;
+  }
+
+  /** Ne confirme que l'année active dont toutes les périodes existent ; la première date est conservée. */
+  async confirmSchoolYearCalendar(id: string): Promise<SchoolYearItem | null> {
+    const result = await this.db.execute<SchoolYearRow>(sql`
+      UPDATE school_years
+      SET calendar_confirmed_at = COALESCE(calendar_confirmed_at, now()), updated_at = now()
+      WHERE id = ${id}::uuid
+        AND status = 'active'
+        AND (SELECT COUNT(*) FROM grading_periods gp WHERE gp.school_year_id = school_years.id)
+            >= CASE grading_period_type WHEN 'semester' THEN 2 ELSE 3 END
+      RETURNING id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, calendar_confirmed_at, created_at, updated_at
     `);
     const row = getRows(result)[0];
     return row ? mapSchoolYear(row) : null;
@@ -141,7 +157,7 @@ export class AcademicRepository {
       DELETE FROM school_years
       WHERE id = ${id}::uuid
         AND status <> 'active'
-      RETURNING id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, created_at, updated_at
+      RETURNING id, label, start_date::text, end_date::text, end_of_year_review_start_date::text, grading_period_type, status, calendar_confirmed_at, created_at, updated_at
     `);
     const row = getRows(result)[0];
     return row ? mapSchoolYear(row) : null;

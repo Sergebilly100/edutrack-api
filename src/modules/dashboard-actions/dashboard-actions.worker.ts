@@ -72,7 +72,7 @@ export const runDashboardActionsForSchema = async (params: {
         activeYear: onboarding.activeYear, schoolInfoComplete: onboarding.schoolInfoComplete, levels: onboarding.levels,
         subjects: onboarding.subjects, rooms: onboarding.rooms, fees: onboarding.fees, teachers: onboarding.teachers,
         requiredDocuments: extra.requiredDocuments, scheduleConfigured: extra.scheduleConfigured,
-        gradingPeriods: extra.gradingPeriods, reminderRules: extra.reminderRules, riskRules: extra.riskRules,
+        gradingPeriods: extra.gradingPeriods, calendarConfirmed: extra.calendarConfirmed, reminderRules: extra.reminderRules, riskRules: extra.riskRules,
         hasLogo: extra.hasLogo, hasSeal: extra.hasSeal,
       };
     });
