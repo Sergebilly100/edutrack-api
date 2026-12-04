@@ -16,6 +16,7 @@ import type {
   CreateSubjectInput,
   CreateSubjectsBulkInput,
   UpdateSubjectsBulkInput,
+  UpdateGradingCalendarInput,
   UpdateGradingPeriodInput,
   UpdateSubjectInput,
   UpdateEvaluationInput,
@@ -405,6 +406,36 @@ export class AcademicGradingService {
       }
       throw error;
     }
+  }
+
+  /**
+   * Enregistre plusieurs périodes d'une même année en une fois. Modifiées une par une, certaines dates
+   * obligeaient à commencer par la période suivante pour garder le recouvrement.
+   */
+  async updateGradingCalendar(schoolYearId: string, input: UpdateGradingCalendarInput) {
+    const schoolYear = await this.repository.getSchoolYear(schoolYearId);
+    if (!schoolYear) throw new AcademicGradingError('Année scolaire introuvable', 404, 'GRADING_PERIOD_SCHOOL_YEAR_NOT_FOUND');
+    if (schoolYear.status !== 'active') {
+      throw new AcademicGradingError('L’année scolaire doit être ouverte par le support.', 409, 'SCHOOL_YEAR_NOT_OPEN');
+    }
+    const periods = await this.repository.listGradingPeriods(schoolYearId);
+    const changes = new Map(input.periods.map((period) => [period.id, period]));
+    if (input.periods.some((change) => !periods.some((period) => period.id === change.id))) {
+      throw new AcademicGradingError('Période introuvable', 404, 'GRADING_PERIOD_NOT_FOUND');
+    }
+    const merged = periods.map((period) => ({ ...period, ...changes.get(period.id) }));
+    for (const period of merged.filter((candidate) => changes.has(candidate.id))) {
+      if (await this.repository.hasGeneratedCards(period.id)) {
+        throw new AcademicGradingError(`Le calendrier de ${period.label} est figé depuis la génération des bulletins`, 409, 'GRADING_PERIOD_CARDS_EXIST');
+      }
+      if (period.startDate < schoolYear.startDate || period.endDate > schoolYear.endDate) {
+        throw new AcademicGradingError(`${period.label} doit être comprise dans son année scolaire`, 400, 'GRADING_PERIOD_OUTSIDE_SCHOOL_YEAR');
+      }
+      const error = validatePeriodChange(merged, period.orderIndex);
+      if (error) throw new AcademicGradingError(`${period.label} : ${error}`, 409, 'GRADING_PERIOD_SEQUENCE_INVALID');
+    }
+    await this.repository.updateGradingCalendar(input.periods);
+    return this.listGradingPeriods(schoolYearId);
   }
 
   async deleteGradingPeriod(id: string) {

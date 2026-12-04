@@ -157,6 +157,38 @@ describe('admin school-year routes (super admin)', () => {
     expect(refused.body.code).toBe('SCHOOL_YEAR_CALENDAR_NOT_CONFIRMABLE');
   });
 
+  it('enregistre tout le calendrier en une fois, y compris quand l\u2019arrêt des notes de T1 est avancé', async () => {
+    await resetActiveYears();
+    const opened = await request()
+      .post(`/api/v1/admin/schools/${tenantId}/school-year/open`)
+      .set(adminHeaders)
+      .send({ label: `calendar-${suffix}`, start_date: '2094-09-01', end_date: '2095-06-30', period_type: 'trimester' });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const director = { authorization: `Bearer ${await signAccessToken({
+      sub: getSeedContext().directorUserId, role: 'director', schemaName: TEST_SCHEMA_NAME, tenantId,
+    })}` };
+    const read = () => queryTenant<{ id: string; startDate: string; reviewStartDate: string; endDate: string }>(
+      `SELECT id::text, start_date::text AS "startDate", review_start_date::text AS "reviewStartDate", end_date::text AS "endDate"
+       FROM ${tenantTable('grading_periods')} WHERE school_year_id = $1::uuid ORDER BY order_index`, [opened.body.id]);
+    const [first, second] = await read();
+    const review = '2094-11-01';
+    const save = (periods: unknown[]) =>
+      request().put(`/api/v1/school-years/${opened.body.id}/grading-calendar`).set(director).send({ periods });
+
+    // T1 seule : T2 commencerait après le nouvel arrêt des notes, rien n'est écrit.
+    const refused = await save([{ ...first, reviewStartDate: review }]);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(409);
+    expect(refused.body.code).toBe('GRADING_PERIOD_SEQUENCE_INVALID');
+    expect((await read())[0]!.reviewStartDate).toBe(first!.reviewStartDate);
+
+    const saved = await save([{ ...first, reviewStartDate: review }, { ...second, startDate: review }]);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.gradingPeriods).toHaveLength(3);
+    const after = await read();
+    expect(after[0]!.reviewStartDate).toBe(review);
+    expect(after[1]!.startDate).toBe(review);
+  });
+
   it('renvoie le statut de l\u2019année active et de la fenêtre de fin d\u2019année', async () => {
     await resetActiveYears();
 

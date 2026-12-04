@@ -15,6 +15,7 @@ import type { TeacherClaimAdjustment, TeacherClaimEvaluation, TeacherClaimItem,
   CreateSubjectInput,
   GradingPeriodItem,
   SubjectItem,
+  UpdateGradingCalendarInput,
   UpdateGradingPeriodInput,
   UpdateSubjectInput,
   UpsertEvaluationGradeInput,
@@ -446,6 +447,20 @@ export class AcademicGradingRepository {
     `);
     const row = rows(result)[0];
     return row ? this.findGradingPeriod(row.id) : null;
+  }
+
+  /** Tout ou rien : un calendrier à moitié enregistré pourrait rompre l'enchaînement des périodes. */
+  async updateGradingCalendar(periods: UpdateGradingCalendarInput['periods']): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      for (const period of periods) {
+        await tx.execute(sql`
+          UPDATE grading_periods
+          SET start_date = ${period.startDate}::date, review_start_date = ${period.reviewStartDate}::date,
+              end_date = ${period.endDate}::date, updated_at = now()
+          WHERE id = ${period.id}::uuid
+        `);
+      }
+    });
   }
 
   async deleteGradingPeriod(id: string): Promise<boolean> {

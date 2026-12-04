@@ -31,6 +31,8 @@ export type ConfigSources = {
   activeYear: boolean; schoolInfoComplete: boolean; levels: boolean; subjects: boolean; rooms: boolean;
   fees: boolean; teachers: boolean; requiredDocuments: boolean; scheduleConfigured: boolean;
   gradingPeriods: boolean; calendarConfirmed: boolean; reminderRules: boolean; riskRules: boolean; hasLogo: boolean; hasSeal: boolean;
+  staffAllowed: boolean; staffAccounts: boolean; classes: boolean; teachingAssignments: boolean; teachersAwaitingCredentials: number;
+  parentAlertsActive: boolean; parentAlertsConfigured: boolean;
 };
 
 /**
@@ -57,28 +59,58 @@ export const DIRECTOR_ONLY_ACTION_TYPES: readonly string[] = [
   'conduct_decision_pending', 'spontaneous_grade_high', 'room_qr_regenerate', 'config_active_year', 'config_school_info', 'config_levels', 'config_subjects',
   'config_rooms', 'config_fees', 'config_required_documents', 'config_schedule', 'config_grading_periods',
   'config_calendar_dates', 'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
+  'config_staff_accounts', 'config_classes', 'config_teaching_assignments', 'config_teacher_credentials', 'config_parent_alerts',
 ];
+
+/** Accord simple en français : 1 → singulier, sinon pluriel. */
+const plural = (count: number, singular: string, pluralForm = `${singular}s`): string =>
+  `${count} ${count > 1 ? pluralForm : singular}`;
 
 type ConfigRule = { type: string; missing: (config: ConfigSources) => boolean; priority: ActionItemPriority; message: (config: ConfigSources) => string };
 
-// Le message est affiché tel quel à l'utilisateur : français courant, sans terme technique.
+/**
+ * L'ordre de ce tableau est l'ordre de mise en route proposé à la direction. Une action qui dépend
+ * d'une autre n'apparaît qu'une fois ses prérequis remplis (pas d'emploi du temps sans classe ni affectation).
+ * Le message est affiché tel quel à l'utilisateur : français courant, sans terme technique.
+ */
 const CONFIG_RULES: ConfigRule[] = [
   { type: 'config_active_year', missing: (c) => !c.activeYear, priority: 'high', message: () => 'Aucune année scolaire n’est active : contactez l’administration IvoirEdu pour l’ouvrir.' },
   { type: 'config_school_info', missing: (c) => !c.schoolInfoComplete, priority: 'medium', message: () => 'Les informations de l’école (nom, adresse, téléphone) sont incomplètes.' },
   { type: 'config_levels', missing: (c) => !c.levels, priority: 'high', message: () => 'Aucun niveau n’est configuré.' },
-  { type: 'config_subjects', missing: (c) => !c.subjects, priority: 'high', message: () => 'Aucune matière n’est configurée.' },
+  { type: 'config_subjects', missing: (c) => c.levels && !c.subjects, priority: 'high', message: () => 'Aucune matière n’est configurée.' },
   { type: 'config_rooms', missing: (c) => !c.rooms, priority: 'low', message: () => 'Aucune salle n’est enregistrée.' },
-  { type: 'config_fees', missing: (c) => c.activeYear && !c.fees, priority: 'high', message: () => 'Les frais de scolarité ne sont pas configurés pour l’année en cours.' },
-  { type: 'config_required_documents', missing: (c) => !c.requiredDocuments, priority: 'medium', message: () => 'Aucun document requis n’est défini pour les inscriptions.' },
-  { type: 'config_schedule', missing: (c) => c.activeYear && !c.scheduleConfigured, priority: 'high', message: () => 'Aucun cours n’est planifié dans l’emploi du temps.' },
+  { type: 'config_fees', missing: (c) => c.activeYear && c.levels && !c.fees, priority: 'high', message: () => 'Les frais de scolarité ne sont pas configurés pour l’année en cours.' },
+  { type: 'config_parent_alerts', missing: (c) => c.parentAlertsActive && !c.parentAlertsConfigured, priority: 'high', message: () => 'Le Service Alertes Parents est activé : fixez son tarif mensuel, sans quoi aucun parent ne peut être abonné.' },
   { type: 'config_grading_periods', missing: (c) => c.activeYear && !c.gradingPeriods, priority: 'medium', message: () => 'Aucune période de notation n’est configurée pour l’année en cours.' },
   { type: 'config_calendar_dates', missing: (c) => c.activeYear && c.gradingPeriods && !c.calendarConfirmed, priority: 'medium', message: () => 'Les dates des périodes et l’ouverture des décisions de fin d’année ont été proposées automatiquement : vérifiez-les puis confirmez le calendrier.' },
-  { type: 'config_teachers', missing: (c) => !c.teachers, priority: 'medium', message: () => 'Aucun professeur n’est enregistré.' },
+  { type: 'config_required_documents', missing: (c) => c.levels && !c.requiredDocuments, priority: 'medium', message: () => 'Aucun document requis n’est défini : choisissez les pièces à demander avant les premières inscriptions.' },
+  { type: 'config_staff_accounts', missing: (c) => c.staffAllowed && !c.staffAccounts, priority: 'medium', message: () => 'Aucun compte n’est créé pour le personnel (secrétariat, comptabilité, censeur). Si vous travaillez seul, écartez ce rappel depuis les notifications.' },
+  { type: 'config_classes', missing: (c) => c.activeYear && c.levels && !c.classes, priority: 'high', message: () => 'Aucune classe n’est ouverte : créez-en au moins une pour inscrire les élèves et affecter les professeurs.' },
+  { type: 'config_teachers', missing: (c) => !c.teachers, priority: 'medium', message: () => 'Aucun professeur n’est enregistré : ajoutez-les avant les affectations et l’emploi du temps.' },
+  { type: 'config_teaching_assignments', missing: (c) => c.classes && c.subjects && c.teachers && !c.teachingAssignments, priority: 'high', message: () => 'Aucun professeur n’est affecté à une matière dans une classe : les affectations sont nécessaires avant l’emploi du temps.' },
+  { type: 'config_teacher_credentials', missing: (c) => c.teachers && c.teachersAwaitingCredentials > 0, priority: 'medium', message: (c) => `${plural(c.teachersAwaitingCredentials, 'professeur n’a', 'professeurs n’ont')} pas encore reçu ${c.teachersAwaitingCredentials > 1 ? 'leurs' : 'ses'} identifiants de connexion. Sans adresse e-mail, réinitialisez le mot de passe depuis la fiche du professeur.` },
+  { type: 'config_schedule', missing: (c) => c.activeYear && c.classes && c.teachingAssignments && !c.scheduleConfigured, priority: 'high', message: () => 'Les classes et les affectations sont prêtes : importez ou saisissez l’emploi du temps.' },
   { type: 'config_reminder_rules', missing: (c) => !c.reminderRules, priority: 'medium', message: () => 'Aucune règle de relance de paiement n’est active.' },
   { type: 'config_risk_rules', missing: (c) => !c.riskRules, priority: 'medium', message: () => 'Aucune règle de suivi des élèves et des professeurs n’est active.' },
   { type: 'config_document_identity', missing: (c) => !c.hasLogo || !c.hasSeal,
     priority: 'low', message: (c) => `${!c.hasLogo && !c.hasSeal ? 'Le logo et le cachet de l’école manquent' : !c.hasLogo ? 'Le logo de l’école manque' : 'Le cachet de l’école manque'} sur les documents (bulletins, reçus).` },
 ];
+
+/** Position d'une action dans la mise en route (1 = à faire en premier) ; `null` pour les alertes courantes. */
+const setupOrderOf = (type: string): number | null => {
+  const index = CONFIG_RULES.findIndex((rule) => rule.type === type);
+  return index < 0 ? null : index + 1;
+};
+
+/**
+ * Les actions de mise en route se suivent dans leur ordre logique, quelle que soit leur priorité ;
+ * les autres alertes gardent leur place (classement par priorité du dépôt).
+ */
+const inSetupOrder = <T extends { setupOrder: number | null }>(items: T[]): T[] => {
+  const setup = items.filter((item) => item.setupOrder !== null).sort((a, b) => a.setupOrder! - b.setupOrder!);
+  let next = 0;
+  return items.map((item) => item.setupOrder === null ? item : setup[next++]!);
+};
 
 /**
  * Alertes qui appellent une action de la direction (décider, terminer, configurer, régénérer) : elles ne
@@ -89,15 +121,12 @@ const CONFIG_RULES: ConfigRule[] = [
 const NON_DISMISSIBLE_ACTION_TYPES: readonly string[] = [
   'validations_pending', 'salary_pending', 'commission_overdue', 'report_cards_blocked',
   'report_card_claim_action', 'conduct_decision_pending', 'room_qr_regenerate',
-  ...CONFIG_RULES.map((rule) => rule.type),
+  // Le rappel « personnel » reste écartable : une petite école peut ne créer aucun compte.
+  ...CONFIG_RULES.map((rule) => rule.type).filter((type) => type !== 'config_staff_accounts'),
 ];
 
 const WEEKLY_ABSENCE_THRESHOLD = 3; // reprend le seuil du bloc "Priorités du jour" remplacé
 const STUDENT_RISK_PRIORITY_THRESHOLD = 5; // seuil de priorité dashboard : au-delà de 5 élèves en risque, la carte passe en haut de pile
-
-/** Accord simple en français : 1 → singulier, sinon pluriel. */
-const plural = (count: number, singular: string, pluralForm = `${singular}s`): string =>
-  `${count} ${count > 1 ? pluralForm : singular}`;
 
 /** Au-delà de ±10 points, un ajustement spontané est signalé à la direction. */
 export const SPONTANEOUS_GRADE_ALERT_THRESHOLD = 10;
@@ -273,13 +302,14 @@ export class DashboardActionsService {
 
   /** Éléments ouverts ; chaque alerte renvoie directement à son résultat (réclamation, bulletins d'une classe, note spontanée). */
   async listOpen() {
-    const items = (await this.repository.listOpen()).map((item) => ({
+    const items = inSetupOrder((await this.repository.listOpen()).map((item) => ({
       ...item,
+      setupOrder: setupOrderOf(item.type),
       dismissible: !NON_DISMISSIBLE_ACTION_TYPES.includes(item.type),
       // Une réclamation de bulletin ouvre directement son détail.
       href: item.type === 'report_card_claim_action' && item.referenceId
         ? `/academic/report-card-claims?claimId=${item.referenceId}` : null as string | null,
-    }));
+    })));
     if (items.some((item) => item.type === 'report_cards_blocked')) {
       // Bulletins bloqués : la page Bulletins s'ouvre sur la classe et la période concernées (complétude visible).
       const blocked = new Map((await this.repository.listBlockedClasses(10)).map((row) => [row.classId, row]));

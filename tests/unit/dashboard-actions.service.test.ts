@@ -51,6 +51,8 @@ const fullConfig = {
   activeYear: true, schoolInfoComplete: true, levels: true, subjects: true, rooms: true, fees: true, teachers: true,
   requiredDocuments: true, scheduleConfigured: true, gradingPeriods: true, calendarConfirmed: true, reminderRules: true, riskRules: true,
   hasLogo: true, hasSeal: true,
+  staffAllowed: true, staffAccounts: true, classes: true, teachingAssignments: true, teachersAwaitingCredentials: 0,
+  parentAlertsActive: false, parentAlertsConfigured: false,
 };
 const itemsByType = (replaceType: ReturnType<typeof vi.fn>) =>
   new Map(replaceType.mock.calls.map(([type, items]) => [type as string, items as Array<{ priority: string; message: string }>]));
@@ -296,11 +298,63 @@ describe('classement des alertes : action (non masquable) ou consultation (masqu
       'conduct_decision_pending', 'room_qr_regenerate', 'config_active_year', 'config_school_info', 'config_levels',
       'config_subjects', 'config_rooms', 'config_fees', 'config_required_documents', 'config_schedule',
       'config_grading_periods', 'config_calendar_dates', 'config_teachers', 'config_reminder_rules', 'config_risk_rules', 'config_document_identity',
+      'config_classes', 'config_teaching_assignments', 'config_teacher_credentials', 'config_parent_alerts',
     ];
-    const consultationTypes = ['teacher_absences_high', 'student_at_risk', 'teacher_at_risk', 'spontaneous_grade_high'];
+    const consultationTypes = ['teacher_absences_high', 'student_at_risk', 'teacher_at_risk', 'spontaneous_grade_high', 'config_staff_accounts'];
     repository.listOpen.mockResolvedValue([...actionTypes, ...consultationTypes].map((type) => (
       { id: type, type, referenceId: null, priority: 'medium', message: 'm', generatedAt: '2026-11-23 10:00:00+00' })));
     const items = await service.listOpen();
     for (const item of items) expect(item.dismissible, item.type).toBe(consultationTypes.includes(item.type));
+  });
+});
+
+describe('mise en route : ordre et dépendances', () => {
+  const emptySchool = {
+    ...fullConfig, levels: false, subjects: false, rooms: false, fees: false, teachers: false, requiredDocuments: false,
+    classes: false, teachingAssignments: false, scheduleConfigured: false, staffAccounts: false, calendarConfirmed: false,
+  };
+  const openTypes = async (config: typeof fullConfig) => {
+    const { service, replaceType } = build({});
+    await service.generateAll({ config });
+    return [...itemsByType(replaceType)].filter(([type, items]) => type.startsWith('config_') && items.length > 0).map(([type]) => type);
+  };
+
+  it('école neuve : ni emploi du temps, ni affectation, ni classe avant les niveaux', async () => {
+    expect(await openTypes(emptySchool)).toEqual(['config_levels', 'config_rooms', 'config_calendar_dates', 'config_staff_accounts', 'config_teachers']);
+  });
+
+  it('une classe et un professeur : l’affectation est demandée avant l’emploi du temps', async () => {
+    const types = await openTypes({ ...fullConfig, teachingAssignments: false, scheduleConfigured: false, teachersAwaitingCredentials: 2 });
+    expect(types).toEqual(['config_teaching_assignments', 'config_teacher_credentials']);
+    expect(await openTypes({ ...fullConfig, scheduleConfigured: false })).toEqual(['config_schedule']);
+  });
+
+  it('accorde le rappel des identifiants', async () => {
+    const { service, replaceType } = build({});
+    await service.generateAll({ config: { ...fullConfig, teachersAwaitingCredentials: 1 } });
+    expect(itemsByType(replaceType).get('config_teacher_credentials')?.[0].message).toMatch(/^1 professeur n’a pas encore reçu ses identifiants/);
+  });
+
+  it('Alertes Parents : à configurer seulement si le service payant est activé sans tarif', async () => {
+    expect(await openTypes({ ...fullConfig, parentAlertsActive: false, parentAlertsConfigured: false })).toEqual([]);
+    expect(await openTypes({ ...fullConfig, parentAlertsActive: true, parentAlertsConfigured: false })).toEqual(['config_parent_alerts']);
+    expect(await openTypes({ ...fullConfig, parentAlertsActive: true, parentAlertsConfigured: true })).toEqual([]);
+  });
+
+  it('pas de rappel personnel quand le plan n’autorise aucun compte', async () => {
+    expect(await openTypes({ ...fullConfig, staffAllowed: false, staffAccounts: false })).toEqual([]);
+  });
+
+  it('range la mise en route dans son ordre sans déplacer les autres alertes ; seul le rappel personnel s’écarte', async () => {
+    const { service, repository } = build({});
+    const row = (type: string, priority: string) => ({ id: type, type, referenceId: null, priority, message: 'm', generatedAt: '' });
+    repository.listOpen.mockResolvedValue([
+      row('config_schedule', 'high'), row('validations_pending', 'high'), row('salary_pending', 'medium'),
+      row('config_staff_accounts', 'medium'), row('config_levels', 'high'),
+    ]);
+    const items = await service.listOpen();
+    expect(items.map((item) => item.type)).toEqual(['config_levels', 'validations_pending', 'salary_pending', 'config_staff_accounts', 'config_schedule']);
+    expect(items.filter((item) => item.dismissible).map((item) => item.type)).toEqual(['config_staff_accounts']);
+    expect(items[1].setupOrder).toBeNull();
   });
 });

@@ -19,6 +19,7 @@ import {
   updateSubjectsBulkBodySchema,
   listGradingPeriodsQuerySchema,
   listSubjectsQuerySchema,
+  updateGradingCalendarBodySchema,
   updateGradingPeriodBodySchema,
   updateSubjectBodySchema,
   upsertEvaluationGradeBodySchema,
@@ -479,6 +480,22 @@ export default async function academicController(app: FastifyInstance): Promise<
           buildAcademicGradingService(tenantDb).updateGradingPeriod(id, body)
         );
         return reply.send({ gradingPeriod });
+      } catch (error) {
+        return handleError(request, reply, error);
+      }
+    }
+  );
+
+  app.put(
+    '/api/v1/school-years/:id/grading-calendar',
+    { preHandler: requirePermission('school_years.edit') },
+    async (request, reply) => {
+      try {
+        const { id } = academicIdParamsSchema.parse(request.params ?? {});
+        const body = updateGradingCalendarBodySchema.parse(request.body ?? {});
+        return reply.send(await withTenantSchema(request.claims!.schemaName, (tenantDb) =>
+          buildAcademicGradingService(tenantDb).updateGradingCalendar(id, body)
+        ));
       } catch (error) {
         return handleError(request, reply, error);
       }

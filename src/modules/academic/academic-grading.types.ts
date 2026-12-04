@@ -118,6 +118,17 @@ export const updateGradingPeriodBodySchema = z
     { message: 'La date de fin doit être postérieure ou égale à la date de début.', path: ['startDate'] }
   );
 
+/** Plusieurs périodes d'une année enregistrées ensemble : seul l'état final du calendrier est contrôlé. */
+export const updateGradingCalendarBodySchema = z.object({
+  periods: z.array(z.object({
+    id: z.string().uuid(),
+    startDate: isoDateSchema,
+    reviewStartDate: isoDateSchema,
+    endDate: isoDateSchema,
+  })).min(1).max(3)
+    .refine((periods) => new Set(periods.map((period) => period.id)).size === periods.length, { message: 'Chaque période ne peut figurer qu’une fois.' }),
+});
+
 export const createEvaluationBodySchema = z.object({
   lessonSlotId: z.string().uuid().optional(),
   subjectId: z.string().uuid(),
@@ -178,6 +189,7 @@ export type UpdateSubjectsBulkInput = z.infer<typeof updateSubjectsBulkBodySchem
 export type UpdateSubjectInput = z.infer<typeof updateSubjectBodySchema>;
 export type CreateGradingPeriodInput = z.infer<typeof createGradingPeriodBodySchema>;
 export type UpdateGradingPeriodInput = z.infer<typeof updateGradingPeriodBodySchema>;
+export type UpdateGradingCalendarInput = z.infer<typeof updateGradingCalendarBodySchema>;
 export type CreateEvaluationInput = z.infer<typeof createEvaluationBodySchema>;
 export type UpdateEvaluationInput = z.infer<typeof updateEvaluationBodySchema>;
 export type UpsertEvaluationGradeInput = z.infer<typeof upsertEvaluationGradeBodySchema>;

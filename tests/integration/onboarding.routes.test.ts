@@ -69,7 +69,18 @@ describe('C6 configuration initiale', () => {
     await queryTenant("UPDATE users SET is_active = false WHERE role = 'teacher'");
     const ready = await request().get('/api/v1/school/onboarding-status').set(director);
     expect(ready.body).toMatchObject({ schoolInfoComplete: true, activeYear: true, levels: true, subjects: true,
-      rooms: true, fees: true, teachers: false, canComplete: true, missing: [] });
+      rooms: true, fees: true, teachers: false, canComplete: true, missing: [],
+      calendarConfirmed: false, classes: false, teachingAssignments: false, teachersAwaitingCredentials: 0 });
+    // La confirmation du calendrier, faite pendant l'assistant, est relue dans son statut.
+    expect((await request().post(`/api/v1/school-years/${opened.body.id}/confirm-calendar`).set(director)).status).toBe(200);
+    expect((await request().get('/api/v1/school/onboarding-status').set(director)).body.calendarConfirmed).toBe(true);
+    // Service Alertes Parents payant activé par IvoirEdu : à configurer tant que le tarif manque.
+    await queryPublic(`INSERT INTO public.school_sms_features (tenant_id, is_enabled, monetize_parent_alerts) VALUES ($1, true, true)`, [tenantId]);
+    const alerts = () => request().get('/api/v1/school/onboarding-status').set(director);
+    expect((await alerts()).body).toMatchObject({ parentAlertsActive: true, parentAlertsConfigured: false });
+    await queryPublic('UPDATE public.school_sms_features SET sms_unit_price_fcfa = 200 WHERE tenant_id = $1', [tenantId]);
+    expect((await alerts()).body).toMatchObject({ parentAlertsActive: true, parentAlertsConfigured: true });
+    await queryPublic('DELETE FROM public.school_sms_features WHERE tenant_id = $1', [tenantId]);
     expect((await request().patch('/api/v1/school/onboarding-complete').set(director)).status).toBe(200);
     expect((await request().get('/api/v1/school/info').set(director)).body.onboarding_completed).toBe(true);
     // A year closure immediately makes old fees insufficient and prevents a direct API bypass.

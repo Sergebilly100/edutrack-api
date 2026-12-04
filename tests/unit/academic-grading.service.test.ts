@@ -28,6 +28,7 @@ const repository = {
   listGradingPeriods: vi.fn(),
   hasGeneratedCards: vi.fn(),
   updateGradingPeriod: vi.fn(),
+  updateGradingCalendar: vi.fn(),
   findNextGradingPeriod: vi.fn(),
   getClassScope: vi.fn(),
   findTeacherClassScope: vi.fn(),
@@ -205,6 +206,47 @@ describe('AcademicGradingService.updateGradingPeriod', () => {
       reviewStartDate: '2026-12-16',
     })).rejects.toMatchObject({ code: 'INVALID_GRADING_PERIOD_DATES', statusCode: 400 });
     expect(repository.updateGradingPeriod).not.toHaveBeenCalled();
+  });
+});
+
+describe('AcademicGradingService.updateGradingCalendar', () => {
+  const t1 = { id: ids.period, schoolYearId: ids.schoolYear, type: 'trimester', orderIndex: 1, label: 'T1', startDate: '2026-09-01', reviewStartDate: '2026-12-01', endDate: '2026-12-20' };
+  const t2 = { id: ids.nextPeriod, schoolYearId: ids.schoolYear, type: 'trimester', orderIndex: 2, label: 'T2', startDate: '2026-12-01', reviewStartDate: '2027-03-01', endDate: '2027-03-20' };
+  const earlier = { id: t1.id, startDate: t1.startDate, reviewStartDate: '2026-11-15', endDate: t1.endDate };
+  const moved = { id: t2.id, startDate: '2026-11-15', reviewStartDate: t2.reviewStartDate, endDate: t2.endDate };
+
+  beforeEach(() => {
+    repository.getSchoolYear.mockResolvedValue({ startDate: '2026-09-01', endDate: '2027-06-30', status: 'active', gradingPeriodType: 'trimester' });
+    repository.listGradingPeriods.mockResolvedValue([t1, t2]);
+    repository.hasGeneratedCards.mockResolvedValue(false);
+    repository.updateGradingCalendar.mockResolvedValue(undefined);
+  });
+
+  it('avance l’arrêt des notes de T1 et le début de T2 en un seul enregistrement', async () => {
+    await service.updateGradingCalendar(ids.schoolYear, { periods: [earlier, moved] });
+    expect(repository.updateGradingCalendar).toHaveBeenCalledWith([earlier, moved]);
+  });
+
+  it('refuse un état final sans recouvrement, sans rien écrire', async () => {
+    await expect(service.updateGradingCalendar(ids.schoolYear, { periods: [earlier] }))
+      .rejects.toMatchObject({ code: 'GRADING_PERIOD_SEQUENCE_INVALID', statusCode: 409 });
+    expect(repository.updateGradingCalendar).not.toHaveBeenCalled();
+  });
+
+  it('refuse une période figée par des bulletins', async () => {
+    repository.hasGeneratedCards.mockResolvedValue(true);
+    await expect(service.updateGradingCalendar(ids.schoolYear, { periods: [earlier, moved] }))
+      .rejects.toMatchObject({ code: 'GRADING_PERIOD_CARDS_EXIST' });
+    expect(repository.updateGradingCalendar).not.toHaveBeenCalled();
+  });
+
+  it('refuse une période d’une autre année et une année non active', async () => {
+    await expect(service.updateGradingCalendar(ids.schoolYear, { periods: [{ ...earlier, id: ids.user }] }))
+      .rejects.toMatchObject({ code: 'GRADING_PERIOD_NOT_FOUND' });
+    repository.getSchoolYear.mockResolvedValue({ startDate: '2026-09-01', endDate: '2027-06-30', status: 'closed' });
+    await expect(service.updateGradingCalendar(ids.schoolYear, { periods: [earlier, moved] }))
+      .rejects.toMatchObject({ code: 'SCHOOL_YEAR_NOT_OPEN' });
+    expect(repository.updateGradingCalendar).not.toHaveBeenCalled();
   });
 });
 
