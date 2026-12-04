@@ -185,6 +185,14 @@ export function validateRecoveryRows(importType: string, rows: RecoveryRow[], sn
           const p = payments[0];
           if (p.studentId === student.id && Number(p.amount) === Number(amount) && p.date === date && p.method === v.method && p.reference === v.reference && p.status === 'confirmed' && p.source === 'migration_import') row.reused = true;
           else reasons.push('Référence déjà utilisée par un paiement différent');
+        } else {
+          // Même versement déjà saisi dans l'application (inscription, caisse, import) sous une autre référence.
+          const confirmed = snapshot.payments.filter((p) => p.status === 'confirmed');
+          const sameReceipt = confirmed.find((p) => p.studentId === student.id && p.schoolReceiptReference
+            && key(p.schoolReceiptReference) === key(v.reference));
+          const sameDay = sameReceipt ?? confirmed.find((p) => p.studentId === student.id && p.source !== 'migration_import'
+            && p.date === date && [p.amount, p.totalAmount].some((value) => value != null && Number(value) === Number(amount)));
+          if (sameDay) reasons.push(`Paiement déjà dans le système (reçu ${sameDay.receiptNumber ?? 'existant'}, ${sameDay.amount} FCFA le ${sameDay.date.split('-').reverse().join('/')}) : retirez la ligne. S’il s’agit d’un second versement, saisissez-le à la caisse`);
         }
       }
     }

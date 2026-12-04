@@ -21,7 +21,9 @@ export type RecoverySnapshot = {
   classes: Array<{ id: string; name: string; levelId: string | null; isActive: boolean; hasAssignments: boolean; homeroomTeacherId?: string | null }>;
   students: Array<{ id: string; matricule: string | null; firstName: string; lastName: string; isActive: boolean; lifecycleStatus: string }>;
   enrollments: Array<{ id: string; studentId: string; classId: string; status: string }>;
-  payments: Array<{ id: string; studentId: string; reference: string | null; amount: string; date: string; method: string; status: string; source: string }>;
+  payments: Array<{ id: string; studentId: string; reference: string | null; amount: string; date: string; method: string; status: string; source: string;
+    /** Reçu de caisse saisi dans l'application, numéro de reçu et versement total (alertes parents comprises). */
+    schoolReceiptReference?: string | null; receiptNumber?: string; totalAmount?: string | null }>;
   plans: Array<{ levelId: string; totalAmount: string }>;
   rooms: Array<{ id: string; name: string }>;
   subjects: Array<{ id: string; name: string; levelId: string }>;
@@ -51,9 +53,13 @@ export class MidyearImportRepository extends MappingRepository {
       FROM enrollments WHERE school_year_id = ${yearId}::uuid ORDER BY id
     `);
     const payments = await this.db.execute<RecoverySnapshot['payments'][number]>(sql`
-      SELECT id::text, student_id::text AS "studentId", provider_reference AS reference,
-        amount::text, payment_date::text AS date, method::text, status::text, source::text
-      FROM payments WHERE school_year_id = ${yearId}::uuid ORDER BY id
+      SELECT p.id::text, p.student_id::text AS "studentId", p.provider_reference AS reference,
+        p.amount::text, p.payment_date::text AS date, p.method::text, p.status::text, p.source::text,
+        p.school_receipt_reference AS "schoolReceiptReference", p.receipt_number AS "receiptNumber",
+        a.total_amount::text AS "totalAmount"
+      FROM payments p
+      LEFT JOIN enrollment_payment_allocations a ON a.payment_id = p.id
+      WHERE p.school_year_id = ${yearId}::uuid ORDER BY p.id
     `);
     const plans = await this.db.execute<RecoverySnapshot['plans'][number]>(sql`
       SELECT level_id::text AS "levelId", total_amount::text AS "totalAmount"
