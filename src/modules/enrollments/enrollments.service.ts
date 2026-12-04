@@ -433,6 +433,7 @@ export class EnrollmentsService {
       enrollment: mapEnrollment(enrollment),
       amountDue: status.remainingDue,
       currency: status.currency ?? 'FCFA',
+      studentMatricule: enrollment.student_matricule ?? null,
       totalDue: status.totalDue ?? status.remainingDue,
       confirmedPaid: status.confirmedPaid ?? 0,
       firstTuitionInstallment,
