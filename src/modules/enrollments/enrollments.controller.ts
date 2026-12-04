@@ -166,7 +166,7 @@ export default async function enrollmentsController(
     try {
       const { id } = uuidParamsSchema.parse(request.params);
       const body = confirmEnrollmentPaymentBodySchema.parse(request.body);
-      const result = await withService(request, (service) => service.confirmPayment(id, request.user!.userId, body));
+      const result = await withService(request, (service) => service.confirmPayment(id, request.user!.userId, { ...body, actorRole: request.claims!.role }));
       const job = options.pdfQueue && result.payment
         ? await options.pdfQueue.add('tuition-receipt', {
             type: 'tuition-receipt',

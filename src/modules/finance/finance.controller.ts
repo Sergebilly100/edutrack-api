@@ -49,6 +49,7 @@ import {
   cashJournalExportQuerySchema,
   paymentHistoryQuerySchema,
   financialAlertLogsQuerySchema,
+  paymentImportConfirmQuerySchema,
   paymentMappingProfileBodySchema,
   changeHistoryQuerySchema,
   CHANGE_HISTORY_PERMISSIONS,
@@ -396,8 +397,9 @@ export default async function financeController(
   app.post('/api/v1/payment-import/confirm', { preHandler: requirePermission('payments.record'), config: { rateLimit: SENSITIVE_ACTION_RATE_LIMIT } }, async (request, reply) => {
     try {
       const file = await readExcelFile(request);
+      const { confirm_duplicate_rows: confirmedDuplicateRows } = paymentImportConfirmQuerySchema.parse(request.query ?? {});
       const result = await withTenantSchema(request.claims!.schemaName, (db) =>
-        buildPaymentImportService(db).confirm(file, request.user!.userId));
+        buildPaymentImportService(db).confirm(file, request.user!.userId, confirmedDuplicateRows, request.claims!.role));
       return reply.code(201).send(result);
     } catch (error) { return handleError(request, reply, error); }
   });

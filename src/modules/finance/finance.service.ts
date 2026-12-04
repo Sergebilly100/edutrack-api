@@ -37,6 +37,15 @@ import type {
   ChangeHistoryQuery,
 } from './finance.types.js';
 import { isUniqueViolation } from '../../shared/utils/db-errors.js';
+import {
+  PAYMENT_DUPLICATE_WINDOW_DAYS,
+  classifyPaymentDuplicate,
+  normalizePaymentReference,
+  paymentDuplicateContext,
+  paymentDuplicateMessage,
+  type PaymentDuplicate,
+  type PaymentDuplicateContext,
+} from './payment-duplicates.js';
 
 /** Élèves qui auraient un trop-perçu avec le tarif demandé (audit F-T7-20). */
 export type TuitionPlanOverpaymentContext = {
@@ -45,7 +54,7 @@ export type TuitionPlanOverpaymentContext = {
 
 export class FinanceModuleError extends Error {
   constructor(message: string, public readonly statusCode: number, public readonly code: string,
-    public readonly context?: TuitionPlanRequiredContext | TuitionPlanOverpaymentContext) {
+    public readonly context?: TuitionPlanRequiredContext | TuitionPlanOverpaymentContext | PaymentDuplicateContext) {
     super(message);
     this.name = 'FinanceModuleError';
   }
@@ -64,7 +73,7 @@ export type FinancialActor = { userId: string; role: string };
 const STUDENT_HISTORY_ACTIONS = [
   'tuition.override.created', 'tuition.override.withdrawn',
   'tuition.student_schedule.created', 'tuition.student_schedule.updated', 'tuition.student_schedule.reset',
-  'payment.backdated', 'enrollment.confirmed_without_payment',
+  'payment.backdated', 'payment.duplicate_confirmed', 'enrollment.confirmed_without_payment',
 ] as const;
 
 /** Plan de frais tel qu'il est journalisé (montants et échéances, sans identifiants internes). */
@@ -472,17 +481,59 @@ export class FinanceService {
     return requested;
   }
 
-  private async assertPaymentReferenceUnused(repository: FinanceRepository, reference: string | undefined): Promise<void> {
-    const value = reference?.trim();
-    if (!value) return;
-    await repository.lockPaymentReference(value);
-    if (await repository.hasConfirmedPaymentReference(value)) {
+  /**
+   * Contrôle des doublons avant tout encaissement (caisse, saisie rapide, inscription). Un doublon certain est
+   * refusé ici ; un doublon probable est rendu à l'appelant, qui exige une confirmation après ses contrôles de montant.
+   */
+  private async findPaymentDuplicate(repository: FinanceRepository, input: {
+    studentId: string;
+    schoolYearId: string;
+    amounts: number[];
+    paymentDate?: string;
+    providerReference?: string;
+    schoolReceiptReference?: string;
+  }): Promise<PaymentDuplicate | null> {
+    const references = [...new Map(
+      [input.providerReference, input.schoolReceiptReference]
+        .filter((value): value is string => Boolean(value?.trim()))
+        .map((value) => [normalizePaymentReference(value), value.trim()])
+    ).entries()].sort(([left], [right]) => left.localeCompare(right)).map(([, value]) => value);
+    // Deux élèves peuvent recevoir la même référence au même instant : le verrou élève-année ne suffit pas.
+    for (const reference of references) await repository.lockPaymentReference(reference);
+    const duplicate = classifyPaymentDuplicate(input, await repository.findPaymentDuplicateCandidates({
+      ...input, references, windowDays: PAYMENT_DUPLICATE_WINDOW_DAYS,
+    }));
+    if (duplicate?.level === 'blocked') {
       throw new FinanceModuleError(
-        `La référence « ${value} » correspond déjà à un paiement confirmé. Vérifiez qu'il ne s'agit pas d'un doublon.`,
-        409,
-        'PAYMENT_REFERENCE_ALREADY_USED'
+        paymentDuplicateMessage(duplicate), 409, 'PAYMENT_REFERENCE_ALREADY_USED', paymentDuplicateContext(duplicate)
       );
     }
+    return duplicate;
+  }
+
+  private assertDuplicateConfirmed(duplicate: PaymentDuplicate | null, confirmed: boolean | undefined): void {
+    if (!duplicate || confirmed) return;
+    throw new FinanceModuleError(
+      paymentDuplicateMessage(duplicate), 409, 'PAYMENT_POSSIBLE_DUPLICATE', paymentDuplicateContext(duplicate)
+    );
+  }
+
+  /** Trace QUI a maintenu un paiement malgré un paiement ressemblant, et lequel. */
+  private async recordDuplicateConfirmation(repository: FinanceRepository, duplicate: PaymentDuplicate, input: {
+    actorUserId: string; actorRole?: string; paymentId: string; studentId: string; schoolYearId: string;
+    amount: number; receiptNumber: string;
+  }): Promise<void> {
+    await repository.recordFinancialAudit({
+      actorUserId: input.actorUserId,
+      actorRole: input.actorRole ?? 'unknown',
+      action: 'payment.duplicate_confirmed',
+      before: null,
+      after: {
+        paymentId: input.paymentId, studentId: input.studentId, schoolYearId: input.schoolYearId,
+        amount: input.amount, receiptNumber: input.receiptNumber,
+        existingPaymentId: duplicate.payment.id, existingReceiptNumber: duplicate.payment.receipt_number,
+      },
+    });
   }
 
   async recordManualPayment(input: {
@@ -495,6 +546,7 @@ export class FinanceService {
     providerReference?: string;
     schoolReceiptReference?: string;
     paymentDate?: string;
+    confirmDuplicate?: boolean;
   }) {
     return this.repository.db.transaction(async (tx) => {
       const repository = new FinanceRepository(tx as FinanceDb);
@@ -503,26 +555,29 @@ export class FinanceService {
       // saisies simultanées (double clic, deux postes) ne peuvent pas lire le
       // même reste dû. Le verrou est libéré à la fin de la transaction.
       await repository.lockStudentYearPayments(input.studentId, input.schoolYearId);
-      await service.assertPaymentReferenceUnused(repository, input.providerReference);
       const backdatedTo = await service.resolvePaymentDate(repository, input.paymentDate, input.schoolYearId);
+      const amount = Math.round(input.amount * 100) / 100;
+      const duplicate = await service.findPaymentDuplicate(repository, { ...input, amounts: [amount], paymentDate: backdatedTo });
+      // Un montant devenu impossible est souvent justement dû au paiement déjà saisi : on le désigne.
+      const existingHint = duplicate ? ` ${paymentDuplicateMessage(duplicate)}` : '';
       // Un encaissement doit correspondre à ce qui est attendu : jamais au-delà
       // du reste dû (audit F-T2-04).
       const { remainingDue } = await service.getFinancialStatusForYear(input.studentId, input.schoolYearId);
-      const amount = Math.round(input.amount * 100) / 100;
       if (remainingDue <= 0) {
         throw new FinanceModuleError(
-          'Aucun montant n’est attendu : la scolarité de cet élève est déjà soldée.',
+          `Aucun montant n’est attendu : la scolarité de cet élève est déjà soldée.${existingHint}`,
           409,
           'PAYMENT_NOTHING_DUE'
         );
       }
       if (amount > remainingDue) {
         throw new FinanceModuleError(
-          `Le montant dépasse le reste à payer (${formatFcfa(remainingDue)}).`,
+          `Le montant dépasse le reste à payer (${formatFcfa(remainingDue)}).${existingHint}`,
           400,
           'PAYMENT_EXCEEDS_REMAINING_DUE'
         );
       }
+      service.assertDuplicateConfirmed(duplicate, input.confirmDuplicate);
       const payment = await repository.insertPayment({
         ...input,
         paymentDate: backdatedTo,
@@ -542,6 +597,12 @@ export class FinanceService {
             amount, method: input.method, receiptNumber: payment.receipt_number,
             paymentDate: backdatedTo, recordedAt: new Date().toISOString(),
           },
+        });
+      }
+      if (duplicate) {
+        await service.recordDuplicateConfirmation(repository, duplicate, {
+          actorUserId: input.actorUserId, actorRole: input.actorRole, paymentId: payment.id,
+          studentId: input.studentId, schoolYearId: input.schoolYearId, amount, receiptNumber: payment.receipt_number,
         });
       }
       const financialStatus = await service.getFinancialStatusForYear(input.studentId, input.schoolYearId);
@@ -775,6 +836,8 @@ export class FinanceService {
     method: PaymentMethod;
     providerReference?: string;
     schoolReceiptReference: string;
+    confirmDuplicate?: boolean;
+    actorRole?: string;
     parentAlerts?: {
       amountFcfa: number;
       showOnSchoolReceipt: boolean;
@@ -809,7 +872,15 @@ export class FinanceService {
       // Audit F-T7-21 : même verrou que la caisse et l'import, sinon un
       // encaissement simultané pour le même élève lirait le même reste dû.
       await repository.lockStudentYearPayments(enrollment.student_id, enrollment.school_year_id);
-      await this.assertPaymentReferenceUnused(repository, input.providerReference);
+      const enteredAmount = Math.round(input.amount * 100) / 100;
+      const duplicate = await this.findPaymentDuplicate(repository, {
+        studentId: enrollment.student_id,
+        schoolYearId: enrollment.school_year_id,
+        // Le même versement a pu être saisi avec ou sans la part des alertes parents.
+        amounts: [enteredAmount, enteredAmount - (input.parentAlerts?.amountFcfa ?? 0)].filter((value) => value > 0),
+        providerReference: input.providerReference,
+        schoolReceiptReference: input.schoolReceiptReference,
+      });
       const due = await this.amountDueWith(repository, enrollment.student_id, enrollment.school_year_id, true);
       const alreadyPaid = await repository.getConfirmedPaid(enrollment.student_id, enrollment.school_year_id);
       const remainingDue = Math.max(0, Math.round((due.totalDue - alreadyPaid) * 100) / 100);
@@ -844,6 +915,7 @@ export class FinanceService {
           'ENROLLMENT_PAYMENT_EXCEEDS_REMAINING_DUE'
         );
       }
+      this.assertDuplicateConfirmed(duplicate, input.confirmDuplicate);
       if (alertsAmount > 0 && !input.parentAlerts) {
         throw new FinanceModuleError('Les informations de paiement des alertes parents sont manquantes.', 409, 'PARENT_ALERTS_PAYMENT_REQUIRED');
       }
@@ -880,6 +952,13 @@ export class FinanceService {
           parentAlertsAmount: allocationAmounts.parentAlertsAmount,
           showParentAlertsOnReceipt: input.parentAlerts.showOnSchoolReceipt,
           actorUserId: input.actorUserId,
+        });
+      }
+      if (duplicate && payment) {
+        await this.recordDuplicateConfirmation(repository, duplicate, {
+          actorUserId: input.actorUserId, actorRole: input.actorRole, paymentId: payment.id,
+          studentId: enrollment.student_id, schoolYearId: enrollment.school_year_id,
+          amount: tuitionAmount, receiptNumber: payment.receipt_number,
         });
       }
       await repository.confirmEnrollment(input.enrollmentId, input.actorUserId);

@@ -136,6 +136,8 @@ export class EnrollmentsService {
         method: PaymentMethod;
         providerReference?: string;
         schoolReceiptReference: string;
+        confirmDuplicate?: boolean;
+        actorRole?: string;
         parentAlerts?: {
           amountFcfa: number;
           showOnSchoolReceipt: boolean;
@@ -431,9 +433,9 @@ export class EnrollmentsService {
       : firstTuitionInstallment;
     return {
       enrollment: mapEnrollment(enrollment),
+      studentMatricule: enrollment.student_matricule ?? null,
       amountDue: status.remainingDue,
       currency: status.currency ?? 'FCFA',
-      studentMatricule: enrollment.student_matricule ?? null,
       totalDue: status.totalDue ?? status.remainingDue,
       confirmedPaid: status.confirmedPaid ?? 0,
       firstTuitionInstallment,
@@ -620,6 +622,8 @@ export class EnrollmentsService {
     method: PaymentMethod;
     providerReference?: string;
     schoolReceiptReference: string;
+    confirmDuplicate?: boolean;
+    actorRole?: string;
   }) {
     const current = await this.repository.findEnrollment(id);
     if (!current) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');

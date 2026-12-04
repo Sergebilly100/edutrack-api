@@ -12,6 +12,12 @@ import { PaymentImportRepository } from './payment-import.repository.js';
 import { FinancialCacheRepository } from './financial-cache.repository.js';
 import { FinancialCacheService } from './financial-cache.service.js';
 import type { PaymentMethod } from './finance.types.js';
+import {
+  PAYMENT_DUPLICATE_WINDOW_DAYS,
+  classifyPaymentDuplicate,
+  describeExistingPayment,
+  normalizePaymentReference,
+} from './payment-duplicates.js';
 
 const PAYMENT_TARGETS = ['matricule', 'montant', 'date', 'reference', 'method'] as const;
 type PaymentTarget = typeof PAYMENT_TARGETS[number];
@@ -67,8 +73,6 @@ const assertProfileFields = (fields: MappingFieldDefinition[]): MappingFieldDefi
   return fields.map((field) => ({ ...field, isRequired: true }));
 };
 
-const normalizeReference = (reference: string): string => reference.trim().toLowerCase();
-
 const formatFcfa = (amount: number): string => `${Math.round(amount).toLocaleString('fr-FR')} FCFA`;
 
 /**
@@ -94,33 +98,71 @@ const remainingDueOrReason = async (
   }
 };
 
+type ImportRowCheck =
+  | { refusal: string }
+  /** `duplicate` : la ligne ressemble à un paiement existant ; importée seulement si elle est confirmée. */
+  | { refusal: null; duplicate: string | null };
+
 /**
  * Audit F-T7-17 / F-T7-18 : une ligne d'import est refusée si sa référence
  * existe déjà (paiement confirmé) ou se répète dans le fichier, ou si son
  * montant - cumulé avec les lignes précédentes du même élève - dépasse le
  * reste dû. `pendingByStudent` porte les montants déjà retenus dans le fichier.
+ * Un même montant pour le même élève à quelques jours d'écart (saisi à la
+ * caisse, à l'inscription ou déjà importé) signale un doublon probable.
  */
-const importRowRefusal = async (input: {
+const checkImportRow = async (input: {
   finance: FinanceRepository;
   schoolYearId: string;
   studentId: string;
   amount: number;
+  paymentDate: string;
   reference: string;
   seenReferences: Set<string>;
   pendingByStudent: Map<string, number>;
-}): Promise<string | null> => {
-  const reference = normalizeReference(input.reference);
-  if (input.seenReferences.has(reference)) return `référence en double dans le fichier : ${input.reference}`;
-  if (await input.finance.hasConfirmedPaymentReference(input.reference)) {
-    return `référence déjà importée : ${input.reference}`;
+}): Promise<ImportRowCheck> => {
+  if (input.seenReferences.has(normalizePaymentReference(input.reference))) {
+    return { refusal: `référence en double dans le fichier : ${input.reference}` };
   }
+  const duplicate = classifyPaymentDuplicate(
+    { studentId: input.studentId, schoolYearId: input.schoolYearId, providerReference: input.reference },
+    await input.finance.findPaymentDuplicateCandidates({
+      studentId: input.studentId,
+      schoolYearId: input.schoolYearId,
+      amounts: [input.amount],
+      paymentDate: input.paymentDate,
+      references: [input.reference],
+      windowDays: PAYMENT_DUPLICATE_WINDOW_DAYS,
+    })
+  );
+  const existing = duplicate ? `paiement déjà dans le système (${describeExistingPayment(duplicate.payment)})` : null;
+  if (duplicate?.level === 'blocked') {
+    return { refusal: `référence déjà importée : ${input.reference} - ${existing}` };
+  }
+  const withExisting = (reason: string): ImportRowCheck => ({ refusal: existing ? `${reason} - ${existing}` : reason });
   const due = await remainingDueOrReason(input.finance, input.studentId, input.schoolYearId);
-  if ('reason' in due) return due.reason;
+  if ('reason' in due) return withExisting(due.reason);
   const available = Math.round((due.remainingDue - (input.pendingByStudent.get(input.studentId) ?? 0)) * 100) / 100;
-  if (available <= 0) return 'scolarité déjà soldée';
-  if (input.amount > available) return `montant supérieur au reste à payer (${formatFcfa(available)})`;
-  return null;
+  if (available <= 0) return withExisting('scolarité déjà soldée');
+  if (input.amount > available) return withExisting(`montant supérieur au reste à payer (${formatFcfa(available)})`);
+  if (!duplicate) return { refusal: null, duplicate: null };
+  return {
+    refusal: null,
+    duplicate: duplicate.sameStudent
+      ? `Paiement similaire déjà dans le système pour cet élève (${describeExistingPayment(duplicate.payment)})`
+      : `Référence déjà portée par le paiement d’un autre élève (${describeExistingPayment(duplicate.payment)})`,
+  };
 };
+
+type ImportRow = {
+  rowNumber: number; studentId: string; matricule: string; studentName: string; className: string;
+  amount: number; paymentDate: string; reference: string; method: PaymentMethod;
+};
+
+const daysBetween = (left: string, right: string): number =>
+  Math.abs(Date.parse(`${left}T00:00:00Z`) - Date.parse(`${right}T00:00:00Z`)) / 86_400_000;
+
+const DUPLICATE_NOT_CONFIRMED = 'non importé (doublon probable non confirmé)';
 
 export class PaymentImportService {
   constructor(private readonly repository: PaymentImportRepository) {}
@@ -174,10 +216,9 @@ export class PaymentImportService {
     const activeYear = await this.repository.getActiveSchoolYear();
     if (!activeYear) throw new PaymentImportError('Aucune année scolaire active', 409, 'ACTIVE_SCHOOL_YEAR_REQUIRED');
     const fieldByTarget = new Map(resolution.matched.map((field) => [field.targetField, field] as const));
-    const validRows: Array<{
-      rowNumber: number; studentId: string; matricule: string; studentName: string; className: string;
-      amount: number; paymentDate: string; reference: string; method: PaymentMethod;
-    }> = [];
+    const validRows: ImportRow[] = [];
+    const possibleDuplicates: Array<ImportRow & { reason: string }> = [];
+    const readRows: ImportRow[] = [];
     const errors: Array<{ rowNumber: number; reason: string }> = [];
     const finance = new FinanceRepository(this.repository.db as FinanceDb);
     const seenReferences = new Set<string>();
@@ -206,17 +247,15 @@ export class PaymentImportService {
         errors.push({ rowNumber: row.rowNumber, reason: reasons.join(' ; ') });
         continue;
       }
-      const refusal = await importRowRefusal({
-        finance, schoolYearId: activeYear.id, studentId: student.id, amount, reference,
+      const check = await checkImportRow({
+        finance, schoolYearId: activeYear.id, studentId: student.id, amount, paymentDate, reference,
         seenReferences, pendingByStudent,
       });
-      if (refusal) {
-        errors.push({ rowNumber: row.rowNumber, reason: refusal });
+      if (check.refusal !== null) {
+        errors.push({ rowNumber: row.rowNumber, reason: check.refusal });
         continue;
       }
-      seenReferences.add(normalizeReference(reference));
-      pendingByStudent.set(student.id, (pendingByStudent.get(student.id) ?? 0) + amount);
-      validRows.push({
+      const candidate: ImportRow = {
         rowNumber: row.rowNumber,
         studentId: student.id,
         matricule: student.matricule,
@@ -226,21 +265,41 @@ export class PaymentImportService {
         paymentDate,
         reference,
         method: translated as PaymentMethod,
-      });
+      };
+      // Le même versement recopié deux fois dans le fichier sous deux références différentes.
+      const twin = readRows.find((other) => other.studentId === candidate.studentId && other.amount === amount
+        && daysBetween(other.paymentDate, paymentDate) <= PAYMENT_DUPLICATE_WINDOW_DAYS);
+      const duplicateReason = check.duplicate
+        ?? (twin ? `Même élève et même montant que la ligne ${twin.rowNumber} du fichier` : null);
+      readRows.push(candidate);
+      seenReferences.add(normalizePaymentReference(reference));
+      if (duplicateReason) {
+        possibleDuplicates.push({ ...candidate, reason: duplicateReason });
+        continue;
+      }
+      pendingByStudent.set(student.id, (pendingByStudent.get(student.id) ?? 0) + amount);
+      validRows.push(candidate);
     }
-    return { schoolYearId: activeYear.id, validRows, errors, totalRows: workbook.rows.length };
+    return { schoolYearId: activeYear.id, validRows, possibleDuplicates, errors, totalRows: workbook.rows.length };
   }
 
-  async confirm(fileBuffer: Buffer, actorUserId: string) {
+  async confirm(fileBuffer: Buffer, actorUserId: string, confirmedDuplicateRows: number[] = [], actorRole = 'unknown') {
     const preview = await this.preview(fileBuffer);
-    const errors = [...preview.errors];
+    const confirmed = new Set(confirmedDuplicateRows);
+    const errors = [
+      ...preview.errors,
+      ...preview.possibleDuplicates.filter((row) => !confirmed.has(row.rowNumber))
+        .map((row) => ({ rowNumber: row.rowNumber, reason: `${DUPLICATE_NOT_CONFIRMED} - ${row.reason}` })),
+    ];
+    const rowsToImport = [...preview.validRows, ...preview.possibleDuplicates.filter((row) => confirmed.has(row.rowNumber))]
+      .sort((left, right) => left.rowNumber - right.rowNumber);
     let createdCount = 0;
     await this.repository.db.transaction(async (tx) => {
       const finance = new FinanceRepository(tx as FinanceDb);
       const touchedStudents = new Set<string>();
       // Les paiements insérés sont visibles dans la transaction : le reste dû et
       // les références déjà utilisées sont relus en base à chaque ligne.
-      for (const row of preview.validRows) {
+      for (const row of rowsToImport) {
         if (!(await finance.hasConfirmedEnrollment(row.studentId, preview.schoolYearId))) {
           throw new PaymentImportError('Inscription confirmée requise pour chaque paiement', 409, 'CONFIRMED_ENROLLMENT_REQUIRED');
         }
@@ -249,15 +308,21 @@ export class PaymentImportService {
         if (!touchedStudents.has(row.studentId)) {
           await finance.lockStudentYearPayments(row.studentId, preview.schoolYearId);
         }
-        const refusal = await importRowRefusal({
+        await finance.lockPaymentReference(row.reference);
+        const check = await checkImportRow({
           finance, schoolYearId: preview.schoolYearId, studentId: row.studentId, amount: row.amount,
-          reference: row.reference, seenReferences: new Set(), pendingByStudent: new Map(),
+          paymentDate: row.paymentDate, reference: row.reference, seenReferences: new Set(), pendingByStudent: new Map(),
         });
-        if (refusal) {
-          errors.push({ rowNumber: row.rowNumber, reason: refusal });
+        if (check.refusal !== null) {
+          errors.push({ rowNumber: row.rowNumber, reason: check.refusal });
           continue;
         }
-        await finance.insertPayment({
+        // Un paiement ressemblant a pu être encaissé depuis la prévisualisation.
+        if (check.duplicate && !confirmed.has(row.rowNumber)) {
+          errors.push({ rowNumber: row.rowNumber, reason: `${DUPLICATE_NOT_CONFIRMED} - ${check.duplicate}` });
+          continue;
+        }
+        const payment = await finance.insertPayment({
           studentId: row.studentId,
           schoolYearId: preview.schoolYearId,
           amount: row.amount,
@@ -268,6 +333,15 @@ export class PaymentImportService {
           receiptNumber: await finance.nextReceiptNumber(),
           paymentDate: row.paymentDate,
         });
+        if (confirmed.has(row.rowNumber)) {
+          await finance.recordFinancialAudit({
+            actorUserId, actorRole, action: 'payment.duplicate_confirmed', before: null,
+            after: {
+              paymentId: payment.id, studentId: row.studentId, schoolYearId: preview.schoolYearId,
+              amount: row.amount, receiptNumber: payment.receipt_number, importRowNumber: row.rowNumber,
+            },
+          });
+        }
         touchedStudents.add(row.studentId);
         createdCount += 1;
       }

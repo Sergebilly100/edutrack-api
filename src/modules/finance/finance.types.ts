@@ -126,6 +126,8 @@ export const recordPaymentBodySchema = z.object({
    * aujourd'hui. Jamais dans le futur ; fenêtre et début d'année contrôlés par le service (audit : demande du 26/11).
    */
   paymentDate: civilDateSchema.optional(),
+  /** Maintient la saisie malgré un doublon probable signalé (409 PAYMENT_POSSIBLE_DUPLICATE). */
+  confirmDuplicate: z.boolean().optional(),
 }).strict();
 
 export const confirmEnrollmentPaymentBodySchema = z.object({
@@ -133,7 +135,14 @@ export const confirmEnrollmentPaymentBodySchema = z.object({
   method: paymentMethodSchema,
   providerReference: z.string().trim().min(1).max(255).optional(),
   schoolReceiptReference: z.string().trim().min(1, 'Cash receipt reference is required').max(255),
+  confirmDuplicate: z.boolean().optional(),
 }).strict();
+
+/** Lignes signalées « doublon probable » que l'utilisateur demande d'importer quand même (« 3,8 »). */
+export const paymentImportConfirmQuerySchema = z.object({
+  confirm_duplicate_rows: z.string().regex(/^\d+(,\d+)*$/).max(10_000).optional()
+    .transform((value) => value ? value.split(',').map(Number) : []),
+});
 
 export const cancelPaymentBodySchema = z.object({
   reason: z.string().trim().min(1, 'Cancellation reason is required').max(1_000),

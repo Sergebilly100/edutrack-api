@@ -8,6 +8,7 @@ import type {
   UpsertTuitionPlanInput,
 } from './finance.types.js';
 import type { CumulativeScheduleStep, PaymentStatus } from './finance.calculations.js';
+import type { PaymentDuplicateCandidate } from './payment-duplicates.js';
 import { confirmedFinancialStudent } from './finance-scope.js';
 import { confirmedSchoolClassCount } from '../../shared/database/confirmed-school-membership.js';
 
@@ -853,18 +854,42 @@ export class FinanceRepository {
   }
 
   /**
-   * Audit F-T7-17 : une référence de transaction (Mobile Money, virement,
-   * caisse externe) ne peut correspondre qu'à un seul paiement confirmé.
+   * Paiements confirmés qui peuvent être le même versement qu'une nouvelle saisie : une des références saisies
+   * (dans l'une ou l'autre case), ou le même élève, la même année, le même montant à quelques jours d'écart.
    */
-  async hasConfirmedPaymentReference(reference: string): Promise<boolean> {
-    const result = await this.db.execute<{ exists: boolean }>(sql`
-      SELECT EXISTS (
-        SELECT 1 FROM payments
-        WHERE status = 'confirmed'
-          AND lower(btrim(provider_reference)) = lower(btrim(${reference}))
-      ) AS exists
+  async findPaymentDuplicateCandidates(input: {
+    studentId: string;
+    schoolYearId: string;
+    amounts: number[];
+    paymentDate?: string;
+    references: string[];
+    windowDays: number;
+  }): Promise<PaymentDuplicateCandidate[]> {
+    const amounts = sql.join(input.amounts.map((amount) => sql`${amount}::numeric`), sql`, `);
+    const references = input.references.length > 0
+      ? sql.join(input.references.map((reference) => sql`lower(btrim(${reference}::text))`), sql`, `)
+      : null;
+    const similar = sql`(
+      p.student_id = ${input.studentId}::uuid
+      AND p.school_year_id = ${input.schoolYearId}::uuid
+      AND (p.amount IN (${amounts}) OR a.total_amount IN (${amounts}))
+      AND ABS(p.payment_date - COALESCE(${input.paymentDate ?? null}::date, CURRENT_DATE)) <= ${input.windowDays}::int
+    )`;
+    const result = await this.db.execute<PaymentDuplicateCandidate>(sql`
+      SELECT p.id::text, p.student_id::text, p.school_year_id::text, p.amount, a.total_amount,
+             p.payment_date::text AS payment_date, p.receipt_number, p.source::text AS source,
+             p.provider_reference, p.school_receipt_reference, ${similar} AS similar
+      FROM payments p
+      LEFT JOIN enrollment_payment_allocations a ON a.payment_id = p.id
+      WHERE p.status = 'confirmed'
+        AND (
+          ${similar}
+          ${references ? sql`OR lower(btrim(p.provider_reference)) IN (${references})
+          OR lower(btrim(p.school_receipt_reference)) IN (${references})` : sql``}
+        )
+      ORDER BY p.payment_date DESC, p.created_at DESC, p.id DESC
     `);
-    return rows<{ exists: boolean }>(result)[0]?.exists === true;
+    return rows<PaymentDuplicateCandidate>(result);
   }
 
   /** Verrou transactionnel (relâché au COMMIT/ROLLBACK) sur les encaissements d'un élève pour une année. */
