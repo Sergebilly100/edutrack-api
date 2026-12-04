@@ -244,7 +244,7 @@ export default async function enrollmentsController(
   });
 
   app.get('/api/v1/students/:studentId/enrollment-documents', { preHandler: requirePermission('enrollments.view') }, async (request, reply) => {
-    try { const { studentId } = studentParamsSchema.parse(request.params); return reply.send({ documents: await withService(request, (service) => service.listStudentDocuments(studentId)) }); }
+    try { const { studentId } = studentParamsSchema.parse(request.params); return reply.send(await withService(request, async (service) => ({ documents: await service.listStudentDocuments(studentId), student: await service.getStudentDocumentsOwner(studentId) }))); }
     catch (error) { return handleError(request, reply, error); }
   });
   app.post('/api/v1/students/:studentId/enrollment-documents/verify', { preHandler: requirePermission('enrollments.edit') }, async (request, reply) => {

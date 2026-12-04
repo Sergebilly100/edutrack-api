@@ -12,6 +12,11 @@ const rows = <T>(result: unknown): T[] =>
     ? ((result as { rows: T[] }).rows ?? [])
     : [];
 
+export type StudentDocumentsOwnerRow = {
+  first_name: string; last_name: string; matricule: string | null;
+  class_name: string | null; school_year_label: string | null; status: EnrollmentStatus | null;
+};
+
 export type EnrollmentRow = {
   id: string; student_id: string; class_id: string; school_year_id: string;
   type: EnrollmentType; status: EnrollmentStatus; enrolled_at: Date | string;
@@ -815,6 +820,27 @@ export class EnrollmentsRepository {
       ) AS allowed
     `);
     return rows<{ allowed: boolean }>(result)[0]?.allowed ?? false;
+  }
+
+  /** Identité et dernière inscription de l'élève, celle dont dépend la liste des pièces demandées. */
+  async findStudentDocumentsOwner(studentId: string) {
+    const result = await this.db.execute<StudentDocumentsOwnerRow>(sql`
+      SELECT s.first_name, s.last_name, s.matricule,
+             latest.class_name, latest.school_year_label, latest.status
+      FROM students s
+      LEFT JOIN LATERAL (
+        SELECT c.name AS class_name, sy.label AS school_year_label, e.status
+        FROM enrollments e
+        INNER JOIN classes c ON c.id = e.class_id
+        INNER JOIN school_years sy ON sy.id = e.school_year_id
+        WHERE e.student_id = s.id
+        ORDER BY e.enrolled_at DESC
+        LIMIT 1
+      ) latest ON true
+      WHERE s.id = ${studentId}::uuid
+      LIMIT 1
+    `);
+    return rows<StudentDocumentsOwnerRow>(result)[0] ?? null;
   }
 
   async listStudentDocuments(studentId: string) {

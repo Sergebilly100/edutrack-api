@@ -203,6 +203,11 @@ describe('enrollments integration', () => {
       .get(`/api/v1/students/${studentId}/enrollment-documents`)
       .set(headers);
     expect(synchronizedDocuments.status).toBe(200);
+    expect(synchronizedDocuments.body.student).toMatchObject({
+      firstName: expect.any(String), lastName: expect.any(String),
+      className: expect.any(String), schoolYearLabel: expect.any(String), enrollmentStatus: 'pending_cashier',
+    });
+    expect(synchronizedDocuments.body.student).toHaveProperty('matricule');
     expect(synchronizedDocuments.body.documents.map((document: { documentTypeName: string }) => document.documentTypeName)).toEqual([
       'Extrait de naissance', 'Photo identité',
     ]);

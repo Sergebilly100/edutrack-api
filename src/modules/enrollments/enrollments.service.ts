@@ -807,6 +807,18 @@ export class EnrollmentsService {
     if (!(await this.repository.deleteRequiredDocumentType(id))) throw new EnrollmentsModuleError('Type de document introuvable.', 404, 'DOCUMENT_TYPE_NOT_FOUND');
     return { archived: true };
   }
+  async getStudentDocumentsOwner(studentId: string) {
+    const row = await this.repository.findStudentDocumentsOwner(studentId);
+    return row ? {
+      firstName: row.first_name,
+      lastName: row.last_name,
+      matricule: row.matricule,
+      className: row.class_name,
+      schoolYearLabel: row.school_year_label,
+      enrollmentStatus: row.status,
+    } : null;
+  }
+
   async listStudentDocuments(studentId: string) {
     await this.repository.syncActiveRequiredDocumentsForStudent(studentId);
     return (await this.repository.listStudentDocuments(studentId)).map(mapDocument);
