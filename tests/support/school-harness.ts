@@ -236,13 +236,11 @@ const seedTenantData = async (): Promise<SeedContext> => {
   const dayOfWeek = getCurrentDayOfWeek();
 
   const nowMinutes = now.getUTCHours() * 60 + now.getUTCMinutes();
-  let slotStartMinutes = Math.max(0, nowMinutes - 5);
-  let slotEndMinutes = Math.min(23 * 60 + 59, nowMinutes + 55);
-
-  if (slotEndMinutes <= slotStartMinutes) {
-    slotStartMinutes = Math.max(0, nowMinutes - 30);
-    slotEndMinutes = Math.min(23 * 60 + 59, slotStartMinutes + 60);
-  }
+  // Cours d'une heure contenant l'instant présent. En fin de soirée il commence plus tôt au lieu d'être
+  // tronqué à 23 h 59 : les tests d'heures et de retard supposent une durée d'une heure.
+  const slotDurationMinutes = 60;
+  const slotStartMinutes = Math.min(Math.max(0, nowMinutes - 5), 23 * 60 + 59 - slotDurationMinutes);
+  const slotEndMinutes = slotStartMinutes + slotDurationMinutes;
 
   const slotStartTime = toTimeFromUtcMinutes(slotStartMinutes);
   const slotEndTime = toTimeFromUtcMinutes(slotEndMinutes);
