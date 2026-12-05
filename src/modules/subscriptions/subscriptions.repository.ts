@@ -592,6 +592,13 @@ export class SubscriptionsRepository {
     const monthDate = params.month ? `${params.month}-01` : null;
     const createdByFilter = params.createdBy ?? null;
     const today = todayInBusinessTimezone();
+    // Un parent n'entre dans la liste qu'avec un abonnement (même passé) ou un élève confirmé cette année :
+    // une inscription en attente de caisse n'a rien à abonner et s'afficherait avec zéro élève.
+    const isListableParent = sql`(ls.parent_id IS NOT NULL OR EXISTS (
+      SELECT 1 FROM parent_student_links listed_link
+      WHERE listed_link.parent_id = p.id
+        AND ${confirmedSchoolStudent(sql`listed_link.student_id`, sql`(SELECT id FROM school_years WHERE status = 'active' LIMIT 1)`)}
+    ))`;
     const countResult = await this.tenantDb.execute<{ total: number }>(sql`
       WITH latest_sub AS (
         SELECT DISTINCT ON (ps.parent_id)
@@ -639,7 +646,8 @@ export class SubscriptionsRepository {
       FROM parents p
       LEFT JOIN latest_sub ls ON ls.parent_id = p.id
       LEFT JOIN month_rollup mr ON mr.parent_id = p.id
-      WHERE (${searchLike}::text IS NULL OR p.full_name ILIKE ${searchLike} OR p.phone ILIKE ${searchLike})
+      WHERE ${isListableParent}
+        AND (${searchLike}::text IS NULL OR p.full_name ILIKE ${searchLike} OR p.phone ILIKE ${searchLike})
         AND (${statusFilter}::text IS NULL OR COALESCE(mr.month_status, ls.status)::text = ${statusFilter})
         AND (${monthDate}::date IS NULL OR mr.parent_id IS NOT NULL)
     `);
@@ -744,7 +752,8 @@ export class SubscriptionsRepository {
       LEFT JOIN latest_sub ls ON ls.parent_id = p.id
       LEFT JOIN active_rollup ar ON ar.parent_id = p.id
       LEFT JOIN month_rollup mr ON mr.parent_id = p.id
-      WHERE (${searchLike}::text IS NULL OR p.full_name ILIKE ${searchLike} OR p.phone ILIKE ${searchLike})
+      WHERE ${isListableParent}
+        AND (${searchLike}::text IS NULL OR p.full_name ILIKE ${searchLike} OR p.phone ILIKE ${searchLike})
         AND (${statusFilter}::text IS NULL OR COALESCE(mr.month_status, ls.status)::text = ${statusFilter})
         AND (${monthDate}::date IS NULL OR mr.parent_id IS NOT NULL)
         AND (${createdByFilter}::uuid IS NULL OR ls.created_by = ${createdByFilter}::uuid)
@@ -921,6 +930,40 @@ export class SubscriptionsRepository {
       LIMIT 1
     `);
     return result.rows[0] ?? null;
+  }
+
+  /** Où en est le compte du parent titulaire, pour remettre ses identifiants juste après l'encaissement d'inscription. */
+  async findParentAccessState(parentId: string): Promise<{ id: string; full_name: string; phone: string; email: string | null; has_access: boolean } | null> {
+    const result = await this.tenantDb.execute<{ id: string; full_name: string; phone: string; email: string | null; has_access: boolean }>(sql`
+      SELECT id::text AS id, full_name, phone, email,
+        (access_sent_at IS NOT NULL OR must_change_password = false) AS has_access
+      FROM parents
+      WHERE id = ${parentId}::uuid
+      LIMIT 1
+    `);
+    return result.rows[0] ?? null;
+  }
+
+  /** Personnes qui peuvent remettre un accès parent : le personnel habilité d'abord, puis la direction. */
+  async listParentAccessManagers(): Promise<Array<{ name: string; position: string | null }>> {
+    const result = await this.tenantDb.execute<{ name: string; position: string | null }>(sql`
+      SELECT name, position FROM (
+        SELECT u.name, string_agg(DISTINCT ap.name, ', ') AS position, 0 AS rank
+        FROM users u
+        INNER JOIN position_assignments pa ON pa.user_id = u.id
+        INNER JOIN admin_positions ap ON ap.id = pa.position_id
+        WHERE u.is_active = true AND u.role = 'staff'
+          AND ap.permissions @> '["subscriptions.password.reset"]'::jsonb
+        GROUP BY u.id, u.name
+        UNION ALL
+        SELECT u.name, 'Direction' AS position, 1 AS rank
+        FROM users u
+        WHERE u.is_active = true AND u.role = 'director'
+      ) managers
+      ORDER BY rank, name
+      LIMIT 5
+    `);
+    return result.rows;
   }
 
   async getStudentsByIds(studentIds: string[]): Promise<StudentRow[]> {

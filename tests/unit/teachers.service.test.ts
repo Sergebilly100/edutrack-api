@@ -29,6 +29,7 @@ const repository = {
   listSubjectCatalog: vi.fn(),
   listClassesWithoutHomeroomTeacher: vi.fn().mockResolvedValue([]),
   countValidTeachingAssignments: vi.fn(),
+  findTakenAssignments: vi.fn().mockResolvedValue([]),
   createTeacher: vi.fn(),
   updateTeacher: vi.fn(),
   softDeleteTeacher: vi.fn(),
@@ -517,5 +518,60 @@ describe('plan de l’école : réactivation d’un professeur', () => {
     });
     await new TeachersService(repository as never).updateTeacher('teacher-1', { is_active: true, phone: '2250701234568' });
     expect(usersLimit.lockTeacherQuota).not.toHaveBeenCalled();
+  });
+});
+
+describe('teachers.service — une seule personne par matière et par classe', () => {
+  const held = { subjectId: 'subject-maths', subjectName: 'Mathématiques', classId: 'class-6a', className: '6ème A' };
+  const pair = { subject_id: 'subject-maths', class_id: 'class-6a' };
+  const taken = { subject_name: 'Mathématiques', class_name: '6ème A', teacher_name: 'KONÉ Awa', teacher_available: true };
+  let service: TeachersService;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    repository.listSubjectCatalog.mockResolvedValue([]);
+    repository.countValidTeachingAssignments.mockResolvedValue(1);
+    repository.findTakenAssignments.mockResolvedValue([]);
+    service = new TeachersService(repository as never);
+  });
+
+  it('refuse d’attribuer une matière déjà tenue par un autre professeur et le nomme', async () => {
+    repository.getTeacherById.mockResolvedValue({ ...baseTeacher, teaching_assignments: [] });
+    repository.findTakenAssignments.mockResolvedValue([taken]);
+
+    await expect(service.updateTeacher('teacher-1', { teaching_assignments: [pair] } as never)).rejects.toMatchObject({
+      code: 'TEACHING_ASSIGNMENT_TAKEN', statusCode: 409, message: expect.stringContaining('déjà attribuée à KONÉ Awa'),
+    });
+    expect(repository.updateTeacher).not.toHaveBeenCalled();
+  });
+
+  it('ne recontrôle pas ce que le professeur détient déjà (doublon hérité)', async () => {
+    repository.getTeacherById.mockResolvedValue({ ...baseTeacher, teaching_assignments: [held] });
+    repository.updateTeacher.mockResolvedValue(baseTeacher);
+
+    await service.updateTeacher('teacher-1', { teaching_assignments: [pair] } as never);
+
+    expect(repository.findTakenAssignments).toHaveBeenCalledWith([], 'teacher-1');
+  });
+
+  it('permet de retirer une affectation à un professeur désactivé, jamais d’en ajouter', async () => {
+    repository.getTeacherById.mockResolvedValue({ ...baseTeacher, is_active: false, teaching_assignments: [held] });
+    repository.updateTeacher.mockResolvedValue(baseTeacher);
+    repository.countValidTeachingAssignments.mockResolvedValue(0);
+
+    await expect(service.updateTeacher('teacher-1', { teaching_assignments: [] } as never)).resolves.toBeDefined();
+    await expect(service.updateTeacher('teacher-1', { teaching_assignments: [{ ...pair, class_id: 'class-6b' }] } as never))
+      .rejects.toMatchObject({ code: 'TEACHER_UNAVAILABLE' });
+  });
+
+  it('explique qu’une affectation utilisée dans l’emploi du temps ne se retire pas', async () => {
+    repository.getTeacherById.mockResolvedValue({ ...baseTeacher, teaching_assignments: [held] });
+    repository.countValidTeachingAssignments.mockResolvedValue(0);
+    repository.updateTeacher.mockRejectedValue(Object.assign(new Error('Failed query'), {
+      cause: Object.assign(new Error('Resolve active schedule subjects before changing this assignment'), { code: '23514' }),
+    }));
+
+    await expect(service.updateTeacher('teacher-1', { teaching_assignments: [] } as never))
+      .rejects.toMatchObject({ code: 'ASSIGNMENT_USED_IN_SCHEDULE', statusCode: 409 });
   });
 });

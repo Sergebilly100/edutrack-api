@@ -44,10 +44,21 @@ export function validateTeacherAssignmentRows(rows: AssignmentInputRow[], snapsh
   const occurrences = new Map<string, number>();
   for (const { pairs } of candidates) for (const pair of pairs) occurrences.set(pairKey(pair), (occurrences.get(pairKey(pair)) ?? 0) + 1);
   const existing = new Set(snapshot.assignments.map(pairKey));
+  // Une seule personne par matière et par classe : ni deux professeurs dans le fichier, ni un second face à la base.
+  const slotKey = (pair: AssignmentPair) => `${pair.subjectId}:${pair.classId}`;
+  const teachersBySlot = new Map<string, Set<string>>();
+  for (const { pairs } of candidates) for (const pair of pairs) {
+    teachersBySlot.set(slotKey(pair), (teachersBySlot.get(slotKey(pair)) ?? new Set()).add(pair.teacherId));
+  }
   for (const candidate of candidates) for (const pair of candidate.pairs) {
     const name = snapshot.classes.find((item) => item.id === pair.classId)!.name;
     if ((occurrences.get(pairKey(pair)) ?? 0) > 1) candidate.errors.push({ rowNumber: candidate.row.rowNumber, column: 'Classes', value: name, reason: `Association dupliquée dans le fichier : ${candidate.row.values.matiere} → ${name}` });
     if (existing.has(pairKey(pair))) candidate.errors.push({ rowNumber: candidate.row.rowNumber, column: 'Classes', value: name, reason: `Association déjà existante : ${candidate.row.values.matiere} → ${name}` });
+    if (snapshot.assignments.some((other) => slotKey(other) === slotKey(pair) && other.teacherId !== pair.teacherId)) {
+      candidate.errors.push({ rowNumber: candidate.row.rowNumber, column: 'Classes', value: name, reason: `${candidate.row.values.matiere} → ${name} est déjà attribuée à un autre professeur. Retirez d’abord son affectation.` });
+    } else if ((teachersBySlot.get(slotKey(pair))?.size ?? 0) > 1) {
+      candidate.errors.push({ rowNumber: candidate.row.rowNumber, column: 'Classes', value: name, reason: `Deux professeurs différents dans le fichier pour ${candidate.row.values.matiere} → ${name}` });
+    }
   }
   return {
     validRows: candidates.filter((candidate) => candidate.errors.length === 0).map(({ row, pairs }) => ({ ...row, teachingAssignments: pairs })),

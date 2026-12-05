@@ -53,3 +53,22 @@ describe('C10 teacher assignment groups', () => {
     for (const issue of result.errors) expect(issue).toMatchObject({ rowNumber: 2, column: expect.any(String), value: expect.any(String), reason: expect.any(String) });
   });
 });
+
+describe('une seule personne par matière et par classe', () => {
+  const two = () => ({ ...snapshot(), teachers: [...snapshot().teachers, { id: 'p2', matricule: 'P-002', isActive: true, isBlocked: false }] });
+
+  it('refuse un second professeur sur une association déjà attribuée', () => {
+    const data = two();
+    data.assignments.push({ teacherId: 'p2', subjectId: 'math4', classId: '4a' });
+    const result = validateTeacherAssignmentRows([row('4e A')], data);
+    expect(result.validRows).toEqual([]);
+    expect(result.errors[0].reason).toContain('déjà attribuée à un autre professeur');
+  });
+
+  it('refuse deux professeurs du même fichier sur la même association', () => {
+    const other = row('4e A', 'Mathématiques', 3); other.values.matricule = 'P-002';
+    const result = validateTeacherAssignmentRows([row('4e A'), other], two());
+    expect(result.validRows).toEqual([]);
+    expect(result.errors.map((issue) => issue.rowNumber)).toEqual([2, 3]);
+  });
+});

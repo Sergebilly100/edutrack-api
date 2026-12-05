@@ -1,11 +1,13 @@
 const SUBJECT_DISPLAY_BY_KEY: Record<string, string> = {
-  mathematique: 'Mathématique',
+  mathematique: 'Mathématiques',
   francais: 'Français',
   histoire: 'Histoire',
   geographie: 'Géographie',
   'histoire geographie': 'Histoire-Géographie',
   'physique chimie': 'Physique-Chimie',
   svt: 'SVT',
+  eps: 'EPS',
+  edhc: 'EDHC',
   anglais: 'Anglais',
 };
 
@@ -62,6 +64,15 @@ const fallbackDisplay = (value: string): string => {
   const normalized = normalizeSpaces(value);
   if (!normalized) {
     return '';
+  }
+
+  // Une saisie en casse mixte est volontaire (« Arts plastiques et TIC ») : seule l'initiale est assurée.
+  // Un sigle court tout en capitales (TIC, LV2) reste tel quel ; le reste (colonnes Excel en capitales) est remis en casse.
+  if (normalized !== normalized.toUpperCase() && normalized !== normalized.toLowerCase()) {
+    return `${normalized[0]!.toUpperCase()}${normalized.slice(1)}`;
+  }
+  if (normalized === normalized.toUpperCase() && normalized.length <= 4) {
+    return normalized;
   }
 
   return normalized

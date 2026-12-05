@@ -242,6 +242,8 @@ export class LessonLogService {
       limit: 200,
     });
     return {
+      // Séances tenues depuis le début du suivi : à zéro, l'accueil n'a rien à dire du cahier de textes.
+      held: counts.held,
       toWrite: counts.to_write + counts.late,
       late: counts.late,
       // Séances à rédiger : icône mise en évidence sur les cartes de cours.

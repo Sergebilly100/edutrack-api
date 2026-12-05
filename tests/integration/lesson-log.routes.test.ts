@@ -171,7 +171,7 @@ describe('cahier de textes — parcours complet', () => {
     expect(history.body.items.every((item: { status: string }) => item.status === 'sent')).toBe(true);
 
     // ── Professeur : résumé, contexte (autres classes de la même matière) ──
-    expect((await request().get('/api/v1/cahier-textes/teacher/summary').set(teacher)).body).toMatchObject({ toWrite: 3, late: 1 });
+    expect((await request().get('/api/v1/cahier-textes/teacher/summary').set(teacher)).body).toMatchObject({ held: expect.any(Number), toWrite: 3, late: 1 });
     const context = await request().get(`/api/v1/cahier-textes/teacher/sessions/${scheduleA1}/${yesterday}`).set(teacher);
     expect(context.status).toBe(200);
     expect(context.body.settings.validationRequired).toBe(true);

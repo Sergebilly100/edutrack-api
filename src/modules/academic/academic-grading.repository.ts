@@ -636,7 +636,11 @@ export class AcademicGradingRepository {
   async ensureTeacherSubjectAssignment(teacherId: string, subjectId: string, classId: string): Promise<void> {
     await this.db.execute(sql`
       INSERT INTO teacher_subject_assignments (teacher_id, subject_id, class_id)
-      VALUES (${teacherId}::uuid, ${subjectId}::uuid, ${classId}::uuid)
+      SELECT ${teacherId}::uuid, ${subjectId}::uuid, ${classId}::uuid
+      WHERE NOT EXISTS (
+        SELECT 1 FROM teacher_subject_assignments other
+        WHERE other.subject_id = ${subjectId}::uuid AND other.class_id = ${classId}::uuid
+      )
       ON CONFLICT (teacher_id, subject_id, class_id) DO NOTHING
     `);
   }

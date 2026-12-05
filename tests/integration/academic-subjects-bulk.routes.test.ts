@@ -36,9 +36,9 @@ describe('academic bulk subjects integration', () => {
     });
     expect(updated.status, JSON.stringify(updated.body)).toBe(200);
     expect(updated.body.subjects).toEqual(expect.arrayContaining([
-      expect.objectContaining({ levelId: levels[0]!.id, coefficient: 5, name: 'Sciences Physiques' }),
-      expect.objectContaining({ levelId: levels[1]!.id, coefficient: 2, name: 'Sciences Physiques' }),
-      expect.objectContaining({ levelId: levels[2]!.id, coefficient: 1, name: 'Sciences Physiques' }),
+      expect.objectContaining({ levelId: levels[0]!.id, coefficient: 5, name: 'Sciences physiques' }),
+      expect.objectContaining({ levelId: levels[1]!.id, coefficient: 2, name: 'Sciences physiques' }),
+      expect.objectContaining({ levelId: levels[2]!.id, coefficient: 1, name: 'Sciences physiques' }),
     ]));
 
     const conflict = await request().post('/api/v1/subjects/bulk').set(headers).send({
@@ -51,7 +51,7 @@ describe('academic bulk subjects integration', () => {
     const stored = await queryTenant<{ count: string }>(`
       SELECT COUNT(*)::text AS count
       FROM ${tenantTable('subjects')}
-      WHERE level_id = ANY(ARRAY[$1::uuid, $2::uuid, $3::uuid]) AND name = 'Sciences Physiques'
+      WHERE level_id = ANY(ARRAY[$1::uuid, $2::uuid, $3::uuid]) AND name = 'Sciences physiques'
     `, [levels[0]!.id, levels[1]!.id, levels[2]!.id]);
     expect(Number(stored[0]?.count)).toBe(3);
   });

@@ -240,6 +240,13 @@ export type TeacherExportRow = {
 /** Essais d'une transaction sérialisable avant de laisser remonter le conflit. */
 const SERIALIZABLE_ATTEMPTS = 3;
 
+export type TakenAssignmentRow = {
+  subject_name: string;
+  class_name: string;
+  teacher_name: string;
+  teacher_available: boolean;
+};
+
 export class TeachersRepository {
   constructor(private readonly db: QueryExecutor) {}
 
@@ -284,6 +291,27 @@ export class TeachersRepository {
       INNER JOIN school_years sy ON sy.id = c.school_year_id AND sy.status = 'active'
     `);
     return Number(getRows<CountRow>(result)[0]?.count ?? 0);
+  }
+
+  /** Associations matière-classe demandées qu'un AUTRE professeur détient déjà (une seule personne par matière et par classe). */
+  async findTakenAssignments(
+    assignments: Array<{ subject_id: string; class_id: string }>,
+    teacherId: string | null
+  ): Promise<TakenAssignmentRow[]> {
+    if (assignments.length === 0) return [];
+    const result = await this.db.execute(sql`
+      SELECT sub.name AS subject_name, c.name AS class_name, u.name AS teacher_name,
+             (u.is_active AND NOT t.is_blocked) AS teacher_available
+      FROM (VALUES ${sql.join(assignments.map((assignment) => sql`(${assignment.subject_id}::uuid, ${assignment.class_id}::uuid)`), sql`, `)}) AS input(subject_id, class_id)
+      INNER JOIN teacher_subject_assignments tsa ON tsa.subject_id = input.subject_id AND tsa.class_id = input.class_id
+      INNER JOIN teachers t ON t.id = tsa.teacher_id
+      INNER JOIN users u ON u.id = t.user_id
+      INNER JOIN subjects sub ON sub.id = tsa.subject_id
+      INNER JOIN classes c ON c.id = tsa.class_id
+      WHERE ${teacherId ? sql`tsa.teacher_id <> ${teacherId}::uuid` : sql`TRUE`}
+      ORDER BY c.name, sub.name, u.name
+    `);
+    return getRows<TakenAssignmentRow>(result);
   }
 
   async listClassesWithoutHomeroomTeacher(): Promise<Array<{ id: string; name: string }>> {
@@ -538,6 +566,23 @@ export class TeachersRepository {
     if (!created) throw new Error('Failed to load created teacher');
 
     return created;
+  }
+
+  /** Compte professeur ou personnel qui détient déjà ce contact (les comptes parents sont à part). */
+  async findContactHolder(
+    field: 'phone' | 'email',
+    value: string,
+    excludeUserId: string | null
+  ): Promise<{ name: string; role: string; is_active: boolean } | null> {
+    const column = field === 'phone' ? sql`phone` : sql`email`;
+    const result = await this.db.execute(sql`
+      SELECT name, role::text AS role, is_active
+      FROM users
+      WHERE ${column} = ${value}
+        AND (${excludeUserId}::uuid IS NULL OR id <> ${excludeUserId}::uuid)
+      LIMIT 1
+    `);
+    return getRows<{ name: string; role: string; is_active: boolean }>(result)[0] ?? null;
   }
 
   async updateTeacher(

@@ -7,6 +7,7 @@ import { SubscriptionsRepository } from '../subscriptions/subscriptions.reposito
 import { SubscriptionsService } from '../subscriptions/subscriptions.service.js';
 import type { TenantSqlExecutor } from '../../shared/database/sql-executor.js';
 import { isForeignKeyViolation, isUniqueViolation } from '../../shared/utils/db-errors.js';
+import { logSwallowed } from '../../shared/observability/logger.js';
 
 export class EnrollmentsModuleError extends Error {
   constructor(message: string, public readonly statusCode: number, public readonly code: string) {
@@ -185,7 +186,7 @@ export class EnrollmentsService {
         remainingDue: number; firstTuitionInstallment: number; customMinimumAmount?: number | null; currency: string; totalDue: number; confirmedPaid: number;
       }>;
     },
-    private readonly parentAlerts?: Pick<SubscriptionsService, 'getEnrollmentAlertRequirement' | 'prepareEnrollmentAlertSubscription'>,
+    private readonly parentAlerts?: Pick<SubscriptionsService, 'getEnrollmentAlertRequirement' | 'prepareEnrollmentAlertSubscription' | 'getEnrollmentParentAccess'>,
     private readonly schemaName?: string
   ) {}
 
@@ -680,7 +681,15 @@ export class EnrollmentsService {
     if (!enrollment) throw new EnrollmentsModuleError('Inscription introuvable.', 404, 'ENROLLMENT_NOT_FOUND');
     const documents = await this.repository.listStudentDocuments(current.student_id);
     const missingMandatoryDocuments = documents.filter((document) => document.is_active && document.is_mandatory && document.status !== 'provided').map(mapDocument);
+    // L'encaissement est déjà validé : une lecture en échec ne doit pas le faire passer pour raté.
+    const parentAccess = result.subscription && this.parentAlerts
+      ? await this.parentAlerts.getEnrollmentParentAccess(result.subscription.parentId).catch((error: unknown) => {
+          logSwallowed('enrollments.parent-access', error);
+          return null;
+        })
+      : null;
     return {
+      parentAccess,
       enrollment: mapEnrollment(enrollment!),
       payment: result.payment,
       allocation: result.allocation,

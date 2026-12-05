@@ -7,9 +7,10 @@ import {
 } from '../../src/shared/utils/subject-normalization.js';
 
 describe('subject-normalization', () => {
-  it('normalise les variantes accent/pluriel de Mathématiques vers Mathématique', () => {
-    expect(canonicalizeSubject('Mathématiques')).toBe('Mathématique');
-    expect(canonicalizeSubject('Mathematiques')).toBe('Mathématique');
+  it('normalise les variantes accent/pluriel de Mathématiques vers Mathématiques', () => {
+    expect(canonicalizeSubject('Mathématiques')).toBe('Mathématiques');
+    expect(canonicalizeSubject('Mathematiques')).toBe('Mathématiques');
+    expect(canonicalizeSubject('maths')).toBe('Mathématiques');
     expect(normalizeSubjectKey('Mathématiques')).toBe(normalizeSubjectKey('Mathematiques'));
   });
 
@@ -24,6 +25,15 @@ describe('subject-normalization', () => {
 
   it('déduplique une liste de matières proches', () => {
     const result = canonicalizeSubjectList(['Mathématiques', 'Mathematiques', 'Français', 'Francais']);
-    expect(result).toEqual(['Mathématique', 'Français']);
+    expect(result).toEqual(['Mathématiques', 'Français']);
+  });
+
+  it('conserve les sigles et la casse saisie', () => {
+    expect(canonicalizeSubject('eps')).toBe('EPS');
+    expect(canonicalizeSubject('EDHC')).toBe('EDHC');
+    expect(canonicalizeSubject('TIC')).toBe('TIC');
+    expect(canonicalizeSubject('Arts plastiques et TIC')).toBe('Arts plastiques et TIC');
+    expect(canonicalizeSubject('DESSIN')).toBe('Dessin');
+    expect(canonicalizeSubject('dessin technique')).toBe('Dessin Technique');
   });
 });

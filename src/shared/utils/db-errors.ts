@@ -31,6 +31,16 @@ export const getDbErrorInfo = (error: unknown): DbErrorInfo => {
   return EMPTY;
 };
 
+/** Vrai si un message de la chaîne `cause` contient `text` (messages levés par nos déclencheurs). */
+export const dbErrorMentions = (error: unknown, text: string): boolean => {
+  let current = asRecord(error);
+  for (let depth = 0; current && depth < MAX_DEPTH; depth += 1) {
+    if (typeof current.message === 'string' && current.message.includes(text)) return true;
+    current = asRecord(current.cause);
+  }
+  return false;
+};
+
 /** Violation d'unicité (23505), éventuellement d'une contrainte dont le nom contient `constraintPart`. */
 export const isUniqueViolation = (error: unknown, constraintPart?: string): boolean => {
   const info = getDbErrorInfo(error);

@@ -137,8 +137,14 @@ export class AcademicGradingService {
     return { subjects: await this.repository.listSubjects(levelId) };
   }
 
+  /** À la création, une matière déjà connue sous une autre graphie garde celle de l'école (pas de doublon). */
+  private async canonicalNewSubjectName(value: string): Promise<string> {
+    const known = await this.repository.listSubjects();
+    return canonicalizeSubject(value, known.map((subject) => subject.name));
+  }
+
   async createSubject(input: CreateSubjectInput) {
-    const name = canonicalizeSubject(input.name);
+    const name = await this.canonicalNewSubjectName(input.name);
     try {
       const subject = await this.repository.createSubject({ ...input, name });
       await this.syncAssignmentsFromSchedule(subject);
@@ -155,7 +161,7 @@ export class AcademicGradingService {
   }
 
   async createSubjectsBulk(input: CreateSubjectsBulkInput) {
-    const name = canonicalizeSubject(input.name);
+    const name = await this.canonicalNewSubjectName(input.name);
     const levelIds = input.assignments.map((assignment) => assignment.levelId);
     const conflicts = await this.repository.listSubjectConflicts(levelIds, name);
     if (conflicts.length > 0) {

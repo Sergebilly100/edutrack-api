@@ -7,6 +7,7 @@ import type {
   UpdateTeacherInput,
 } from './teachers.types.js';
 import { TeachersRepository } from './teachers.repository.js';
+import { dbErrorMentions, getDbErrorInfo } from '../../shared/utils/db-errors.js';
 import { buildExportWorkbook, exportFileName, type ExportColumn } from '../../shared/export/xlsx-safe.js';
 import { getCountryName } from '../../shared/utils/nationality.js';
 import { getMaxUsersBySchemaName, lockTeacherQuota } from '../../shared/utils/users-limit.js';
@@ -60,6 +61,35 @@ const toUserContactConflict = (error: unknown): TeachersModuleError | null => {
     return new TeachersModuleError('Cet email est déjà utilisé', 409, 'EMAIL_ALREADY_EXISTS');
   }
   return null;
+};
+
+const HOLDER_ROLE_LABELS: Record<string, string> = { director: 'direction', staff: 'personnel', teacher: 'professeur' };
+
+/** « Déjà utilisé » ne suffit pas : on dit quel compte détient le contact, et que les comptes parents n'y sont pour rien. */
+const describeContactConflict = async (
+  conflict: TeachersModuleError,
+  repository: TeachersRepository,
+  contact: { phone?: string | null; email?: string | null },
+  excludeUserId: string | null
+): Promise<TeachersModuleError> => {
+  const field = conflict.code === 'PHONE_ALREADY_EXISTS' ? 'phone' : 'email';
+  const value = contact[field]?.trim();
+  if (!value) return conflict;
+  try {
+    const holder = await repository.findContactHolder(field, value, excludeUserId);
+    if (!holder) return conflict;
+    const role = HOLDER_ROLE_LABELS[holder.role];
+    const details = [role, holder.is_active ? null : 'compte désactivé'].filter(Boolean).join(', ');
+    const subject = field === 'phone' ? 'Ce numéro de téléphone est déjà utilisé' : 'Cet email est déjà utilisé';
+    return new TeachersModuleError(
+      `${subject} par le compte de ${holder.name}${details ? ` (${details})` : ''}. Deux comptes professeur ou personnel ne peuvent pas le partager ; un compte parent, si.`,
+      409,
+      conflict.code
+    );
+  } catch (error) {
+    logger.warn({ err: error, code: conflict.code }, '[teachers] Contact holder lookup failed');
+    return conflict;
+  }
 };
 
 // DTO partagé pour toutes les réponses du module teachers.
@@ -181,10 +211,37 @@ const toFrenchDate = (value: string | null): string => {
   return match ? `${match[3]}/${match[2]}/${match[1]}` : '';
 };
 
+/** Vrai si la nouvelle liste ne fait que retirer des associations déjà détenues. */
+const isRemovalOnly = (
+  next: Array<{ subject_id: string; class_id: string }>,
+  current: Array<{ subjectId: string; classId: string }> | undefined
+): boolean => {
+  const held = new Set((current ?? []).map((item) => `${item.subjectId}:${item.classId}`));
+  return next.length < held.size && next.every((item) => held.has(`${item.subject_id}:${item.class_id}`));
+};
+
+// Garde de la base (migration 0087) : une association utilisée par un cours en cours ou à venir ne se retire pas.
+const toScheduleAssignmentConflict = (error: unknown): TeachersModuleError | null => {
+  if (getDbErrorInfo(error).code !== '23514' || !dbErrorMentions(error, 'Resolve active schedule subjects')) return null;
+  return new TeachersModuleError(
+    'Cette affectation est utilisée dans l’emploi du temps. Retirez ou réattribuez d’abord les cours de ce professeur pour cette matière et cette classe.',
+    409,
+    'ASSIGNMENT_USED_IN_SCHEDULE'
+  );
+};
+
 export class TeachersService {
   constructor(private readonly repository: TeachersRepository) {}
 
-  private async assertTeachingAssignments(assignments: Array<{ subject_id: string; class_id: string }> | undefined, repository = this.repository): Promise<void> {
+  /**
+   * @param holder Professeur modifié : seules les associations qu'il n'a pas encore sont contrôlées contre les autres,
+   * pour qu'un doublon hérité n'empêche pas d'enregistrer le reste de sa fiche (ni de le retirer).
+   */
+  private async assertTeachingAssignments(
+    assignments: Array<{ subject_id: string; class_id: string }> | undefined,
+    repository = this.repository,
+    holder?: { id: string; assignments: Array<{ subjectId: string; classId: string }> }
+  ): Promise<void> {
     if (assignments === undefined) return;
     const uniqueAssignments = [...new Map(
       assignments.map((assignment) => [`${assignment.subject_id}:${assignment.class_id}`, assignment])
@@ -198,6 +255,18 @@ export class TeachersService {
         'Chaque matière doit correspondre au niveau d’une classe active de l’année active',
         400,
         'INVALID_TEACHING_ASSIGNMENT'
+      );
+    }
+    const held = new Set((holder?.assignments ?? []).map((item) => `${item.subjectId}:${item.classId}`));
+    const added = uniqueAssignments.filter((item) => !held.has(`${item.subject_id}:${item.class_id}`));
+    const [taken] = await repository.findTakenAssignments(added, holder?.id ?? null);
+    if (taken) {
+      throw new TeachersModuleError(
+        `${taken.subject_name} en ${taken.class_name} est déjà attribuée à ${taken.teacher_name}`
+        + `${taken.teacher_available ? '' : ' (compte bloqué ou désactivé)'}. `
+        + 'Retirez cette affectation de sa fiche avant de l’attribuer à un autre professeur.',
+        409,
+        'TEACHING_ASSIGNMENT_TAKEN'
       );
     }
   }
@@ -283,7 +352,7 @@ export class TeachersService {
         );
       }
       const contactConflict = toUserContactConflict(error);
-      if (contactConflict) throw contactConflict;
+      if (contactConflict) throw await describeContactConflict(contactConflict, this.repository, input, null);
       throw error;
     }
   }
@@ -294,11 +363,12 @@ export class TeachersService {
       throw new TeachersModuleError('Professeur introuvable.', 404, 'TEACHER_NOT_FOUND');
     }
 
-    if (input.teaching_assignments !== undefined && (current.is_blocked || !current.is_active || input.is_blocked === true || input.is_active === false)) {
+    if (input.teaching_assignments !== undefined && (current.is_blocked || !current.is_active || input.is_blocked === true || input.is_active === false)
+      && !isRemovalOnly(input.teaching_assignments, current.teaching_assignments)) {
       throw new TeachersModuleError('Un professeur bloqué ou inactif ne peut recevoir d’affectation', 409, 'TEACHER_UNAVAILABLE');
     }
 
-    await this.assertTeachingAssignments(input.teaching_assignments);
+    await this.assertTeachingAssignments(input.teaching_assignments, this.repository, { id: teacherId, assignments: current.teaching_assignments ?? [] });
 
     const nextType = input.type ?? current.type;
     const nextHourlyRate =
@@ -366,7 +436,8 @@ export class TeachersService {
         },
         actorId ?? null,
         async (repository, lockedTeacher) => {
-          if (input.teaching_assignments !== undefined && (lockedTeacher.is_blocked || !lockedTeacher.is_active || input.is_blocked === true || input.is_active === false)) {
+          if (input.teaching_assignments !== undefined && (lockedTeacher.is_blocked || !lockedTeacher.is_active || input.is_blocked === true || input.is_active === false)
+            && !isRemovalOnly(input.teaching_assignments, lockedTeacher.teaching_assignments)) {
             throw new TeachersModuleError('Un professeur bloqué ou inactif ne peut recevoir d’affectation', 409, 'TEACHER_UNAVAILABLE');
           }
           // Plan de l'école : un compte réactivé entre dans le quota de professeurs,
@@ -377,10 +448,12 @@ export class TeachersService {
               throw new TeachersModuleError('Limite du plan atteinte', 403, 'PLAN_LIMIT_REACHED');
             }
           }
-          await this.assertTeachingAssignments(input.teaching_assignments, repository);
+          await this.assertTeachingAssignments(input.teaching_assignments, repository, { id: teacherId, assignments: lockedTeacher.teaching_assignments ?? [] });
         }
       );
     } catch (error) {
+      const scheduleConflict = toScheduleAssignmentConflict(error);
+      if (scheduleConflict) throw scheduleConflict;
       if (isMatriculeUniqueViolation(error)) {
         throw new TeachersModuleError(
           'Ce matricule est déjà utilisé par un autre professeur',
@@ -389,7 +462,7 @@ export class TeachersService {
         );
       }
       const contactConflict = toUserContactConflict(error);
-      if (contactConflict) throw contactConflict;
+      if (contactConflict) throw await describeContactConflict(contactConflict, this.repository, input, current.user_id);
       throw error;
     }
     if (!updated) {

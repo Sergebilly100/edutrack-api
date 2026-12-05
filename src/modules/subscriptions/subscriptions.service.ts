@@ -800,6 +800,19 @@ export class SubscriptionsService {
     };
   }
 
+  async getEnrollmentParentAccess(parentId: string) {
+    const parent = await this.repository.findParentAccessState(parentId);
+    if (!parent) return null;
+    return {
+      parentId: parent.id,
+      fullName: parent.full_name,
+      phone: parent.phone,
+      email: parent.email,
+      hasAccess: parent.has_access,
+      managers: await this.repository.listParentAccessManagers(),
+    };
+  }
+
   async prepareEnrollmentAlertSubscription(schemaName: string, studentId: string, actorUserId: string) {
     const requirement = await this.getEnrollmentAlertRequirement(schemaName, studentId);
     if (!requirement.required) {
